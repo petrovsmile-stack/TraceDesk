@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Jint" Version="4.18.1" />
+    <PackageReference Include="JmesPath.Net" Version="1.1.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <None Include="../../.tools/jq.exe" Condition="Exists('../../.tools/jq.exe')" Link="jq.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,200 @@
+using System.Diagnostics;
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using TraceDesk.Core;
+
+internal static class SessionChecks
+{
+    public static async Task CheckHostFilterAsync(string origin, X509Certificate2 originRoot, string directory)
+    {
+        await using var session = new TraceSession(Path.Combine(directory, "host-filter"));
+        session.IncludeInJournal = _ => false;
+        session.SetInspectHost("localhost", true);
+        session.Rules.SaveMap(new MapRule { Method = "GET", Host = "localhost", Path = "/connection-id", Status = 200 },
+            "inspected"u8.ToArray());
+        session.Start(0);
+        var trust = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
+        trust.CustomTrustStore.Add(originRoot);
+        trust.CustomTrustStore.Add(session.Certificates.Root);
+        using var http = new HttpClient(new SocketsHttpHandler
+        {
+            Proxy = new AlwaysProxy(session.Port), SslOptions = new() { CertificateChainPolicy = trust }
+        }) { Timeout = TimeSpan.FromSeconds(10) };
+        var url = new UriBuilder(origin) { Host = "localhost", Path = "/connection-id" }.Uri;
+        string before = await http.GetStringAsync(url);
+        session.IncludeInJournal = host => host == "other.test";
+        Require(await http.GetStringAsync(url) == before && session.Snapshot().Length == 0,
+            "unchanged capture mode preserves the existing HTTPS connection");
+        session.IncludeInJournal = host => host == "localhost";
+        Require(await http.GetStringAsync(url) == "inspected" && session.Snapshot().Count(x => x.Request.Method == "GET") == 1,
+            "same client reconnects and records first HTTPS GET after host filter change");
+        Console.WriteLine("PASS  HTTPS keep-alive, selective filter change and reconnect");
+    }
+
+    public static async Task RunAsync(string origin, string directory)
+    {
+        await using var session = new TraceSession(directory);
+        session.Start(0);
+        using var http = new HttpClient(new SocketsHttpHandler {
+            UseProxy = true, Proxy = new AlwaysProxy(session.Port), UseCookies = false, AllowAutoRedirect = false
+        }) { Timeout = TimeSpan.FromSeconds(12) };
+        var original = new Packet { Url = origin + "/private", Headers = [new("Authorization","Bearer fixture"),new("Cookie","sid=fixture")] };
+        var authorized = await session.SendAsync(original);
+        Require(authorized.Response.Status == 200, "исходная авторизация");
+        var plain = await session.SendAsync(CaptureTools.Replay(authorized,false),authorized.Id);
+        var replay = await session.SendAsync(CaptureTools.Replay(authorized,true),authorized.Id);
+        Require(plain.Response.Status == 401 && replay.Response.Status == 200 && replay.ParentId == authorized.Id, "повтор с авторизацией");
+        string exported = CaptureTools.Har([authorized]);
+        using var har = JsonDocument.Parse(exported);
+        var entry = har.RootElement.GetProperty("log").GetProperty("entries")[0];
+        Require(!exported.Contains("Bearer fixture") && !exported.Contains("sid=fixture") && !exported.Contains("fixture-response")
+            && entry.GetProperty("request").GetProperty("cookies")[0].GetProperty("value").GetString() == "[REDACTED]"
+            && entry.GetProperty("response").GetProperty("cookies")[0].GetProperty("value").GetString() == "[REDACTED]"
+            && authorized.Request.Headers.Any(h=>h.Value=="Bearer fixture"), "HAR и исходные значения");
+        var redirect = original.Clone();
+        redirect.Url = origin + "/redirect";
+        var redirected = await session.SendAsync(redirect);
+        Require(redirected.Response.Status == 401 && !redirected.Request.Headers.Any(h=>CaptureTools.IsCredential(h.Name)), "перенаправление на другой хост");
+        redirect.Url = origin + "/redirect-port";
+        var otherPort = await session.SendAsync(redirect);
+        Require(otherPort.Response.Status == 401 && !otherPort.Request.Headers.Any(h=>CaptureTools.IsCredential(h.Name)), "перенаправление на другой порт");
+        foreach (var other in new[] { origin.Replace("http:","https:"), "http://localhost:1", "http://127.0.0.1:1" })
+            Require(!CaptureTools.SameOrigin(origin,other), "изменение origin");
+        Console.WriteLine("PASS  Replay, credential opt-in, redirect and HAR");
+
+        var rules = session.Rules.Read();
+        rules.Breakpoints = [new() { Method="POST", Host="127.0.0.1", Path="/echo", Stage="Both" }];
+        session.Rules.Save(rules);
+        var wire = http.PostAsync(origin + "/echo?q=1", new StringContent("original",Encoding.UTF8,"text/plain"));
+        var pause = await AwaitPause(session,"Request");
+        Require((await http.GetAsync(origin + "/items")).StatusCode == HttpStatusCode.OK,"очередь блокирует другой запрос");
+        var change = pause.Message;
+        change.Method = "PATCH";
+        change.Url = origin + "/echo?q=2";
+        change.Headers.Add(new("X-Trace-Test","changed"));
+        change.Text = "edited ' UTF-8 тест";
+        // Match the response breakpoint after the request mutation.
+        rules.Breakpoints[0].Method = "ANY";
+        // The active request uses a snapshot, so register subsequent passes separately below.
+        pause.Continue(change);
+        using var first = await wire;
+        Require((await first.Content.ReadAsStringAsync()).Contains("PATCH"), "изменённый метод дошёл до сервера");
+        session.Rules.Save(rules);
+        var actual = session.Snapshot().Last(x => x.Request.Method=="PATCH");
+        var overtaking = session.Snapshot().Last(x => x.Request.Url == origin + "/items");
+        Require(actual.Id < overtaking.Id && actual.Started <= overtaking.Started, "номер присваивается при начале обмена, в том числе при паузе");
+        Require(actual.Request.Url.EndsWith("?q=2") && actual.Request.Text == change.Text, "фактическая версия в журнале");
+        var again = session.SendAsync(CaptureTools.Replay(actual,false),actual.Id);
+        (await AwaitPause(session,"Request")).Continue();
+        var response = await AwaitPause(session,"Response");
+        using var echo = JsonDocument.Parse(response.Message.Text);
+        Require(echo.RootElement.GetProperty("field").GetString()=="changed" && echo.RootElement.GetProperty("body").GetString()==change.Text, "заголовок и тело дошли");
+        var newResponse = response.Message;
+        newResponse.Status = 202;
+        newResponse.Text = "edited response";
+        response.Continue(newResponse);
+        var edited = await again;
+        Require(edited.Response.Status == 202 && edited.Response.Text=="edited response", "ответ после брейкпоинта");
+        await CheckCurl(actual, directory);
+        await CheckBashCurl(origin);
+        Console.WriteLine("PASS  Network client, concurrent breakpoints, edits, replay and generated PowerShell cURL");
+
+        rules.Breakpoints.Clear();
+        session.Rules.Save(rules);
+        var map = new MapRule { Name = "fixture-map", Host = "127.0.0.1", Path="/items", Method="GET", Status=201, Headers=[new("Content-Type","application/json")] };
+        session.Rules.SaveMap(map,Encoding.UTF8.GetBytes("{\"flag\":0}"));
+        await session.StopAsync();
+        await using var restored = new TraceSession(directory);
+        restored.Start(0);
+        var settings = restored.Rules.Read();
+        settings.ScriptHosts.Add("127.0.0.1");
+        settings.Scripts = [ new() { Name="first", Pattern=origin+"/items", ResponseCode="message.body = JSON.stringify({flag:true});" },
+                             new() { Name="second", Pattern=origin+"/items", ResponseCode="message.body = JSON.stringify({flag:false});" } ];
+        settings.Breakpoints.Add(new() { Host="127.0.0.1",Path="/items",Stage="Response" });
+        for (int i=0; i<2; i++)
+        {
+            settings.Scripts[0].Enabled = i == 0;
+            restored.Rules.Save(settings);
+            using var proxyClient = new HttpClient(new SocketsHttpHandler { Proxy = new AlwaysProxy(restored.Port) });
+            var sent = proxyClient.GetAsync(origin + "/items");
+            var held = await AwaitPause(restored,"Response");
+            Require(held.Message.Text == (i==0 ? "{\"flag\":true}" : "{\"flag\":false}"), "скрипт перед брейкпоинтом");
+            held.Continue();
+            using var reply = await sent;
+            Require((int)reply.StatusCode==201 && await reply.Content.ReadAsStringAsync()==held.Message.Text, "подмена дошла до клиента");
+        }
+        Console.WriteLine("PASS  Persisted disk response, first matching JavaScript, breakpoint and actual client");
+    }
+
+    private static async Task CheckCurl(Exchange row,string dir)
+    {
+        string path = Path.Combine(dir,"curl-test.ps1");
+        await File.WriteAllTextAsync(path,CaptureTools.Curl(row,false),new UTF8Encoding(true));
+        var start = new ProcessStartInfo("powershell.exe") { RedirectStandardOutput=true, RedirectStandardError=true, UseShellExecute=false, CreateNoWindow=true };
+        foreach (var a in new[] {"-NoProfile","-ExecutionPolicy","Bypass","-File",path}) start.ArgumentList.Add(a);
+        using var proc = Process.Start(start)!;
+        var stdout = proc.StandardOutput.ReadToEndAsync();
+        var stderr = proc.StandardError.ReadToEndAsync();
+        await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        var result = await stdout;
+        if (proc.ExitCode!=0) throw new Exception(await stderr);
+        using var echo = JsonDocument.Parse(result);
+        Require(echo.RootElement.GetProperty("method").GetString()==row.Request.Method &&
+            echo.RootElement.GetProperty("body").GetString()==row.Request.Text, "cURL из буфера обмена");
+    }
+    private static async Task CheckBashCurl(string origin)
+    {
+        var bash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe");
+        if (!File.Exists(bash)) { Console.WriteLine("SKIP Bash execution: Git Bash is not installed."); return; }
+        const string header = "a'b & $HOME";
+        foreach (var body in new[] { "@a'b\nтест & $HOME", "a\0b\r\n" })
+        {
+            var request = new Packet { Method = "PATCH", Url = origin + "/echo?q=one&x=two", Text = body,
+                Headers = [new("X-Trace-Test", header), new("Authorization", "Bearer fixture"), new("Cookie", "sid=fixture")] };
+            var row = new Exchange { Request = request, RequestBytes = request.Body.Length };
+            var command = CaptureTools.CurlBash(row, false);
+            var withAuth = CaptureTools.CurlBash(row, true);
+            Require(!command.Contains("Bearer fixture") && !command.Contains("sid=fixture") &&
+                withAuth.Contains("Bearer fixture") && withAuth.Contains("sid=fixture"), "Bash cURL credential toggle");
+            var start = new ProcessStartInfo(bash) { UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false),
+                RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8, RedirectStandardError = true };
+            start.ArgumentList.Add("-s");
+            start.Environment["NO_PROXY"] = "127.0.0.1";
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            await process.StandardInput.WriteAsync(command + "\n");
+            process.StandardInput.Close();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            if (process.ExitCode != 0) throw new Exception(await error);
+            using var echo = JsonDocument.Parse(await output);
+            Require(echo.RootElement.GetProperty("body").GetString() == body &&
+                echo.RootElement.GetProperty("method").GetString() == "PATCH" &&
+                echo.RootElement.GetProperty("field").GetString() == header &&
+                echo.RootElement.GetProperty("query").GetString() == "?q=one&x=two",
+                $"Bash cURL request round trip for {body.Length} characters: {echo.RootElement.GetRawText()} ({await error})");
+        }
+        Console.WriteLine("PASS Bash cURL: text and binary stdin, headers, query, method and credential option.");
+    }
+    private static async Task<PendingPause> AwaitPause(TraceSession s, string stage)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var pause=s.Rules.Pending.FirstOrDefault(p=>p.Stage==stage);
+            if (pause!=null) return pause;
+            await Task.Delay(10,timeout.Token);
+        }
+    }
+    private sealed class AlwaysProxy(int port) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; }
+        public Uri GetProxy(Uri target) => new($"http://127.0.0.1:{port}");
+        public bool IsBypassed(Uri host) => false;
+    }
+    private static void Require(bool ok,string name)
+    { if (!ok) throw new InvalidOperationException(name); }
+}

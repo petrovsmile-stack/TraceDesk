@@ -1,0 +1,368 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Text;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("TraceDesk.Fixture")]
+
+namespace TraceDesk.Core;
+
+public sealed partial class ProxyTransport : IAsyncDisposable
+{
+    private readonly Certificates certificates;
+    private readonly Func<string, bool> inspectHost;
+    private readonly Func<Packet, CancellationToken, Task<Packet>> handle;
+    private readonly Func<string, int, string?, Action<long>> beginTunnel;
+    private readonly HttpClient upstream;
+    private readonly TimeSpan responseTimeout;
+    private readonly ConcurrentDictionary<long, Task> clients = new();
+    private readonly Dictionary<TcpClient, string> opaqueTunnels = new();
+    private readonly object tunnelGate = new();
+    private long sequence;
+    private CancellationTokenSource? lifetime;
+    private TcpListener? listener;
+    private Task? accepting;
+    public int Port { get; private set; }
+
+    public ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
+        Func<Packet, CancellationToken, Task<Packet>> handle, Action<string, int, long> tunnelFinished)
+        : this(certificates, inspectHost, handle, (host, port, _) => elapsed => tunnelFinished(host, port, elapsed)) { }
+
+    internal ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
+        Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, string?, Action<long>> beginTunnel)
+        : this(certificates, inspectHost, handle, beginTunnel, new SocketsHttpHandler
+        {
+            UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(20), PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        }) { }
+
+    internal ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
+        Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, string?, Action<long>> beginTunnel,
+        HttpMessageHandler upstreamHandler, TimeSpan? responseTimeout = null)
+    {
+        this.certificates = certificates;
+        this.inspectHost = inspectHost;
+        this.handle = handle;
+        this.beginTunnel = beginTunnel;
+        this.responseTimeout = responseTimeout ?? TimeSpan.FromMinutes(3);
+        upstream = new HttpClient(upstreamHandler) { Timeout = TimeSpan.FromMinutes(3) };
+    }
+
+    public void Start(int port)
+    {
+        if (listener is not null) throw new InvalidOperationException("Захват уже запущен.");
+        var socket = new TcpListener(IPAddress.Loopback, port);
+        socket.Start();
+        listener = socket;
+        Port = ((IPEndPoint)socket.LocalEndpoint).Port;
+        lifetime = new CancellationTokenSource();
+        accepting = Accept(socket, lifetime.Token);
+    }
+
+    public async Task StopAsync()
+    {
+        if (listener is null) return;
+        lifetime!.Cancel();
+        listener.Stop();
+        await accepting!.ConfigureAwait(false);
+        await Task.WhenAll(clients.Values).ConfigureAwait(false);
+        lifetime.Dispose();
+        listener = null;
+        Port = 0;
+    }
+
+    private async Task Accept(TcpListener socket, CancellationToken stop)
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var client = await socket.AcceptTcpClientAsync(stop).ConfigureAwait(false);
+                var id = Interlocked.Increment(ref sequence);
+                var task = Serve(client, stop);
+                clients[id] = task;
+                _ = task.ContinueWith(done => clients.TryRemove(id, out var ignored), CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+        }
+        catch (Exception) when (stop.IsCancellationRequested) { }
+    }
+
+    private async Task Serve(TcpClient client, CancellationToken stop)
+    {
+        using (client)
+        {
+            client.NoDelay = true;
+            using var abort = stop.Register(client.Dispose);
+            try
+            {
+                using var network = client.GetStream();
+                var wire = new TransportWire(network);
+                await ServeMessage(client, wire, null, null, stop).ConfigureAwait(false);
+            }
+            catch (Exception) { /* Client sockets can close at any point, including during TLS negotiation. */ }
+            finally { lock (tunnelGate) opaqueTunnels.Remove(client); }
+        }
+    }
+
+    private bool ShouldInspect(TcpClient client, string host)
+    {
+        lock (tunnelGate)
+        {
+            if (inspectHost(host)) return true;
+            opaqueTunnels.Add(client, host);
+            return false;
+        }
+    }
+
+    internal void RefreshHostPolicy()
+    {
+        // An opaque CONNECT may carry many browser requests on the same TLS connection.
+        // It must be registered atomically with the decision to pass it through.
+        TcpClient[] stale;
+        lock (tunnelGate)
+            stale = opaqueTunnels.Where(tunnel => inspectHost(tunnel.Value)).Select(tunnel => tunnel.Key).ToArray();
+
+        foreach (var client in stale) client.Dispose();
+    }
+
+    private async Task ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer, string? application, CancellationToken token)
+    {
+        bool committed = false;
+        try
+        {
+            using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            readDeadline.CancelAfter(TimeSpan.FromSeconds(30));
+            var requestLine = await wire.Line(readDeadline.Token);
+            var words = requestLine.Split(' ');
+            if (words.Length != 3 || !TransportWire.IsToken(words[0]) || words[2] is not ("HTTP/1.0" or "HTTP/1.1"))
+                throw new InvalidDataException("Требуется запрос HTTP/1.1.");
+            var originalHead = new StringBuilder(requestLine).Append("\r\n");
+            var headers = await wire.Headers(readDeadline.Token, originalHead);
+            if (tlsPeer == null) application = WindowsClientApplication.Resolve(client.Client);
+            if (words[0] == "CONNECT")
+            {
+                if (tlsPeer is not null) throw new InvalidDataException("Вложенный CONNECT недопустим.");
+                var peer = ParseAuthority(words[1], "https");
+                if (TransportWire.Values(headers, "Transfer-Encoding").Length > 0 ||
+                    TransportWire.Values(headers, "Content-Length").Any(v => v != "0")) throw new InvalidDataException("CONNECT содержит тело.");
+                RejectListener(peer);
+                if (ShouldInspect(client, peer.IdnHost.Trim('[', ']')))
+                {
+                    using var leaf = certificates.GetServerCertificate(peer.IdnHost.Trim('[', ']'));
+                    await Established(wire, token);
+                    committed = true;
+                    using var secured = new SslStream(wire, leaveInnerStreamOpen: true);
+                    await secured.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                    {
+                        ServerCertificate = leaf,
+                        ApplicationProtocols = [SslApplicationProtocol.Http11],
+                        EnabledSslProtocols = SslProtocols.None
+                    }, readDeadline.Token);
+                    await ServeMessage(client, new TransportWire(secured), peer, application, token);
+                    return;
+                }
+                using var remote = new TcpClient();
+                await remote.ConnectAsync(peer.IdnHost.Trim('[', ']'), peer.Port, readDeadline.Token);
+                await Established(wire, token);
+                committed = true;
+                var elapsed = Stopwatch.StartNew();
+                var finish = beginTunnel(peer.IdnHost, peer.Port, application);
+                try { await Tunnel(wire, remote, token); }
+                finally { finish(elapsed.ElapsedMilliseconds); }
+                return;
+            }
+
+            var url = ResolveUrl(words[1], headers, tlsPeer);
+            RejectListener(url);
+            if(tlsPeer != null && words[0]=="GET" && TransportWire.Values(headers,"Upgrade").Any(v=>v.Equals("websocket",StringComparison.OrdinalIgnoreCase)))
+            {
+                await WebSocketUpgrade(wire,url,headers,application,()=>committed=true,token);return;
+            }
+            if (TransportWire.Values(headers, "Expect").Any(v => v.Equals("100-continue", StringComparison.OrdinalIgnoreCase)))
+                await wire.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), token);
+            readDeadline.CancelAfter(TimeSpan.FromMinutes(5));
+            var body = await wire.ReadBody(headers, readDeadline.Token);
+            var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = application };
+            request.Incoming = new IncomingHttpRequest(originalHead.ToString(), body, body.LongLength,
+                TransportWire.Values(headers, "Content-Type").FirstOrDefault() ?? "");
+            var response = await handle(request, token);
+            committed = true;
+            await SendResponse(wire, response, request.Method, token);
+        }
+        catch (Exception e) when (!committed && !token.IsCancellationRequested && e is not EndOfStreamException)
+        {
+            int status = e is InvalidDataException or UriFormatException ? 400 : 502;
+            var error = new Packet { Status = status, Body = Encoding.UTF8.GetBytes(e.Message), Headers = [new("Content-Type", "text/plain; charset=utf-8")] };
+            await SendResponse(wire, error, "GET", token);
+        }
+    }
+
+    private static Task Established(Stream stream, CancellationToken token) =>
+        stream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), token).AsTask();
+
+    private static async Task Tunnel(Stream client, TcpClient remote, CancellationToken token)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var network = remote.GetStream();
+        var outbound = client.CopyToAsync(network, linked.Token);
+        var inbound = network.CopyToAsync(client, linked.Token);
+        try
+        {
+            if (await Task.WhenAny(outbound, inbound) == outbound && outbound.IsCompletedSuccessfully)
+            {
+                remote.Client.Shutdown(SocketShutdown.Send);
+                await inbound.WaitAsync(TimeSpan.FromSeconds(15), token);
+            }
+        }
+        finally
+        {
+            await linked.CancelAsync();
+            try { await Task.WhenAll(outbound, inbound); }
+            catch (Exception) when (linked.IsCancellationRequested) { }
+        }
+    }
+
+    private static Uri ParseAuthority(string authority, string scheme)
+    {
+        if (authority.Length == 0 || authority.Any(c => char.IsWhiteSpace(c) || "/?#@\\".Contains(c)) ||
+            !Uri.TryCreate(scheme + "://" + authority, UriKind.Absolute, out var result) || result.Host.Length == 0)
+            throw new InvalidDataException("Некорректный хост.");
+        return result;
+    }
+
+    private static Uri ResolveUrl(string target, List<Header> headers, Uri? peer)
+    {
+        Uri result;
+        if (target.StartsWith('/'))
+        {
+            var host = TransportWire.Values(headers, "Host");
+            if (host.Length != 1) throw new InvalidDataException("Требуется единственный Host.");
+            var basis = ParseAuthority(host[0], peer?.Scheme ?? "http");
+            result = new Uri(basis.GetLeftPart(UriPartial.Authority) + target);
+        }
+        else if (!Uri.TryCreate(target, UriKind.Absolute, out result!))
+            throw new InvalidDataException("Некорректный адрес.");
+        if (result.Scheme != (peer?.Scheme ?? "http") || result.UserInfo.Length != 0 || result.Fragment.Length != 0)
+            throw new InvalidDataException("Ожидается HTTP URL или HTTPS через CONNECT.");
+        if (peer is not null && Uri.Compare(peer, result, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
+            throw new InvalidDataException("Хост запроса отличается от хоста TLS-туннеля.");
+        return result;
+    }
+
+    private void RejectListener(Uri uri)
+    {
+        if (uri.IsLoopback && uri.Port == Port && Port != 0) throw new InvalidDataException("Адрес указывает на сам прокси.");
+    }
+
+    public async Task<Packet> ForwardAsync(Packet request, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(responseTimeout);
+        try
+        {
+            return await SendAndReadAsync(request, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested &&
+            (deadline.IsCancellationRequested || ex.InnerException is TimeoutException))
+        {
+            throw new HttpRequestException("Истекло время ожидания ответа сервера.", ex, HttpStatusCode.GatewayTimeout);
+        }
+    }
+
+    private async Task<Packet> SendAndReadAsync(Packet request, CancellationToken token)
+    {
+        var url = new Uri(request.Url);
+        if (url.Scheme is not ("http" or "https") || url.UserInfo.Length != 0) throw new InvalidDataException("Ожидается URL HTTP или HTTPS.");
+        RejectListener(url);
+        using var outbound = new HttpRequestMessage(new HttpMethod(request.Method), url) { Version = HttpVersion.Version11, VersionPolicy = HttpVersionPolicy.RequestVersionExact };
+        var headers = TransportWire.EndToEnd(request.Headers);
+        bool hasContent = request.Body.Length != 0 || headers.Any(h => h.Name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)) ||
+                          request.Method is "POST" or "PUT" or "PATCH";
+        if (hasContent) outbound.Content = new ByteArrayContent(request.Body);
+        foreach (var h in headers)
+        {
+            TransportWire.ValidateHeader(h);
+            if (h.Name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) || h.Name.Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!outbound.Headers.TryAddWithoutValidation(h.Name, h.Value))
+                outbound.Content?.Headers.TryAddWithoutValidation(h.Name, h.Value);
+        }
+        outbound.Headers.Host = url.Authority;
+        if (outbound.Content is not null) outbound.Content.Headers.ContentLength = request.Body.LongLength;
+
+        HttpResponseMessage received;
+        try
+        {
+            received = await upstream.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // HttpClient may add negotiated Accept-Encoding; capture after its handlers run.
+            var sent = Flatten(outbound.Headers.NonValidated).ToList();
+            if (outbound.Content is not null) sent.AddRange(Flatten(outbound.Content.Headers.NonValidated));
+            request.Headers = sent;
+        }
+        using var response = received;
+        var normalized = Flatten(response.Headers.NonValidated).Concat(Flatten(response.Content.Headers.NonValidated)).ToList();
+        using var content = await response.Content.ReadAsStreamAsync(token);
+        using var data = new MemoryStream();
+        var buffer = new byte[32768];
+        int n;
+        while ((n = await content.ReadAsync(buffer, token)) != 0)
+        {
+            if (data.Length + n > TransportWire.BodyLimit) throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
+            data.Write(buffer, 0, n);
+        }
+        return new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
+            StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized), Body = data.ToArray() };
+    }
+
+    private static IEnumerable<Header> Flatten(System.Net.Http.Headers.HttpHeadersNonValidated headers) =>
+        headers.SelectMany(pair => pair.Value.Select(value => new Header(pair.Key, value)));
+
+    public static bool ResponseHasBody(string method, int status) => method != "HEAD" && status is not (204 or 205 or 304);
+
+    public static string ClientResponseHead(Packet response, string method, long bodyLength)
+    {
+        int status = response.Status;
+        var text = new StringBuilder($"HTTP/1.1 {status} {(HttpStatusCode)status}\r\n");
+        var noBody = !ResponseHasBody(method, status);
+        var headers = TransportWire.EndToEnd(response.Headers);
+        foreach (var h in headers)
+        {
+            if (!h.Name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) text.Append(h.Name).Append(": ").Append(h.Value).Append("\r\n");
+        }
+        if (!noBody || status == 205)
+            text.Append("Content-Length: ").Append(noBody ? 0 : bodyLength).Append("\r\n");
+        else if (method == "HEAD" || status == 304)
+        {
+            var originalLength = TransportWire.Values(headers, "Content-Length").FirstOrDefault();
+            if (long.TryParse(originalLength, NumberStyles.None, CultureInfo.InvariantCulture, out long length))
+                text.Append("Content-Length: ").Append(length).Append("\r\n");
+        }
+        text.Append("Connection: close\r\n\r\n");
+        return text.ToString();
+    }
+
+    private static async Task SendResponse(Stream stream, Packet response, string method, CancellationToken token)
+    {
+        if (response.Status is < 200 or > 599) throw new InvalidDataException("Недопустимый статус ответа.");
+        foreach (var h in response.Headers) TransportWire.ValidateHeader(h);
+        var head = ClientResponseHead(response, method, response.Body.LongLength);
+        await stream.WriteAsync(Encoding.Latin1.GetBytes(head), token);
+        if (ResponseHasBody(method, response.Status)) await stream.WriteAsync(response.Body, token);
+        await stream.FlushAsync(token);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+        upstream.Dispose();
+    }
+}

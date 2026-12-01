@@ -1,0 +1,311 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using TraceDesk.Core;
+
+internal static class TransportChecks
+{
+    private const string PreviewHost = "events.example.test";
+
+    private sealed class DelayedBodyHandler(Stream body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+    }
+
+    private static async Task CheckDelayedBody(Certificates certificates, bool cancelFromCaller)
+    {
+        var pipe = new System.IO.Pipelines.Pipe();
+        using var caller = new CancellationTokenSource();
+        await using var transport = new ProxyTransport(certificates, _ => true,
+            (_, _) => throw new NotSupportedException(), (_, _, _) => _ => { },
+            new DelayedBodyHandler(pipe.Reader.AsStream()), TimeSpan.FromMilliseconds(cancelFromCaller ? 10000 : 100));
+        try
+        {
+            var pending = transport.ForwardAsync(new Packet { Url = "http://example.test/slow" }, caller.Token);
+            if (cancelFromCaller) caller.Cancel();
+            await pending.WaitAsync(TimeSpan.FromSeconds(3));
+            throw new Exception("An incomplete response unexpectedly completed");
+        }
+        catch (HttpRequestException ex) when (!cancelFromCaller && ex.StatusCode == HttpStatusCode.GatewayTimeout) { }
+        catch (OperationCanceledException) when (cancelFromCaller && caller.IsCancellationRequested) { }
+        finally
+        {
+            caller.Cancel();
+            await pipe.Writer.CompleteAsync();
+        }
+    }
+    public static async Task RunAsync()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "tracedesk-transport-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            JournalFeatureChecks.Run();
+            CheckSocketJsonPreview();
+            WindowsRecovery(directory);
+            await TlsAndTunnels(directory);
+        }
+        finally
+        {
+            // Only the two authorities and the recovery file created by this test may exist here.
+            foreach (var name in new[] { "client", "origin" })
+            {
+                var child = Path.Combine(directory, name);
+                if (Directory.Exists(child))
+                {
+                    File.Delete(Path.Combine(child, "authority.dpapi"));
+                    Directory.Delete(child);
+                }
+            }
+            File.Delete(Path.Combine(directory, "proxy-recovery.json"));
+            Directory.Delete(directory);
+        }
+    }
+
+    private static void CheckSocketJsonPreview()
+    {
+        const string source = """[{"То поле":[1.2300e+10,null,false],"T\u006fKeN":{"nested":["secret"]},"tokenCount":42,"TOKEN":123,"TOKEN":[]}]""";
+        const string expected = """[{"То поле":[1.2300e+10,null,false],"T\u006fKeN":"[скрыто]","tokenCount":42,"TOKEN":"[скрыто]","TOKEN":"[скрыто]"}]""";
+        var input = Encoding.UTF8.GetBytes(source);
+        foreach (bool allowPlainText in new[] { false, true })
+        {
+            var preview = SocketJsonPreview.ForText(input, (ulong)input.Length, allowPlainText, out _);
+            Check(Encoding.UTF8.GetString(preview) == expected, "only Token values are replaced, including duplicate and escaped keys");
+            Check(SocketJsonPreview.ForText(input, (ulong)input.Length + 1, allowPlainText, out _).Length == 0,
+                "truncated JSON has no raw fallback");
+            var invalid = """{"Token":"secret","""u8.ToArray();
+            Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, allowPlainText, out _).Length == 0,
+                "malformed JSON has no raw fallback");
+        }
+    }
+
+    private sealed class Settings(ProxyProfile value) : IUserProxySettings
+    {
+        public ProxyProfile Value = value;
+        public ProxyProfile Read() => Value;
+        public void Write(ProxyProfile state) => Value = state;
+    }
+
+    private static void WindowsRecovery(string directory)
+    {
+        var previous = new ProxyProfile(9, "previous.test:1234", "<local>");
+        var settings = new Settings(previous);
+        var owner = new WindowsProxy(directory, settings);
+        owner.Enable(8888);
+        Check(owner.HasRecovery && settings.Value.Server == "127.0.0.1:8888", "save current user proxy profile");
+        Check(owner.Restore() && settings.Value == previous && !owner.HasRecovery, "restore on stop");
+        owner.Enable(8888);
+        var restarted = new WindowsProxy(directory, settings);
+        Check(restarted.HasRecovery && restarted.Restore() && settings.Value == previous, "restore after restart");
+        owner.Enable(8888);
+        var changed = new ProxyProfile(3, "changed.test:2345", "");
+        settings.Value = changed;
+        Check(!restarted.Restore() && settings.Value == changed && !owner.HasRecovery, "retain externally changed settings");
+    }
+
+    private static async Task TlsAndTunnels(string directory)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        using var originCA = new Certificates(Path.Combine(directory, "origin"));
+        using var clientCA = new Certificates(Path.Combine(directory, "client"));
+        await CheckDelayedBody(clientCA, false);
+        await CheckDelayedBody(clientCA, true);
+        Console.WriteLine("PASS HTTP response body deadline and caller cancellation");
+        using var certificate = originCA.GetServerCertificate("localhost");
+        using var externalCertificate = originCA.GetServerCertificate(PreviewHost);
+        using var origin = new TcpListener(IPAddress.Loopback, 0);
+        origin.Start();
+        var originPort = ((IPEndPoint)origin.LocalEndpoint).Port;
+        var originTask = RunOrigin(origin, certificate, externalCertificate, token);
+        var tunneled = new TaskCompletionSource<(string Host, int Port)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool inspect = true;
+        int captured = 0;
+        using var upstream = new SocketsHttpHandler
+        {
+            UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
+            ConnectCallback = async (context, ct) =>
+            {
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+                try
+                {
+                    Check(context.DnsEndPoint.Host is "localhost" or PreviewHost, "expected test origin");
+                    await socket.ConnectAsync(IPAddress.Loopback, context.DnsEndPoint.Port, ct);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch { socket.Dispose(); throw; }
+            },
+            SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = Trust(originCA.Root) }
+        };
+        ProxyTransport? proxy = null;
+        using var clientProcess = System.Diagnostics.Process.GetCurrentProcess();
+        void CheckSource(string? name) => Check(!OperatingSystem.IsWindows() || name == clientProcess.ProcessName, "local client process");
+        try
+        {
+            proxy = new ProxyTransport(clientCA, _ => inspect, async (packet, ct) =>
+            {
+                Interlocked.Increment(ref captured);
+                CheckSource(packet.ClientApplication);
+                if (packet.Url == "http://fixture.test/chunk") return new Packet { Status = 200, Body = packet.Body };
+                return await proxy!.ForwardAsync(packet, ct);
+            }, (host, port, application) => _ =>
+            {
+                CheckSource(application);
+                tunneled.TrySetResult((host, port));
+            }, upstream);
+            proxy.Start(0);
+            using (var plain = new TcpClient())
+            {
+                await plain.ConnectAsync(IPAddress.Loopback, proxy.Port, token);
+                var stream = plain.GetStream();
+                await stream.WriteAsync("POST http://fixture.test/chunk HTTP/1.1\r\nHost: fixture.test\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"u8.ToArray(), token);
+                var plainReply = await new StreamReader(stream).ReadToEndAsync(token);
+                Check(plainReply.Contains("200 OK") && plainReply.EndsWith("abc"), "chunked HTTP body");
+            }
+            var inspected = await ViaConnect(proxy.Port, originPort, clientCA.Root, token);
+            Check(inspected.EndsWith("local-origin") && captured == 2, "selected-host inspected HTTPS reaches trusted local TLS origin");
+            var seen=new System.Collections.Concurrent.ConcurrentQueue<string>();
+            int opened = 0;
+            proxy.SocketOpened += (request, response, _) =>
+            {
+                Interlocked.Increment(ref opened);
+                CheckSource(request.ClientApplication);
+                Check(request.Url.StartsWith("wss://") && request.Method == "GET" && response.Status == 101, "WSS connection metadata");
+                return message => seen.Enqueue(message.Direction + " " + message.Kind + " " + message.Content);
+            };
+            var echoed=await ViaConnect(proxy.Port,originPort,clientCA.Root,token,true);
+            while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
+            Check(opened == 1 && echoed=="ok" && seen.Contains("К серверу text ok") && seen.Contains("От сервера text ok"), "WSS duplex relay grouped under one connection");
+            Console.WriteLine("PASS WSS: TLS Upgrade and frame in both directions at loopback origin");
+            foreach (bool allowsPreview in new[] { true, false })
+            {
+                seen.Clear();
+                string path = allowsPreview ? "/preview" : "/socket";
+                var reply = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, true, PreviewHost, path);
+                while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
+                Check(reply == "ok" && seen.Contains("К серверу text ok") == allowsPreview &&
+                    seen.Contains("От сервера text ok") == allowsPreview, "external WSS preview scoped to each origin handshake");
+                Check(seen.Count(x => x.Contains(" text ")) == 2, "both external WSS directions recorded");
+            }
+            Console.WriteLine("PASS external WSS: live outgoing and fragmented incoming messages, per-connection opt-in");
+            seen.Clear();
+            const string json = """{"type":"custom-event","names":["ABC@XYZ","demo"],"v":0.12345678901234567890,"payload":{"Token":"fixture-only"}}""";
+            Check(await ViaConnect(proxy.Port, originPort, clientCA.Root, token, true, PreviewHost, "/socket", json) == json,
+                "original JSON is delivered intact to the client");
+            while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
+            foreach (var direction in new[] { "К серверу", "От сервера" })
+            {
+                var prefix = direction + " text ";
+                Check(seen.Single(x => x.StartsWith(prefix))[prefix.Length..] == json.Replace("fixture-only", "[скрыто]"),
+                    "external JSON without a response header retains original values except Token");
+            }
+            Check(!seen.Any(x => x.Contains("fixture-only")), "original private string is absent from the journal");
+            Console.WriteLine("PASS proxy WSS: both live JSON directions on an external hostname without a preview header");
+            inspect = false;
+            var opaque = await ViaConnect(proxy.Port, originPort, originCA.Root, token);
+            Check(opaque.EndsWith("local-origin") && captured == 2, "opaque CONNECT keeps origin identity and body private");
+            var tunnel = await tunneled.Task.WaitAsync(token);
+            Check(tunnel.Host == "localhost" && tunnel.Port == originPort, "opaque tunnel metadata");
+
+            await using var defaults = new ProxyTransport(clientCA, _ => true, (_, _) => throw new InvalidOperationException(), (_, _, _) => { });
+            try
+            {
+                await defaults.ForwardAsync(new Packet { Method = "GET", Url = $"https://localhost:{originPort}/" }, token);
+                throw new InvalidOperationException("Unexpected trust of the test authority");
+            }
+            catch (HttpRequestException e) when (e.InnerException is AuthenticationException || e.HttpRequestError == HttpRequestError.SecureConnectionError) { }
+        }
+        finally
+        {
+            if (proxy is not null) await proxy.DisposeAsync();
+            timeout.Cancel();
+            origin.Stop();
+            try { await originTask; } catch (Exception) when (token.IsCancellationRequested) { }
+        }
+    }
+
+    private static async Task RunOrigin(TcpListener origin, X509Certificate2 certificate, X509Certificate2 externalCertificate, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            using var socket = await origin.AcceptTcpClientAsync(token);
+            using var tls = new SslStream(socket.GetStream());
+            try
+            {
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificateSelectionCallback = (_, host) => host == PreviewHost ? externalCertificate : certificate
+                }, token);
+                var reader = new StreamReader(tls, leaveOpen: true);
+                var first=await reader.ReadLineAsync(token);
+                while (await reader.ReadLineAsync(token) is { Length: > 0 } line)
+                    Check(!line.StartsWith("Sec-WebSocket-Extensions:", StringComparison.OrdinalIgnoreCase), "upstream receives an uncompressed WebSocket offer");
+                if(first is "GET /socket HTTP/1.1" or "GET /preview HTTP/1.1")
+                {
+                    string previewHeader = first == "GET /preview HTTP/1.1" ? "TraceDesk-WebSocket-Preview: allow\r\n" : "";
+                    await tls.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n{previewHeader}\r\n"),token);
+                    var header = new byte[6];
+                    await tls.ReadExactlyAsync(header, token);
+                    Check(header[0] == 129 && (header[1] & 128) != 0, "masked client frame");
+                    var payload = new byte[header[1] & 127];
+                    await tls.ReadExactlyAsync(payload, token);
+                    for (int i = 0; i < payload.Length; i++) payload[i] ^= header[2 + i % 4];
+                    await tls.WriteAsync(new byte[] { 1, 1, payload[0], 128, (byte)(payload.Length - 1) }, token);
+                    await tls.WriteAsync(payload.AsMemory(1), token);
+                    continue;
+                }
+                await tls.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nlocal-origin"u8.ToArray(), token);
+                await tls.ShutdownAsync();
+            }
+            catch (AuthenticationException) { /* The production validation test rejects this private CA. */ }
+            catch (IOException) { /* A peer may close after reading the framed response. */ }
+        }
+    }
+
+    private static X509ChainPolicy Trust(X509Certificate2 root)
+    {
+        var policy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
+        policy.CustomTrustStore.Add(root);
+        return policy;
+    }
+
+    private static async Task<string> ViaConnect(int proxyPort, int originPort, X509Certificate2 root, CancellationToken token,bool webSocket=false, string host="localhost", string path="/socket", string message="ok")
+    {
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxyPort, token);
+        var stream = client.GetStream();
+        var authority = $"{host}:{originPort}";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n"), token);
+        var reader = new StreamReader(stream, leaveOpen: true);
+        var status = await reader.ReadLineAsync(token);
+        Check(status?.Contains("200") == true, "CONNECT accepted: " + status);
+        while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+        using var tls = new SslStream(stream, leaveInnerStreamOpen: true);
+        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = host, CertificateChainPolicy = Trust(root) }, token);
+        if(webSocket)
+        {
+            await tls.WriteAsync(Encoding.ASCII.GetBytes($"GET {path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n"),token);
+            var wire=new TransportWire(tls);
+            Check((await wire.Line(token)).Contains("101"),"WSS upgrade status");await wire.Headers(token);
+            var payload = Encoding.UTF8.GetBytes(message);
+            Check(payload.Length is >= 2 and <= 125, "short fixture message");
+            await tls.WriteAsync(new byte[] { 129, (byte)(128 + payload.Length), 1, 2, 3, 4 }, token);
+            for (int i = 0; i < payload.Length; i++) payload[i] ^= (byte)(1 + i % 4);
+            await tls.WriteAsync(payload, token);
+            var reply = new byte[payload.Length + 4];
+            await wire.ReadExactlyAsync(reply, token);
+            return Encoding.UTF8.GetString([reply[2], .. reply.AsSpan(5)]);
+        }
+        await tls.WriteAsync(Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"), token);
+        return await new StreamReader(tls, leaveOpen: true).ReadToEndAsync(token);
+    }
+
+    private static void Check(bool ok, string feature)
+    {
+        if (!ok) throw new InvalidOperationException("Transport check failed: " + feature);
+    }
+}

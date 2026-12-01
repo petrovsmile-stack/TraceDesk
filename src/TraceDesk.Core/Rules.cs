@@ -1,0 +1,334 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace TraceDesk.Core;
+
+public abstract class Rule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "Правило";
+    public string Method { get; set; } = "ANY";
+    public bool Enabled { get; set; } = true;
+
+    internal bool MatchesMethod(string method) => Enabled &&
+        (Method == "ANY" || Method.Equals(method, StringComparison.OrdinalIgnoreCase));
+}
+
+public abstract class EndpointRule : Rule
+{
+    public string Host { get; set; } = "localhost";
+    public string Path { get; set; } = "/";
+    internal bool Matches(Packet packet, Uri uri) => MatchesMethod(packet.Method)
+        && (Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase)
+            || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase))
+        && Path == uri.AbsolutePath;
+}
+
+public sealed class BreakpointRule : EndpointRule
+{
+    public string Stage { get; set; } = "Both";
+}
+
+public sealed class MapRule : EndpointRule
+{
+    public string? Pattern { get; set; }
+    public string MatchKind { get; set; } = "Exact";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string UrlExpression => Pattern ?? LegacyExpression();
+    private string LegacyExpression()
+    {
+        var port = Uri.TryCreate("http://" + Host, UriKind.Absolute, out var uri) && Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase)
+            ? @"(?::\d+)?" : "";
+        return @"\A(?i:https?://" + Regex.Escape(Host) + ")" + port + Regex.Escape(Path) + @"(?:\?[^#]*)?\z";
+    }
+    public bool MatchesUrl(string url)
+    {
+        if (Pattern != null) return UrlMatcher.Matches(url, Pattern, MatchKind);
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && (Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase)
+            || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase)) && Path == uri.AbsolutePath;
+    }
+    public int Status { get; set; } = 200;
+    public List<Header> Headers { get; set; } = [];
+    public string FilePath { get; set; } = "";
+}
+
+public sealed class ScriptRule : Rule
+{
+    public string Pattern { get; set; } = "";
+    public string MatchKind { get; set; } = "Exact";
+    public string RequestCode { get; set; } = "";
+    public string ResponseCode { get; set; } = "";
+
+    internal bool Matches(string url) => UrlMatcher.Matches(url, Pattern, MatchKind);
+}
+
+internal static class UrlMatcher
+{
+    internal static bool Matches(string url, string expression, string mode)
+    {
+        if (mode == "Exact") return url == expression;
+        string pattern = mode == "Mask"
+            ? @"\A" + Regex.Escape(expression).Replace(@"\*", ".*").Replace(@"\?", ".") + @"\z"
+            : expression;
+        return Regex.IsMatch(url, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    }
+}
+
+public sealed class RuleSet
+{
+    public bool BreakpointsEnabled { get; set; } = true;
+    public bool MapsEnabled { get; set; } = true;
+    public bool ScriptsEnabled { get; set; } = true;
+    public List<string> ScriptHosts { get; set; } = [];
+    public List<ScriptRule> Scripts { get; set; } = [];
+    public List<BreakpointRule> Breakpoints { get; set; } = [];
+    public List<MapRule> Maps { get; set; } = [];
+}
+
+public sealed class PendingPause
+{
+    private readonly Packet _message;
+    private readonly Packet _request;
+    private readonly TaskCompletionSource<Packet> _completion =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal PendingPause(string stage, string name, Packet message, Packet request)
+    {
+        Stage = stage;
+        RuleName = name;
+        _message = message.Clone();
+        _request = request.Clone();
+    }
+
+    public Guid Id { get; } = Guid.NewGuid();
+    public string Stage { get; }
+    public string RuleName { get; }
+    public Packet Message => _message.Clone();
+    public Packet Request => _request.Clone();
+    internal Task<Packet> Completion => _completion.Task;
+
+    public void Continue(Packet? edited = null)
+    {
+        var next = edited?.Clone() ?? _message;
+        if (edited is not null) MessageEdits.Validate(next, _message, Stage);
+        _completion.TrySetResult(next);
+    }
+
+    public void Cancel() => _completion.TrySetException(new OperationCanceledException("Обмен отменён на брейкпоинте."));
+}
+
+public sealed class RuleEngine
+{
+    private readonly object _gate = new();
+    private readonly string _directory;
+    private readonly string _settingsPath;
+    private readonly ConcurrentDictionary<Guid, PendingPause> _pending = new();
+    private RuleSet _state;
+    private static readonly JsonSerializerOptions Storage = new() { WriteIndented = true };
+
+    public RuleEngine(string dataDir)
+    {
+        _directory = Path.GetFullPath(dataDir);
+        _settingsPath = Path.Combine(_directory, "rules.json");
+        _state = File.Exists(_settingsPath)
+            ? JsonSerializer.Deserialize<RuleSet>(File.ReadAllBytes(_settingsPath)) ?? new()
+            : new();
+        foreach (var map in _state.Maps)
+            if (!string.IsNullOrWhiteSpace(map.FilePath)) map.FilePath = Path.GetFullPath(map.FilePath, _directory);
+    }
+
+    public event Action? PendingChanged;
+    public event Action? RulesChanged;
+    public IReadOnlyList<PendingPause> Pending => _pending.Values.ToArray();
+    public TimeSpan PauseTimeout { get; set; } = TimeSpan.FromMinutes(2);
+    public event Action<string,string>? ScriptConsole;
+    public RuleSet Read()
+    {
+        lock (_gate)
+            return JsonSerializer.Deserialize<RuleSet>(JsonSerializer.SerializeToUtf8Bytes(_state))!;
+    }
+
+    public byte[] ReadManagedMapBody(MapRule rule)
+    {
+        lock (_gate)
+        {
+            if (!ManagedBody(rule.FilePath)) throw new InvalidOperationException("Тело подмены находится за пределами папки ответов TraceDesk.");
+            var file = new FileInfo(rule.FilePath);
+            if (file.Length > 1024 * 1024) throw new InvalidOperationException("Тело подмены превышает 1 МиБ.");
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                (file.Directory!.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Тело подмены должно храниться в папке ответов TraceDesk.");
+            return File.ReadAllBytes(rule.FilePath);
+        }
+    }
+
+    public static void CheckScript(ScriptRule rule)
+    {
+        foreach (var code in new[] { rule.RequestCode, rule.ResponseCode })
+            if (!string.IsNullOrWhiteSpace(code))
+            {
+                try { Jint.Engine.PrepareScript("'use strict'; (function(message) {\n" + code + "\n});"); }
+                catch (Jint.ScriptPreparationException ex)
+                { throw new ArgumentException("Синтаксическая ошибка JavaScript. " + ex.Message, ex); }
+            }
+    }
+
+    public void Save(RuleSet value)
+    {
+        lock (_gate)
+        {
+            foreach (var rule in value.Scripts)
+            {
+                if (rule.MatchKind is not ("Exact" or "Mask" or "Regex"))
+                    throw new ArgumentException("Неизвестный режим сопоставления URL.");
+                if (rule.MatchKind == "Regex") _ = new Regex(rule.Pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+            }
+            foreach (var rule in value.Breakpoints.Cast<EndpointRule>().Concat(value.Maps))
+            {
+                if (rule is MapRule { Pattern: not null } map)
+                {
+                    if (string.IsNullOrWhiteSpace(map.Pattern) || map.MatchKind is not ("Exact" or "Mask" or "Regex"))
+                        throw new ArgumentException("Укажите URL и режим сопоставления.");
+                    if (map.MatchKind == "Regex") _ = new Regex(map.Pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+                    if (map.MatchKind == "Exact" && (!Uri.TryCreate(map.Pattern, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https")))
+                        throw new ArgumentException("Введите полный URL, включая http:// или https://.");
+                }
+                else if (string.IsNullOrWhiteSpace(rule.Host) || !rule.Path.StartsWith('/'))
+                    throw new ArgumentException("Укажите хост и абсолютный путь правила.");
+                _ = new HttpMethod(rule.Method);
+            }
+            foreach (var rule in value.Breakpoints)
+                if (rule.Stage is not ("Request" or "Response" or "Both")) throw new ArgumentException("Неизвестный этап паузы.");
+            foreach (var map in value.Maps)
+                MessageEdits.ValidateResponse(map.Status, map.Headers);
+            var serialized = JsonSerializer.SerializeToUtf8Bytes(value, Storage);
+            var immutableCopy = JsonSerializer.Deserialize<RuleSet>(serialized)!;
+            var disk = JsonSerializer.Deserialize<RuleSet>(serialized)!;
+            foreach (var map in disk.Maps)
+                if (ManagedBody(map.FilePath)) map.FilePath = Path.GetRelativePath(_directory, map.FilePath);
+            WriteAtomic(_settingsPath, JsonSerializer.SerializeToUtf8Bytes(disk, Storage));
+            _state = immutableCopy;
+        }
+        RulesChanged?.Invoke();
+    }
+
+    private bool ManagedBody(string path) => Path.IsPathFullyQualified(path) &&
+        string.Equals(Path.GetDirectoryName(path), Path.Combine(_directory, "responses"), StringComparison.OrdinalIgnoreCase);
+
+    public void SaveMap(MapRule rule, byte[] body)
+    {
+        lock (_gate)
+        {
+            var config = Read();
+            if (!ManagedBody(rule.FilePath))
+                rule.FilePath = Path.Combine(_directory, "responses", Guid.NewGuid().ToString("N") + ".body");
+            int index = config.Maps.FindIndex(x => x.Id == rule.Id);
+            if (index < 0) config.Maps.Add(rule); else config.Maps[index] = rule;
+            var previous = File.Exists(rule.FilePath) ? File.ReadAllBytes(rule.FilePath) : null;
+            WriteAtomic(rule.FilePath, body);
+            try { Save(config); }
+            catch
+            {
+                if (previous is null) File.Delete(rule.FilePath); else WriteAtomic(rule.FilePath, previous);
+                throw;
+            }
+        }
+    }
+
+    private static void WriteAtomic(string path, byte[] bytes)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temporary, bytes);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    public async Task<Packet> ProcessAsync(Packet request, Func<Packet, CancellationToken, Task<Packet>> forward,
+        Action<string> note, CancellationToken token)
+    {
+        RuleSet rules;
+        lock (_gate) rules = _state;
+        Uri initial = new(request.Url);
+        ScriptRule? script = null;
+        if (rules.ScriptsEnabled && rules.ScriptHosts.Any(h =>
+                h.Equals(initial.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+                h.Equals(initial.Authority, StringComparison.OrdinalIgnoreCase)))
+        {
+            foreach (var candidate in rules.Scripts.Where(s => s.MatchesMethod(request.Method)))
+            {
+                try { if (candidate.Matches(request.Url)) { script = candidate; break; } }
+                catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        Packet prepared = ScriptRunner.Run(script, request, "Request", note, token, line=>ScriptConsole?.Invoke(script!.Id,line));
+        var breakpoint = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
+            r.Matches(prepared, new Uri(prepared.Url)) && r.Stage is "Both" or "Request") : null;
+        prepared = await PauseAsync(breakpoint, "Request", prepared, prepared, note, token).ConfigureAwait(false);
+        request.Method = prepared.Method;
+        request.Url = prepared.Url;
+        request.Headers = prepared.Headers;
+        request.Body = prepared.Body;
+        Uri target = new(request.Url);
+        MapRule? map = null;
+        foreach (var candidate in rules.MapsEnabled ? rules.Maps.Where(r => r.MatchesMethod(request.Method)) : [])
+        {
+            try { if (candidate.MatchesUrl(request.Url)) { map = candidate; break; } }
+            catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
+        }
+        Packet response;
+        if (map is null) response = await forward(request, token).ConfigureAwait(false);
+        else
+        {
+            note("Локальная подмена: " + map.Name);
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(map.FilePath, token).ConfigureAwait(false);
+                response = new Packet { Status = map.Status, Headers = [.. map.Headers], Body = bytes };
+                MessageEdits.FixBodyHeaders(response);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                string error = "Ошибка локальной подмены: " + e.Message;
+                note(error);
+                response = new Packet { Status = 502, Text = error, Headers = [new("Content-Type", "text/plain; charset=utf-8")] };
+            }
+        }
+        response = ScriptRunner.Run(script, response, "Response", note, token, line=>ScriptConsole?.Invoke(script!.Id,line));
+        var responseBreak = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
+            r.Matches(request, target) && r.Stage is "Both" or "Response") : null;
+        return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
+    }
+
+    private async Task<Packet> PauseAsync(BreakpointRule? rule, string stage, Packet message, Packet request,
+        Action<string> note, CancellationToken token)
+    {
+        if (rule is null) return message;
+        var pending = new PendingPause(stage, rule.Name, message, request);
+        _pending.TryAdd(pending.Id, pending);
+        try
+        {
+            PendingChanged?.Invoke();
+            var result=await pending.Completion.WaitAsync(PauseTimeout, token).ConfigureAwait(false);
+            if(!ReferenceEquals(result,message) && (result.Method!=message.Method || result.Url!=message.Url || result.Status!=message.Status || !result.Body.AsSpan().SequenceEqual(message.Body) || !result.Headers.SequenceEqual(message.Headers)))note("Брейкпоинт: "+rule.Name);
+            return result;
+        }
+        catch (TimeoutException)
+        {
+            note("Истекло время ожидания брейкпоинта: " + rule.Name);
+            pending.Continue();
+            return await pending.Completion.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            note(token.IsCancellationRequested ? "Захват остановлен во время паузы." : "Обмен отменён пользователем.");
+            throw;
+        }
+        finally { _pending.TryRemove(pending.Id, out _); PendingChanged?.Invoke(); }
+    }
+}

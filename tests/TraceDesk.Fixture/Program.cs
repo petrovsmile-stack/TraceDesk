@@ -1,0 +1,69 @@
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using TraceDesk.Core;
+
+if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
+bool verify = args.Contains("--verify");
+if (verify)
+{
+    await RulesChecks.RunAsync();
+    await TransportChecks.RunAsync();
+    Console.WriteLine("PASS  HTTP/1.1, CONNECT, selected-host TLS, upstream trust and proxy recovery");
+}
+
+string dataDir = verify
+    ? Path.Combine(Path.GetTempPath(), "TraceDesk-fixture-" + Guid.NewGuid().ToString("N"))
+    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk-Fixture");
+Directory.CreateDirectory(dataDir);
+using var fixtureCa = new Certificates(Path.Combine(dataDir,"certs"));
+using var cert = fixtureCa.GetServerCertificate("localhost");
+string caPath = Path.Combine(dataDir, "fixture-root.cer");
+File.WriteAllBytes(caPath, fixtureCa.Root.Export(X509ContentType.Cert));
+var builder = WebApplication.CreateSlimBuilder();
+builder.Logging.ClearProviders();
+builder.WebHost.ConfigureKestrel(k =>
+{
+    k.Listen(IPAddress.Loopback, verify ? 0 : 18761);
+    k.Listen(IPAddress.Loopback, verify ? 0 : 18762, endpoint => endpoint.UseHttps(cert));
+    if (verify) k.Listen(IPAddress.Loopback, 0);
+});
+await using var app = builder.Build();
+app.MapGet("/items", () => Results.Json(new { items = new[] { new { id = 1, status = "ok" }, new { id = 2, status = "error" } } }));
+app.MapGet("/private", (HttpContext c) =>
+{
+    c.Response.Headers.Append("Set-Cookie", "demo=fixture-response; Path=/; HttpOnly");
+    return c.Request.Headers.Authorization == "Bearer fixture" && c.Request.Cookies["sid"] == "fixture"
+        ? Results.Json(new { ok = true }) : Results.Unauthorized();
+});
+app.MapGet("/redirect", (HttpContext c) => Results.Redirect($"http://localhost:{c.Connection.LocalPort}/private"));
+if (verify)
+    app.MapGet("/connection-id", (HttpContext c) => c.Connection.Id);
+if (verify)
+    app.MapGet("/redirect-port", (HttpContext c) => Results.Redirect(
+        app.Urls.Single(u => u.StartsWith("http://") && new Uri(u).Port != c.Connection.LocalPort) + "/private"));
+app.MapMethods("/echo", ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], async (HttpContext c) =>
+{
+    using var reader = new StreamReader(c.Request.Body);
+    return Results.Json(new { method = c.Request.Method, query = c.Request.QueryString.Value,
+        field = c.Request.Headers["X-Trace-Test"].ToString(), body = await reader.ReadToEndAsync() });
+});
+await app.StartAsync();
+Console.WriteLine("Fixture " + string.Join("  ",app.Urls));
+if (verify)
+{
+    try
+    {
+        await SessionChecks.CheckHostFilterAsync(app.Urls.Single(u => u.StartsWith("https://")), fixtureCa.Root, dataDir);
+        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir);
+    }
+    finally
+    {
+        await app.StopAsync();
+        Directory.Delete(dataDir, true);
+    }
+}
+else
+{
+    Console.WriteLine("Тестовый сертификат для проверки HTTPS вручную: " + caPath);
+    await app.WaitForShutdownAsync();
+}

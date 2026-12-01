@@ -1,0 +1,72 @@
+<Window x:Class="TraceDesk.Desktop.JsonTransformWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:TraceDesk.Desktop"
+        Title="Преобразование JSON · TraceDesk" Width="910" Height="630" MinWidth="590" MinHeight="390"
+        WindowStartupLocation="CenterOwner" Style="{StaticResource {x:Type Window}}">
+ <Window.Resources>
+  <Style x:Key="Caption" TargetType="TextBlock">
+   <Setter Property="Margin" Value="0,10,0,4"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="12"/>
+  </Style>
+  <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}"><Setter Property="Padding" Value="6,4"/><Setter Property="MinHeight" Value="30"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="MaxDropDownHeight" Value="295"/></Style>
+ </Window.Resources>
+ <DockPanel>
+  <Border DockPanel.Dock="Top" Padding="14,10" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+   <TextBlock Name="SourceLabel" FontFamily="{DynamicResource CodeFont}" FontSize="12" Foreground="{DynamicResource Ink}"
+              TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+  </Border>
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="260" MinWidth="180" MaxWidth="420"/><ColumnDefinition Width="5"/><ColumnDefinition Width="*" MinWidth="210"/></Grid.ColumnDefinitions>
+   <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Canvas}" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Name="BuilderPane" Margin="14,4,14,14">
+     <TextBlock Text="Массив" Style="{StaticResource Caption}"/>
+     <ComboBox Name="ArraySource" AutomationProperties.Name="Исходный массив"/>
+     <Separator Margin="0,14,0,3"/>
+     <TextBlock Text="Фильтр" Style="{StaticResource Caption}"/>
+     <ComboBox Name="FilterField" AutomationProperties.Name="Поле фильтра"/>
+     <ComboBox Name="Comparison" Margin="0,4,0,0" AutomationProperties.Name="Условие сравнения"/>
+     <TextBox Name="FilterValue" Margin="0,4,0,0" AutomationProperties.Name="Значение фильтра" ToolTip="Строка, число, true, false или null"/>
+     <Button Name="ClearConditions" Content="Снять фильтры"/><StackPanel Name="AdditionalFilters"/>
+     <Button Name="AddCondition" local:IconGlyph.Kind="Add" Content="+ Условие" HorizontalAlignment="Left" Padding="8,4" Margin="0,5,0,0"
+             ToolTip="Результат должен соответствовать всем условиям."/>
+     <TextBlock Text="Сортировка" Style="{StaticResource Caption}"/>
+     <ComboBox Name="SortField" AutomationProperties.Name="Поле сортировки"/>
+     <ComboBox Name="SortOrder" Margin="0,4,0,0" AutomationProperties.Name="Порядок сортировки"/>
+     <TextBlock Text="Поля результата" Style="{StaticResource Caption}"/>
+     <CheckBox Name="AllFields" Content="Все поля" Margin="2,1,0,3" IsChecked="True"/>
+     <TreeView Name="Projection" AutomationProperties.Name="Выбор полей результата"/>
+     <TextBlock Name="BuilderLimit" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+    </StackPanel>
+   </ScrollViewer>
+   <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{DynamicResource Line}" AutomationProperties.Name="Ширина конструктора"/>
+   <Grid Grid.Column="2" Background="{DynamicResource Surface}" Margin="0">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="1*" MinHeight="70"/><RowDefinition Height="5"/><RowDefinition Height="Auto"/><RowDefinition Height="3*" MinHeight="75"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <DockPanel Margin="12,9,12,4">
+     <CheckBox DockPanel.Dock="Right" Name="WrapText" Content="Перенос строк" VerticalAlignment="Center" Margin="6,0"/>
+     <CheckBox DockPanel.Dock="Right" Name="Manual" Content="Ручной ввод" VerticalAlignment="Center" Margin="6,0,0,0"
+               ToolTip="Снимите отметку, чтобы снова использовать параметры конструктора."/>
+     <StackPanel Orientation="Horizontal"><ComboBox Name="QueryLanguage" Width="110"/><Button Name="JqHelp" Content="Примеры jq" Visibility="Collapsed"/></StackPanel>
+    </DockPanel>
+    <TextBox Grid.Row="1" Name="Expression" FontFamily="{DynamicResource CodeFont}" FontSize="13" Margin="12,2,12,8"
+             VerticalContentAlignment="Top" Padding="8" VerticalScrollBarVisibility="Auto" TextWrapping="{DynamicResource DataTextWrapping}" HorizontalScrollBarVisibility="{DynamicResource DataHorizontalScroll}"
+             AcceptsReturn="True" AutomationProperties.Name="Выражение JMESPath"/>
+    <GridSplitter Grid.Row="2" Height="5" HorizontalAlignment="Stretch" Background="{DynamicResource Line}" AutomationProperties.Name="Высота редактора выражений"/>
+    <WrapPanel Grid.Row="3" Margin="12,5,10,3">
+     <TextBlock Text="Результат" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Margin="0,0,8,0"/>
+     <Button Name="FindResult" local:IconGlyph.Kind="Search" local:IconGlyph.IconOnly="True" Content="Найти в результате" ToolTip="Найти в результате (Ctrl+F)"/>
+     <Button Name="FoldResult" local:IconGlyph.Kind="Collapse" local:IconGlyph.IconOnly="True" Content="Свернуть всё" ToolTip="Свернуть все объекты и массивы" IsEnabled="False"/>
+     <Button Name="UnfoldResult" local:IconGlyph.Kind="Expand" local:IconGlyph.IconOnly="True" Content="Развернуть всё" ToolTip="Развернуть все объекты и массивы" IsEnabled="False"/>
+     <Button Name="CopyResult" local:IconGlyph.Kind="Copy" Content="Копировать результат" Padding="8,4" MinHeight="26"/>
+     <Button Name="ApplyResult" local:IconGlyph.Kind="Check" Content="Применить к телу"
+             Visibility="Collapsed" IsEnabled="False" Padding="8,4" MinHeight="26"/>
+    </WrapPanel>
+    <Border Grid.Row="4" Name="PreviewHost" Margin="7,0,7,6"/>
+    <Border Grid.Row="5" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="11,6">
+     <TextBlock Name="Feedback" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" MaxHeight="58" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+    </Border>
+   </Grid>
+  </Grid>
+ </DockPanel>
+</Window>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>TraceDesk.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TraceDesk</AssemblyName>
+    <RootNamespace>TraceDesk.Desktop</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="TraceDesk.ico"/>
+    <ProjectReference Include="../TraceDesk.Core/TraceDesk.Core.csproj" />
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+  </ItemGroup>
+</Project>
