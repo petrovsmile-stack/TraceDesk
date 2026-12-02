@@ -323,9 +323,22 @@ internal static class RuleDialog
                 {
                     using var document = JsonDocument.Parse(body.Text);
                 }
-                engine.SaveMap(rule, body.Text == original ? raw : Encoding.UTF8.GetBytes(body.Text));
-                owner.MapSaved(engine.Read().Maps.Single(candidate => candidate.Id == rule.Id), root);
-                owner.CloseWorkspace(root);
+                var savedText = body.Text;
+                var savedBytes = savedText == original ? raw : Encoding.UTF8.GetBytes(savedText);
+                engine.SaveMap(rule, savedBytes);
+                raw = savedBytes;
+                original = savedText;
+                hadMissingBody = false;
+                initialEnabled = rule.Enabled;
+                initialRule = JsonSerializer.Serialize(rule);
+                root.ExchangeId = null;
+                currentRules = engine.Read();
+                fields.Enabled.IsChecked = rule.Enabled;
+                heading.Text = "Редактирование подмены";
+                close.Content = "Закрыть";
+                owner.MapSaved(currentRules.Maps.Single(candidate => candidate.Id == rule.Id), root);
+                hint.SetResourceReference(TextBlock.ForegroundProperty, "SocketOutgoing");
+                hint.Text = "Подмена сохранена.";
             }
             catch (JsonException ex) { tabs.SelectedIndex = 0; ShowError(JsonError(ex)); body.Focus(); }
             catch (Exception ex) { ShowError(ex.Message); }
