@@ -1,0 +1,142 @@
+using System.Collections.ObjectModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Layout;
+using TraceDesk.Core;
+using static TraceDesk.Avalonia.ToolEditorUi;
+
+namespace TraceDesk.Avalonia;
+
+internal sealed class ToolRuleFields
+{
+    private readonly TextBox name;
+    private readonly TextBox url;
+    private readonly ComboBox method;
+    private readonly ComboBox mode;
+    internal CheckBox Enabled { get; }
+    internal Control View { get; }
+    internal string Name => name.Text?.Trim() ?? "";
+    internal string Url => url.Text?.Trim() ?? "";
+    internal string MethodValue => (string)method.SelectedItem!;
+    internal string MatchKind => MatchModes[mode.SelectedIndex];
+    internal event Action? Changed;
+
+    internal ToolRuleFields(Rule rule, string expression, string matchKind, bool script)
+    {
+        name = Input(rule.Name);
+        url = Input(expression);
+        method = Method(rule.Method);
+        method.MinWidth = 80;
+        mode = Choices(MatchLabels, MatchLabels[Math.Max(0, Array.IndexOf(MatchModes, matchKind))], "Режим URL");
+        Enabled = new CheckBox { Content = "Правило включено", IsChecked = rule.Enabled, VerticalAlignment = VerticalAlignment.Center };
+        var fields = new Grid { ColumnDefinitions = new ColumnDefinitions(script ? "*,2*" : "*,Auto"), ColumnSpacing = 10 };
+        if (script)
+        {
+            Add(fields, Field("Название", name), 0);
+            Add(fields, Field("URL", url), 0, 1);
+        }
+        else
+        {
+            Add(fields, Field("Название правила", name), 0);
+            Add(fields, Enabled, 0, 1);
+        }
+        var hint = Note();
+        void SetHint() => hint.Text = MatchKind switch
+        {
+            "Mask" => "Маска по всему URL. * — любое число символов, ? — один символ.",
+            "Regex" => "Регулярное выражение для полного URL.",
+            _ => "Полный URL, включая параметры после знака вопроса."
+        };
+        SetHint();
+        var selectors = Row(Label("Метод"), method, mode);
+        DockPanel.SetDock(selectors, Dock.Left);
+        var matching = new DockPanel { Children = { selectors, hint } };
+        hint.Margin = new Thickness(8, 0, 0, 0);
+        var form = new StackPanel { Spacing = 7 };
+        if (script)
+        {
+            var title = Label("Правило сопоставления");
+            title.FontWeight = global::Avalonia.Media.FontWeight.SemiBold;
+            DockPanel.SetDock(Enabled, Dock.Right);
+            form.Children.Add(new DockPanel { Children = { Enabled, title } });
+        }
+        form.Children.Add(fields);
+        if (!script) form.Children.Add(Field("URL", url));
+        form.Children.Add(matching);
+        View = script ? Panel(form) : form;
+        mode.SelectionChanged += (_, _) => { SetHint(); Changed?.Invoke(); };
+        method.SelectionChanged += (_, _) => Changed?.Invoke();
+        name.TextChanged += (_, _) => Changed?.Invoke();
+        url.TextChanged += (_, _) => Changed?.Invoke();
+        Enabled.Click += (_, _) => Changed?.Invoke();
+    }
+
+    internal void Apply(Rule rule)
+    {
+        if (Name.Length == 0 || Url.Length == 0) throw new ArgumentException("Укажите название и URL.");
+        rule.Name = Name;
+        rule.Method = MethodValue;
+        rule.Enabled = Enabled.IsChecked == true;
+    }
+}
+
+internal sealed class HeaderEditor : Grid
+{
+    private sealed class Entry(string name, string value)
+    {
+        public string Name { get; set; } = name;
+        public string Value { get; set; } = value;
+    }
+
+    private readonly ObservableCollection<Entry> rows;
+    private readonly DataGrid table = new() { AutoGenerateColumns = false, SelectionMode = DataGridSelectionMode.Single };
+
+    internal HeaderEditor(IEnumerable<Header> headers)
+    {
+        RowDefinitions = new RowDefinitions("*,Auto");
+        RowSpacing = 6;
+        rows = new(headers.Select(header => new Entry(header.Name, header.Value)));
+        table.ItemsSource = rows;
+        table.Columns.Add(new DataGridTextColumn
+        {
+            Header = "Имя", Binding = new Binding(nameof(Entry.Name)) { Mode = BindingMode.TwoWay },
+            Width = new DataGridLength(1, DataGridLengthUnitType.Star)
+        });
+        table.Columns.Add(new DataGridTextColumn
+        {
+            Header = "Значение", Binding = new Binding(nameof(Entry.Value)) { Mode = BindingMode.TwoWay },
+            Width = new DataGridLength(2, DataGridLengthUnitType.Star)
+        });
+        Add(this, table, 0);
+        var remove = Button("Удалить строку", () => { if (table.SelectedItem is Entry row) rows.Remove(row); });
+        remove.IsEnabled = false;
+        table.SelectionChanged += (_, _) => remove.IsEnabled = table.SelectedItem is Entry;
+        Add(this, Row(Button("+ Строка", () =>
+        {
+            table.CommitEdit();
+            var row = new Entry("", "");
+            rows.Add(row);
+            table.SelectedItem = row;
+            table.ScrollIntoView(row, table.Columns[0]);
+            table.CurrentColumn = table.Columns[0];
+            table.Focus();
+            table.BeginEdit();
+        }), remove), 1);
+    }
+
+    internal List<Header> Read()
+    {
+        table.CommitEdit();
+        if (rows.Any(row => string.IsNullOrWhiteSpace(row.Name) && !string.IsNullOrWhiteSpace(row.Value)))
+            throw new ArgumentException("Укажите имя каждого заголовка.");
+        return rows.Where(row => !string.IsNullOrWhiteSpace(row.Name)).Select(row => new Header(row.Name.Trim(), row.Value)).ToList();
+    }
+
+    internal void Reset(IEnumerable<Header> headers)
+    {
+        table.CancelEdit();
+        rows.Clear();
+        foreach (var header in headers) rows.Add(new Entry(header.Name, header.Value));
+    }
+}

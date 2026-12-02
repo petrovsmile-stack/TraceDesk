@@ -50,10 +50,9 @@ public sealed partial class MainWindow
     private void SetComparisonPage(ExchangeComparison page)
     {
         if (comparisonPage == page) return;
-        comparisonPage?.Stop();
+        if (comparisonPage != null) CloseWorkspace(comparisonPage);
         comparisonPage = page;
-        ComparisonWorkspace.Content = page;
-        WorkspaceTabs.IsVisible = true;
+        AddWorkspace(page, "Сравнение запросов", "comparison", page.Stop, activate: false);
     }
 
     private void OpenComparison(object? sender, RoutedEventArgs e)
@@ -62,24 +61,7 @@ public sealed partial class MainWindow
         ShowComparisonWorkspace(true);
     }
 
-    private void ShowJournalWorkspace(object? sender, RoutedEventArgs e) => ShowComparisonWorkspace(false);
-
-    private void ShowComparisonWorkspace(bool active)
-    {
-        ComparisonWorkspace.IsVisible = active;
-        JournalWorkspace.IsVisible = JournalFooter.IsVisible = !active;
-        JournalTab.Classes.Set("current", !active);
-        ComparisonTab.Classes.Set("current", active);
-    }
-
-    private void CloseComparison(object? sender, RoutedEventArgs e)
-    {
-        ShowComparisonWorkspace(false);
-        comparisonPage?.Stop();
-        comparisonPage = null;
-        ComparisonWorkspace.Content = null;
-        WorkspaceTabs.IsVisible = false;
-    }
+    private void ShowComparisonWorkspace(bool active) => ShowWorkspace(active ? comparisonPage : null);
 
     internal IReadOnlyDictionary<string, string>? GetComparisonArrayKeys(string scope) =>
         ReadArrayKeys().GetValueOrDefault(scope);

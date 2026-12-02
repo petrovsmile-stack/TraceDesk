@@ -47,9 +47,10 @@ public static class JsonQueries
 
     private static async Task<string> RunJqAsync(string body, string expression, CancellationToken ct)
     {
-        string executable = Path.Combine(AppContext.BaseDirectory, "jq.exe");
+        string command = OperatingSystem.IsWindows() ? "jq.exe" : "jq";
+        string executable = Path.Combine(AppContext.BaseDirectory, command);
         var utf8 = new UTF8Encoding(false);
-        var start = new ProcessStartInfo(File.Exists(executable) ? executable : "jq.exe")
+        var start = new ProcessStartInfo(File.Exists(executable) ? executable : command)
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
@@ -60,7 +61,7 @@ public static class JsonQueries
         using var process = new Process { StartInfo = start };
         try { process.Start(); }
         catch (System.ComponentModel.Win32Exception e)
-        { throw new InvalidOperationException("Не удалось запустить jq.exe: " + e.Message, e); }
+        { throw new InvalidOperationException($"Не удалось запустить {command}: {e.Message}", e); }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         using var registration = timeout.Token.Register(() =>

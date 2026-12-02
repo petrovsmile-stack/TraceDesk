@@ -111,6 +111,8 @@ public sealed class PendingPause
     public Guid Id { get; } = Guid.NewGuid();
     public string Stage { get; }
     public string RuleName { get; }
+    internal string RequestMethod => _request.Method;
+    internal string RequestUrl => _request.Url;
     public Packet Message => _message.Clone();
     public Packet Request => _request.Clone();
     internal Task<Packet> Completion => _completion.Task;
@@ -156,13 +158,17 @@ public sealed class RuleEngine
             return JsonSerializer.Deserialize<RuleSet>(JsonSerializer.SerializeToUtf8Bytes(_state))!;
     }
 
-    public byte[] ReadManagedMapBody(MapRule rule)
+    public byte[] ReadManagedMapBody(MapRule rule) => ReadManagedMapBody(rule, 1024 * 1024);
+
+    internal byte[] ReadMapBodyForEditor(MapRule rule) => ReadManagedMapBody(rule, null);
+
+    private byte[] ReadManagedMapBody(MapRule rule, int? limit)
     {
         lock (_gate)
         {
             if (!ManagedBody(rule.FilePath)) throw new InvalidOperationException("Тело подмены находится за пределами папки ответов TraceDesk.");
             var file = new FileInfo(rule.FilePath);
-            if (file.Length > 1024 * 1024) throw new InvalidOperationException("Тело подмены превышает 1 МиБ.");
+            if (limit is int maxLength && file.Length > maxLength) throw new InvalidOperationException("Тело подмены превышает 1 МиБ.");
             if ((file.Attributes & FileAttributes.ReparsePoint) != 0 ||
                 (file.Directory!.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidOperationException("Тело подмены должно храниться в папке ответов TraceDesk.");

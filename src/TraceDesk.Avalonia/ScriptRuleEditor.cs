@@ -1,0 +1,228 @@
+using System.Text;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using TraceDesk.Core;
+using static TraceDesk.Avalonia.ToolEditorUi;
+
+namespace TraceDesk.Avalonia;
+
+internal sealed class ScriptRuleEditor : Grid, IDisposable
+{
+    private readonly RuleEngine engine;
+    private readonly Action<string, string> appendLog;
+    private bool disposed;
+
+    internal ScriptRuleEditor(Window owner, RuleEngine engine, ScriptRule rule, bool editing, Action<ScriptRule> saved, Action close)
+    {
+        this.engine = engine;
+        Margin = new Thickness(12, 8, 12, 10);
+        RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto");
+        RowSpacing = 8;
+        var fields = new ToolRuleFields(rule, rule.Pattern, rule.MatchKind, script: true);
+        Add(this, fields.View, 0);
+
+        var request = new ToolTextEditor("Код обработчика запроса", editable: true, "JavaScript", lineNumbers: true) { Text = rule.RequestCode };
+        var response = new ToolTextEditor("Код обработчика ответа", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ResponseCode };
+        var imported = new ToolTextEditor("Код скрипта Proxyman", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ProxymanCode };
+        var nativeTabs = new[] { Tab("Запрос", request), Tab("Ответ", response) };
+        var compatibilityTab = Tab("JavaScript", imported);
+        var tabs = new TabControl();
+        int nativeIndex = request.Text.Length == 0 && response.Text.Length != 0 ? 1 : 0;
+        var format = Choices([ScriptRule.NativeFormat, ScriptRule.ProxymanFormat], rule.Format, "Формат скрипта");
+        var help = Note();
+        var status = Note();
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var openFile = Button("Открыть .js…", async () =>
+        {
+            try
+            {
+                var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "Открыть JavaScript", FileTypeFilter = [new FilePickerFileType("JavaScript") { Patterns = ["*.js"] }]
+                });
+                if (disposed || files.FirstOrDefault() is not { } file) return;
+                await using var stream = await file.OpenReadAsync();
+                var bytes = new byte[128 * 1024 + 1];
+                int length = await stream.ReadAtLeastAsync(bytes, bytes.Length, false);
+                if (length == bytes.Length) throw new IOException("Код скрипта превышает лимит 128 КиБ.");
+                if (disposed) return;
+                using var reader = new StreamReader(new MemoryStream(bytes, 0, length), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                imported.ReplaceText(await reader.ReadToEndAsync());
+                imported.Focus();
+            }
+            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
+        });
+        var formatBar = new DockPanel();
+        var selectors = Row(Label("Формат"), format, openFile);
+        DockPanel.SetDock(selectors, Dock.Left);
+        help.Margin = new Thickness(8, 0, 0, 0);
+        formatBar.Children.Add(selectors);
+        formatBar.Children.Add(help);
+        Add(this, Panel(formatBar), 1);
+
+        bool IsProxyman() => Equals(format.SelectedItem, ScriptRule.ProxymanFormat);
+        void SetFormat()
+        {
+            bool compatible = IsProxyman();
+            if (compatible && tabs.SelectedItem is TabItem selected && Array.IndexOf(nativeTabs, selected) >= 0)
+                nativeIndex = tabs.SelectedIndex;
+            openFile.IsVisible = compatible;
+            help.Text = compatible ? "onRequest / onResponse · локальные HTTP-обмены" : "Обработчики запроса и ответа · TraceDesk";
+            tabs.ItemsSource = compatible ? [compatibilityTab] : nativeTabs;
+            tabs.SelectedIndex = compatible ? 0 : nativeIndex;
+        }
+        SetFormat();
+
+        var console = new ToolTextEditor("Вывод скрипта", editable: false, language: "") { IsVisible = false, WordWrap = true };
+        var empty = Note("Сообщения console.log появятся при выполнении правила.");
+        empty.Margin = new Thickness(12);
+        empty.TextAlignment = TextAlignment.Center;
+        empty.HorizontalAlignment = HorizontalAlignment.Center;
+        var clear = Button("Очистить", () => console.Text = "");
+        clear.IsEnabled = false;
+        console.TextChanged += (_, _) =>
+        {
+            bool hasOutput = console.Text.Length != 0;
+            clear.IsEnabled = console.IsVisible = hasOutput;
+            empty.IsVisible = !hasOutput;
+        };
+        var consoleTitle = Label("Консоль");
+        consoleTitle.FontWeight = FontWeight.SemiBold;
+        DockPanel.SetDock(clear, Dock.Right);
+        var consoleBar = new DockPanel { Children = { clear, consoleTitle }, Margin = new Thickness(8, 3) };
+        var consolePane = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        Add(consolePane, consoleBar, 0);
+        Add(consolePane, console, 1);
+        Add(consolePane, empty, 1);
+        var workspace = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,6,1.2*") };
+        workspace.ColumnDefinitions[0].MinWidth = 350;
+        workspace.ColumnDefinitions[2].MinWidth = 185;
+        var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
+        AutomationProperties.SetName(splitter, "Ширина консоли");
+        Add(workspace, tabs, 0);
+        Add(workspace, splitter, 0, 1);
+        Add(workspace, consolePane, 0, 2);
+        Add(this, workspace, 2);
+
+        string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
+        bool lastEnabled = rule.Enabled;
+        void MarkChanged() => Message(status, "Есть несохранённые изменения");
+        fields.Changed += MarkChanged;
+        format.SelectionChanged += (_, _) => { SetFormat(); MarkChanged(); };
+        foreach (var editor in new[] { request, response, imported }) editor.TextChanged += (_, _) => MarkChanged();
+        Message(status, editing ? "Правило сохранено" : "Новый скрипт");
+
+        ScriptRule ReadRule()
+        {
+            var updated = new ScriptRule
+            {
+                Id = rule.Id, Pattern = fields.Url, MatchKind = fields.MatchKind,
+                Format = IsProxyman() ? ScriptRule.ProxymanFormat : ScriptRule.NativeFormat,
+                RequestCode = request.Text, ResponseCode = response.Text, ProxymanCode = imported.Text
+            };
+            fields.Apply(updated);
+            return updated;
+        }
+
+        void Validate(ScriptRule updated)
+        {
+            if (!IsProxyman())
+            {
+                foreach (var (index, editor) in new[] { (0, request), (1, response) })
+                {
+                    try { RuleEngine.CheckScript(new ScriptRule { RequestCode = editor.Text }); }
+                    catch (ArgumentException ex)
+                    {
+                        tabs.SelectedIndex = index;
+                        editor.Focus();
+                        throw new ArgumentException(nativeTabs[index].Header + " · " + ex.Message, ex);
+                    }
+                }
+            }
+            else RuleEngine.CheckScript(updated);
+        }
+
+        void Run(Action operation)
+        {
+            try { operation(); }
+            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
+        }
+
+        void Save() => Run(() =>
+        {
+            var updated = ReadRule();
+            Validate(updated);
+            var set = engine.Read();
+            int index = set.Scripts.FindIndex(item => item.Id == updated.Id);
+            if (index < 0)
+            {
+                if (baseline != null) throw new InvalidOperationException("Правило удалено из списка скриптов.");
+                set.Scripts.Add(updated);
+            }
+            else
+            {
+                var current = set.Scripts[index];
+                bool enabled = current.Enabled;
+                current.Enabled = lastEnabled;
+                if (JsonSerializer.Serialize(current) != baseline)
+                    throw new InvalidOperationException("Скрипт изменился после открытия. Откройте актуальную версию из списка.");
+                if (updated.Enabled == lastEnabled) updated.Enabled = enabled;
+                set.Scripts[index] = updated;
+            }
+            engine.Save(set);
+            lastEnabled = updated.Enabled;
+            baseline = JsonSerializer.Serialize(updated);
+            fields.Enabled.IsChecked = updated.Enabled;
+            saved(updated);
+            Message(status, "Правило сохранено", "SocketOutgoing");
+        });
+        void Preview()
+        {
+            Run(() =>
+            {
+                var updated = ReadRule();
+                Validate(updated);
+                _ = ToolScriptPreview.Show(owner, updated);
+            });
+        }
+
+        Add(this, Footer(status, Button("Проверить синтаксис", () => Run(() =>
+        {
+            Validate(ReadRule());
+            Message(status, "Синтаксис проверен", "SocketOutgoing");
+        })), Button("Пробный запуск…", Preview), Button("Закрыть", close), Button("Сохранить", Save, primary: true)), 3);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (!IsSave(e)) return;
+            e.Handled = true;
+            Save();
+        }, RoutingStrategies.Tunnel);
+
+        appendLog = (id, line) =>
+        {
+            if (id != rule.Id) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (disposed) return;
+                if (console.Text.Length > 64_000) console.Text = "";
+                console.Document.Insert(console.Document.TextLength, line + Environment.NewLine);
+                console.ScrollToEnd();
+            }, DispatcherPriority.Background);
+        };
+        engine.ScriptConsole += appendLog;
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        engine.ScriptConsole -= appendLog;
+    }
+}

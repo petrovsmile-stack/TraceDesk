@@ -34,6 +34,24 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
+    <Style Selector="Button.ruleIndicator">
+      <Setter Property="Padding" Value="5,1" />
+      <Setter Property="MinHeight" Value="22" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="Button.pauseIndicator">
+      <Setter Property="Padding" Value="7,1" />
+      <Setter Property="MinHeight" Value="22" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Background" Value="#F8AF52" />
+      <Setter Property="BorderBrush" Value="#D38427" />
+      <Setter Property="Foreground" Value="#23160B" />
+    </Style>
+    <Style Selector="Button.pauseIndicator.pulse">
+      <Setter Property="Opacity" Value="0.5" />
+    </Style>
     <Style Selector="TextBox.input">
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />

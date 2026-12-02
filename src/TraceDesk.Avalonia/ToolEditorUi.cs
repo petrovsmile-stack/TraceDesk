@@ -1,0 +1,267 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using AvaloniaEdit;
+using AvaloniaEdit.Folding;
+using AvaloniaEdit.Highlighting;
+using AvaloniaEdit.Document;
+using AvaloniaEdit.Editing;
+using AvaloniaEdit.Rendering;
+using AvaloniaEdit.Search;
+using TraceDesk.Core;
+
+namespace TraceDesk.Avalonia;
+
+internal static class ToolEditorUi
+{
+    internal static readonly string[] MatchModes = ["Exact", "Mask", "Regex"];
+    internal static readonly string[] MatchLabels = ["Точный URL", "Маска", "Регулярное выражение"];
+    internal static readonly string[] Methods = ["ANY", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
+
+    internal static Button Button(string label, Action click, bool primary = false)
+    {
+        var button = new Button { Content = label, Classes = { "tool" } };
+        if (primary) button.Classes.Add("primary");
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    internal static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center };
+    internal static TextBlock Note(string text = "") => new()
+    {
+        Text = text, Classes = { "muted" }, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
+    };
+
+    internal static void Message(TextBlock status, string message, string color = "Muted")
+    {
+        status.Text = message;
+        status.Bind(TextBlock.ForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(color));
+    }
+
+    internal static TextBox Input(string text, string name = "")
+    {
+        var box = new TextBox { Text = text, Classes = { "input" } };
+        if (name.Length != 0) AutomationProperties.SetName(box, name);
+        return box;
+    }
+
+    internal static ComboBox Choices(string[] choices, string selected, string name)
+    {
+        var combo = new ComboBox { ItemsSource = choices, SelectedIndex = Math.Max(0, Array.IndexOf(choices, selected)) };
+        AutomationProperties.SetName(combo, name);
+        return combo;
+    }
+
+    internal static ComboBox Method(string selected)
+    {
+        string value = selected is "" or "*" ? "ANY" : selected;
+        return Choices(Methods.Contains(value) ? Methods : [.. Methods, value], value, "Метод");
+    }
+
+    internal static StackPanel Field(string title, Control field)
+    {
+        AutomationProperties.SetName(field, title);
+        return new StackPanel { Spacing = 3, Children = { Note(title), field } };
+    }
+
+    internal static StackPanel Row(params Control[] controls)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        foreach (var control in controls) panel.Children.Add(control);
+        return panel;
+    }
+
+    internal static TabItem Tab(string title, Control body) => new() { Header = title, Content = body };
+
+    internal static Border Panel(Control content, string surface = "SurfaceAlt")
+    {
+        var panel = new Border { Child = content, Padding = new Thickness(12, 9), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1) };
+        panel.Bind(Border.BackgroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(surface));
+        panel.Bind(Border.BorderBrushProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Line"));
+        return panel;
+    }
+
+    internal static void Add(Grid grid, Control control, int row, int column = 0)
+    {
+        Grid.SetRow(control, row);
+        Grid.SetColumn(control, column);
+        grid.Children.Add(control);
+    }
+
+    internal static DockPanel Footer(TextBlock status, params Control[] actions)
+    {
+        var buttons = Row(actions);
+        DockPanel.SetDock(buttons, Dock.Right);
+        return new DockPanel { Children = { buttons, status } };
+    }
+
+    internal static bool IsSave(KeyEventArgs e) =>
+        e.Key == Key.S && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+
+    internal static bool IsEditableError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException or InvalidOperationException or JsonException;
+
+    internal static string ErrorText(Exception ex) => ex is JsonException json
+        ? $"Ошибка JSON в строке {(json.LineNumber ?? 0) + 1}, позиция {(json.BytePositionInLine ?? 0) + 1}."
+        : ex.Message;
+
+    internal static byte[] EditedBody(ToolTextEditor editor, byte[] original) =>
+        editor.Text == Encoding.UTF8.GetString(original) ? original : Encoding.UTF8.GetBytes(editor.Text);
+
+    internal static void FormatJson(ToolTextEditor editor, bool focus = true)
+    {
+        editor.ReplaceText(ExchangeDiff.FormatJson(editor.Text));
+        if (focus) editor.Focus();
+    }
+}
+
+internal sealed class ToolTextEditor : TextEditor
+{
+    private readonly SearchPanel search;
+    private readonly FoldingManager? folding;
+    private readonly global::Avalonia.Threading.DispatcherTimer foldTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    protected override Type StyleKeyOverride => typeof(TextEditor);
+
+    internal ToolTextEditor(string name, bool editable, string language = "JSON", bool lineNumbers = false)
+    {
+        AutomationProperties.SetName(this, name);
+        IsReadOnly = !editable;
+        ShowLineNumbers = lineNumbers;
+        FontFamily = new FontFamily("Consolas, Menlo, monospace");
+        FontSize = 13;
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        Bind(WordWrapProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ToolWordWrap"));
+        Bind(BackgroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Surface"));
+        Bind(ForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Ink"));
+        Bind(LineNumbersForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Muted"));
+        TextArea.Bind(TextArea.SelectionBrushProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Selection"));
+        TextArea.Bind(TextArea.SelectionForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SelectionInk"));
+        search = SearchPanel.Install(this);
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.F || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
+            e.Handled = true;
+            if (SelectionLength > 0 && !SelectedText.Contains('\n') && !SelectedText.Contains('\r'))
+                search.SearchPattern = SelectedText;
+            Find();
+        }, RoutingStrategies.Tunnel);
+        if (language is "JSON" or "JavaScript")
+        {
+            if (language == "JavaScript" && HighlightingManager.Instance.GetDefinition("JavaScript") is { } definition)
+                TextArea.TextView.LineTransformers.Add(new ScriptColors(definition));
+            if (language == "JSON")
+            {
+                TextArea.TextView.LineTransformers.Add(new JsonColors());
+                folding = FoldingManager.Install(TextArea);
+                foldTimer.Tick += (_, _) => { foldTimer.Stop(); RefreshFolds(); };
+                TextChanged += (_, _) =>
+                {
+                    if (TopLevel.GetTopLevel(this) == null) return;
+                    foldTimer.Stop();
+                    foldTimer.Start();
+                };
+            }
+        }
+        AttachedToVisualTree += (_, _) => RefreshFolds();
+        DetachedFromVisualTree += (_, _) => foldTimer.Stop();
+        ActualThemeVariantChanged += (_, _) => TextArea.TextView.Redraw();
+    }
+
+    internal void Find()
+    {
+        search.Open();
+        search.Reactivate();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == ForegroundProperty) TextArea?.TextView.Redraw();
+    }
+
+    internal void ReplaceText(string value)
+    {
+        if (value != Text) Document.Replace(0, Document.TextLength, value);
+    }
+
+    internal void FoldAll(bool collapse)
+    {
+        RefreshFolds();
+        if (folding == null) return;
+        foreach (var item in folding.AllFoldings) item.IsFolded = collapse;
+    }
+
+    private void RefreshFolds()
+    {
+        if (folding == null) return;
+        if (Document.TextLength > 4 * 1024 * 1024) { folding.Clear(); return; }
+        var spans = new List<NewFolding>();
+        var containers = new Stack<(int Offset, int Line)>();
+        foreach (var line in Document.Lines)
+        {
+            string value = Document.GetText(line);
+            bool quoted = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char ch = value[i];
+                if (quoted && ch == '\\') { i++; continue; }
+                if (ch == '"') { quoted = !quoted; continue; }
+                if (quoted) continue;
+                if (ch is '{' or '[') containers.Push((line.Offset + i, line.LineNumber));
+                if ((ch is '}' or ']') && containers.TryPop(out var start) && start.Line != line.LineNumber)
+                    spans.Add(new NewFolding(start.Offset + 1, line.Offset + i) { Name = "…" });
+            }
+        }
+        folding.UpdateFoldings(spans.OrderBy(span => span.StartOffset), -1);
+    }
+
+    private sealed class ScriptColors(IHighlightingDefinition definition) : HighlightingColorizer(definition)
+    {
+        protected override void ApplyColorToElement(VisualLineElement element, HighlightingColor color)
+        {
+            var (resource, weight, style) = color.Name switch
+            {
+                "Digits" => ("JsonNumber", FontWeight.SemiBold, FontStyle.Normal),
+                "JavaScriptKeyWords" => ("JsonKey", FontWeight.SemiBold, FontStyle.Normal),
+                "Comment" => ("Muted", FontWeight.Normal, FontStyle.Italic),
+                "String" or "Character" or "Regex" => ("JsonString", FontWeight.Normal, FontStyle.Normal),
+                "JavaScriptIntrinsics" or "JavaScriptLiterals" or "JavaScriptGlobalFunctions" =>
+                    ("JsonLiteral", FontWeight.Normal, FontStyle.Normal),
+                _ => ("Ink", FontWeight.Normal, FontStyle.Normal)
+            };
+            var properties = element.TextRunProperties;
+            properties.SetForegroundBrush(DiffText.BrushFor(resource));
+            var font = properties.Typeface;
+            properties.SetTypeface(new Typeface(font.FontFamily, style, weight, font.Stretch));
+        }
+    }
+
+    private sealed class JsonColors : DocumentColorizingTransformer
+    {
+        private static readonly Regex JsonTokens = new(
+            """(?<key>"(?:[^"\\]|\\.)*"(?=\s*:))|(?<string>"(?:[^"\\]|\\.)*")|(?<number>-?\b[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)|(?<literal>\b(?:true|false|null)\b)""",
+            RegexOptions.Compiled);
+
+        protected override void ColorizeLine(DocumentLine line)
+        {
+            if (line.Length > 90_000) return;
+            foreach (Match token in JsonTokens.Matches(CurrentContext.Document.GetText(line)))
+            {
+                var name = token.Groups["key"].Success ? "JsonKey" : token.Groups["string"].Success ? "JsonString" :
+                    token.Groups["number"].Success ? "JsonNumber" : "JsonLiteral";
+                ChangeLinePart(line.Offset + token.Index, line.Offset + token.Index + token.Length,
+                    element => element.TextRunProperties.SetForegroundBrush(DiffText.BrushFor(name)));
+            }
+        }
+    }
+}

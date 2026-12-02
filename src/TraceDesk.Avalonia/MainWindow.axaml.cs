@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
         RequestInspector.Configure(false);
         ResponseInspector.Configure(true);
         Journal.ContextMenu = CreateJournalMenu();
+        StartRuleTools();
         Journal.AddHandler(KeyDownEvent, CompareJournalKeyDown, RoutingStrategies.Tunnel);
         MethodFilter.ItemsSource = new[] { "Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT" };
         StatusFilter.ItemsSource = new[] { "Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx" };
@@ -136,7 +137,8 @@ public sealed partial class MainWindow : Window
             }
         }
         timer.Stop();
-        CloseComparison(null, new RoutedEventArgs());
+        StopRuleTools();
+        foreach (var tab in workTabs.ToArray()) CloseWorkspace(tab.Page);
         Journal.ItemsSource = null;
         selectedDetails = null;
         session.JournalWriteFailed -= OnJournalError;
@@ -416,6 +418,7 @@ public sealed partial class MainWindow : Window
     private void ArrangeInspector()
     {
         bool show = Journal.SelectedItem != null;
+        SelectedMapButton.IsVisible = Journal.SelectedItem is Exchange entry && CanSeedRule(entry);
         bool right = settings.InspectorOnRight;
         bool reflow = Workspace.RowDefinitions.Count != (show && !right ? 3 : 1)
             || Workspace.ColumnDefinitions.Count != (show && right ? 3 : 1)
@@ -459,6 +462,7 @@ public sealed partial class MainWindow : Window
         WrapMenu.IsChecked = settings.Wrap;
         RequestInspector.SetWrap(settings.Wrap);
         ResponseInspector.SetWrap(settings.Wrap);
+        if (Application.Current is { } app) app.Resources["ToolWordWrap"] = settings.Wrap;
     }
 
     private ContextMenu CreateJournalMenu()
@@ -479,10 +483,12 @@ public sealed partial class MainWindow : Window
             if (comparisonPage?.Left is { } first && Journal.SelectedItem is Exchange second && first.Id != second.Id)
                 ComparePair(first, second);
         };
-        var menu = new ContextMenu { ItemsSource = new[] { copy, compare, comparePair, delete } };
+        var tools = CreateJournalRuleMenu();
+        var menu = new ContextMenu { ItemsSource = new[] { copy, compare, comparePair, tools, delete } };
         menu.Opening += (_, _) =>
         {
             int count = Journal.SelectedItems.Count;
+            tools.IsVisible = count == 1 && Journal.SelectedItem is Exchange toolEntry && CanSeedRule(toolEntry);
             copy.IsEnabled = count == 1;
             delete.IsEnabled = compare.IsEnabled = count > 0;
             compare.Header = count > 1 ? "Сравнить запросы" : "Добавить в сравнение";

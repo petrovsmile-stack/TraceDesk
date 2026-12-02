@@ -24,6 +24,11 @@
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Скопировать URL выбранного запроса" Click="CopySelectedUrl" />
           <MenuItem Header="Сравнение запросов" Click="OpenComparison" />
+          <Separator />
+          <MenuItem Header="Брейкпоинты" Click="OpenBreakpoints" />
+          <MenuItem Header="Локальная подмена" Click="OpenMaps" />
+          <MenuItem Header="Скрипты" Click="OpenScripts" />
+          <MenuItem Header="Очередь пауз" Click="OpenPauseQueue" />
         </MenuItem>
         <MenuItem Header="_Настройки">
           <MenuItem Header="Порт прослушивания…" Click="EditPort" />
@@ -39,12 +44,11 @@
 
     <Border Grid.Row="1" x:Name="WorkspaceTabs" IsVisible="False" Background="{DynamicResource Canvas}"
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="5,3">
-      <StackPanel Orientation="Horizontal" Spacing="4">
-        <Button x:Name="JournalTab" Classes="tool workspaceTab" Content="TraceDesk" Click="ShowJournalWorkspace" />
-        <Button x:Name="ComparisonTab" Classes="tool workspaceTab" Content="Сравнение запросов" Click="OpenComparison" />
-        <Button Classes="tool workspaceTab" Content="×" Click="CloseComparison"
-                ToolTip.Tip="Закрыть сравнение" AutomationProperties.Name="Закрыть сравнение" />
-      </StackPanel>
+      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="WorkspaceTabItems" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="JournalTab" Classes="tool workspaceTab current" Content="TraceDesk" Click="ShowJournalWorkspace" />
+        </StackPanel>
+      </ScrollViewer>
     </Border>
     <Grid Grid.Row="2" x:Name="JournalWorkspace" ColumnDefinitions="190,4,*">
       <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Side}">
@@ -181,8 +185,11 @@
 
           <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
             <Border Background="{DynamicResource Selection}" Padding="9,7" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-              <TextBlock x:Name="ExchangeTitle" FontSize="12" FontFamily="Consolas, Menlo, monospace"
-                         TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SelectionInk}" />
+              <DockPanel>
+                <Button DockPanel.Dock="Right" x:Name="SelectedMapButton" Classes="tool" Content="⇄ Подмена…" Click="EditSelectedMap" />
+                <TextBlock x:Name="ExchangeTitle" FontSize="12" FontFamily="Consolas, Menlo, monospace" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SelectionInk}" />
+              </DockPanel>
             </Border>
             <Grid Grid.Row="1" x:Name="PacketRegion">
               <local:PacketInspector x:Name="RequestInspector" />
@@ -195,10 +202,10 @@
       </Grid>
     </Grid>
 
-    <ContentControl Grid.Row="2" x:Name="ComparisonWorkspace" IsVisible="False" />
+    <Grid Grid.Row="2" x:Name="ToolWorkspaces" IsVisible="False" />
     <Border Grid.Row="3" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
             BorderThickness="0,1,0,0" Padding="9,2">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse x:Name="CaptureLight" Width="8" Height="8" VerticalAlignment="Center" />
           <TextBlock x:Name="CaptureState" VerticalAlignment="Center" FontSize="12" />
@@ -213,6 +220,7 @@
         <CheckBox Grid.Column="4" x:Name="AutoScroll" Content="Автопрокрутка" FontSize="12" MinHeight="23" />
         <TextBlock Grid.Column="5" x:Name="CountLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
         <TextBlock Grid.Column="6" x:Name="SizeLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="7" x:Name="ToolIndicators" Orientation="Horizontal" Spacing="5" />
       </Grid>
     </Border>
   </Grid>
