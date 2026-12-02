@@ -19,6 +19,14 @@ internal static class RuleDialog
         internal Action<string>? ReloadAfterSave { get; set; }
     }
 
+    internal sealed class MapEditorPanel(string ruleId, long? exchangeId, TabItem? returnTab) : DockPanel
+    {
+        internal string RuleId { get; } = ruleId;
+        internal long? ExchangeId { get; set; } = exchangeId;
+        internal TabItem? ReturnTab { get; set; } = returnTab;
+        internal Action Save { get; set; } = null!;
+    }
+
     internal sealed class MapListPanel : DockPanel
     {
         internal DataGrid Table { get; } = new() { SelectionMode=DataGridSelectionMode.Single };
@@ -30,16 +38,16 @@ internal static class RuleDialog
             Table.ItemsSource = rows;
         }
 
-        internal void MapSaved(MapRule saved)
+        internal void MapSaved(MapRule saved, bool select)
         {
             var previous=rows.FirstOrDefault(row=>row.Id==saved.Id);
             if (previous==null)
             {
                 rows.Add(saved);
-                if (Table.SelectedItem==null) Table.SelectedItem=saved;
+                if (select || Table.SelectedItem==null) Table.SelectedItem=saved;
                 return;
             }
-            bool selected=Table.SelectedItem==previous;
+            bool selected=select || Table.SelectedItem==previous;
             rows[rows.IndexOf(previous)]=saved;
             if (selected) Table.SelectedItem=saved;
         }
@@ -140,13 +148,24 @@ internal static class RuleDialog
         }),Dock.Bottom);root.Children.Add(form);w.ShowDialog();
     }
 
-    public static MapRule? EditMap(Window owner, RuleEngine engine, Exchange? entry = null, MapRule? existing = null)
+    public static void EditMap(MainWindow owner, RuleEngine engine, Exchange? entry = null, MapRule? existing = null)
     {
         var rule = new MapRule { Pattern = entry?.Request.Url ?? "" };
         FillEndpoint(rule, entry);
+        var currentRules = engine.Read();
+        if (existing is not null)
+        {
+            string id = existing.Id;
+            existing = currentRules.Maps.FirstOrDefault(candidate => candidate.Id == id);
+            if (existing is null)
+            {
+                Ui.Error(owner, "Правило удалено из списка подмен.");
+                return;
+            }
+        }
         if (entry is not null && existing is null)
         {
-            var exact = engine.Read().Maps.Where(candidate =>
+            var exact = currentRules.Maps.Where(candidate =>
                 (candidate.Method == "ANY" || string.Equals(candidate.Method, rule.Method, StringComparison.OrdinalIgnoreCase)) &&
                 MatchesPreview(candidate,entry.Request.Url));
             existing = exact.FirstOrDefault(candidate => candidate.Enabled) ?? exact.FirstOrDefault();
@@ -158,11 +177,28 @@ internal static class RuleDialog
             rule.Headers = [.. entry.Response.Headers];
         }
 
-        var root = Ui.Shell(owner, "Локальная подмена ответа", out var window, 890, 710);
+        var returnTab = owner.WorkTabs.SelectedItem as TabItem;
+        bool IsOpenEditor(FrameworkElement panel)
+        {
+            if (panel is not MapEditorPanel editor ||
+                !(editor.RuleId == rule.Id || (existing is null && entry is not null && editor.ExchangeId == entry.Id)))
+                return false;
+            if (!ReferenceEquals(returnTab?.Tag, editor)) editor.ReturnTab = returnTab;
+            return true;
+        }
+        if (owner.ActivateWorkspace(IsOpenEditor)) return;
+
+        var root = new MapEditorPanel(rule.Id, existing is null ? entry?.Id : null, returnTab)
+        {
+            Margin = new Thickness(12, 8, 12, 10)
+        };
+        bool initialEnabled = rule.Enabled;
+        string? initialRule = existing is null ? null : JsonSerializer.Serialize(rule);
         var form = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         Ui.Dock(root, form, Dock.Top);
-        form.Children.Add(new TextBlock { FontSize = 19, FontWeight = FontWeights.SemiBold,
-            Text = existing is null ? "Новая подмена" : "Редактирование подмены" });
+        var heading = new TextBlock { FontSize = 19, FontWeight = FontWeights.SemiBold,
+            Text = existing is null ? "Новая подмена" : "Редактирование подмены" };
+        form.Children.Add(heading);
         var fields = new Fields(form, rule);
         fields.Enabled.Content = "Правило включено";
         var status = Ui.Text(rule.Status.ToString());
@@ -175,7 +211,6 @@ internal static class RuleDialog
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(3, 0, 12, 0) };
         footer.Children.Add(hint);
-        var currentRules = engine.Read();
         void UpdateHint()
         {
             hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -198,6 +233,7 @@ internal static class RuleDialog
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             { missingBody = true; ShowError("Не удалось прочитать файл. " + ex.Message); }
         }
+        bool hadMissingBody = missingBody;
         if (missingBody) raw = [];
         var original = Encoding.UTF8.GetString(raw);
         var body = new JsonTextView(editable: true, folding: true) { Text = original };
@@ -215,13 +251,24 @@ internal static class RuleDialog
         fields.Enabled.Checked += (_, _) => Preview();
         fields.Enabled.Unchecked += (_, _) => Preview();
         fields.UrlMode!.SelectionChanged += (_, _) => Preview();
-        foreach (var field in new[] { fields.Method, fields.Url, status })
+        foreach (var field in new[] { fields.Name, fields.Method, fields.Url, status })
             field.TextChanged += (_, _) => Preview();
         body.TextChanged += (_, _) => { missingBody = false; Preview(); };
         if (!missingBody) Preview();
+        root.IsVisibleChanged += (_, _) =>
+        {
+            if (!root.IsVisible) return;
+            currentRules = engine.Read();
+            if (!missingBody) Preview();
+        };
 
         var headers = new PairEditor();
         headers.Load(rule.Headers.Select(h => KeyValuePair.Create(h.Name, h.Value)));
+        headers.Changed += () =>
+        {
+            if (!headers.Values().SequenceEqual(rule.Headers.Select(h => KeyValuePair.Create(h.Name, h.Value))))
+                Preview();
+        };
         var tabs = new TabControl();
         var panel = new DockPanel();
         var bodyTools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -238,7 +285,7 @@ internal static class RuleDialog
         bodyTools.Children.Add(format);
         bodyTools.Children.Add(Ui.Button(IconKind.Transform, "Преобразовать JSON", () =>
         {
-            var transform = new JsonTransformWindow(window, body.Text, $"Тело локальной подмены · {fields.Name.Text}", allowApply: true);
+            var transform = new JsonTransformWindow(owner, body.Text, $"Тело локальной подмены · {fields.Name.Text}", allowApply: true);
             if (transform.ShowDialog() == true && transform.AppliedResult is string result) ReplaceBody(result);
         }));
         Ui.Dock(panel, bodyTools, Dock.Top);
@@ -249,6 +296,7 @@ internal static class RuleDialog
         tabs.Items.Add(MainWindow.Tab("Заголовки", headers));
         root.Children.Add(tabs);
 
+        var close = Ui.Button(IconKind.Close, "Отмена", () => owner.CloseWorkspace(root));
         void Save()
         {
             try
@@ -257,6 +305,17 @@ internal static class RuleDialog
                 if (!int.TryParse(status.Text, out var code) || code is < 200 or > 599)
                 { status.Focus(); throw new ArgumentException("Введите HTTP-статус от 200 до 599."); }
                 if (missingBody) throw new InvalidOperationException("Введите полное тело ответа.");
+                if (initialRule is not null)
+                {
+                    var current = engine.Read().Maps.FirstOrDefault(candidate => candidate.Id == rule.Id)
+                        ?? throw new InvalidOperationException("Правило удалено из списка подмен.");
+                    bool currentEnabled = current.Enabled;
+                    current.Enabled = initialEnabled;
+                    if (JsonSerializer.Serialize(current) != initialRule ||
+                        (!hadMissingBody && !File.ReadAllBytes(current.FilePath).AsSpan().SequenceEqual(raw)))
+                        throw new InvalidOperationException("Правило изменилось после открытия. Откройте актуальную версию из списка подмен.");
+                    if (rule.Enabled == initialEnabled) rule.Enabled = currentEnabled;
+                }
                 rule.Status = code;
                 rule.Headers = headers.Values().Select(h => new Header(h.Key, h.Value)).ToList();
                 if (body.Text.Length > 0 && rule.Headers.Any(h =>
@@ -265,22 +324,22 @@ internal static class RuleDialog
                     using var document = JsonDocument.Parse(body.Text);
                 }
                 engine.SaveMap(rule, body.Text == original ? raw : Encoding.UTF8.GetBytes(body.Text));
-                window.DialogResult = true;
+                owner.MapSaved(engine.Read().Maps.Single(candidate => candidate.Id == rule.Id), root);
+                owner.CloseWorkspace(root);
             }
             catch (JsonException ex) { tabs.SelectedIndex = 0; ShowError(JsonError(ex)); body.Focus(); }
             catch (Exception ex) { ShowError(ex.Message); }
         }
-        var cancel = Ui.Button(IconKind.Close, "Отмена", () => window.DialogResult = false);
-        cancel.IsCancel = true;
-        buttons.Children.Add(cancel);
+        buttons.Children.Add(close);
         buttons.Children.Add(Ui.Primary(Ui.Button(IconKind.Save, "Сохранить", Save)));
-        window.PreviewKeyDown += (_, e) =>
+        root.Save = Save;
+        root.KeyDown += (_, e) =>
         {
-            if (e.Key != Key.S || Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
             e.Handled = true;
-            Save();
+            owner.CloseWorkspace(root);
         };
-        return window.ShowDialog() == true ? rule : null;
+        owner.OpenWorkspace(existing is null ? "Новая подмена" : $"Подмена · {rule.Name}", root, reuseTitle: false);
     }
 
     private static string JsonError(JsonException error) =>
@@ -399,8 +458,7 @@ internal static class RuleDialog
             }
             else if(maps)
             {
-                var saved = EditMap(w,engine,existing:chosen as MapRule);
-                Reload(saved?.Id ?? chosen?.Id);
+                EditMap(owner, engine, existing: chosen as MapRule);
                 return;
             }
             else EditBreakpoint(w,engine,existing:chosen as BreakpointRule);

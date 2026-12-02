@@ -105,13 +105,14 @@ public partial class MainWindow
                 switch (ToolWorkspace.Content)
                 {
                     case ScriptRuleEditor editor: editor.Save(); break;
+                    case RuleDialog.MapEditorPanel editor: editor.Save(); break;
                     default: return;
                 }
                 e.Handled = true;
             },
             (_, e) =>
             {
-                if (ToolWorkspace.Content is not ScriptRuleEditor) return;
+                if (ToolWorkspace.Content is not (ScriptRuleEditor or RuleDialog.MapEditorPanel)) return;
                 e.CanExecute = true;
                 e.Handled = true;
             }));

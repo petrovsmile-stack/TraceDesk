@@ -44,10 +44,23 @@ public partial class MainWindow
 
     private void CloseWorkspaceTab(TabItem tab)
     {
+        var returnTab = ReferenceEquals(WorkTabs.SelectedItem, tab) && tab.Tag is RuleDialog.MapEditorPanel editor
+            ? editor.ReturnTab : null;
         if (tab.Tag is IDisposable workspace) workspace.Dispose();
         WorkTabs.Items.Remove(tab);
-        if (WorkTabs.SelectedItem == null) WorkTabs.SelectedIndex = 0;
+        if (returnTab != null && WorkTabs.Items.Contains(returnTab)) WorkTabs.SelectedItem = returnTab;
+        else if (WorkTabs.SelectedItem == null) WorkTabs.SelectedIndex = 0;
         WorkTabs.Visibility = WorkTabs.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void MapSaved(MapRule rule, RuleDialog.MapEditorPanel editor)
+    {
+        foreach (var tab in WorkTabs.Items.OfType<TabItem>())
+        {
+            if (ReferenceEquals(tab.Tag, editor)) SetWorkspaceTitle(tab, $"Подмена · {rule.Name}");
+            else if (tab.Tag is RuleDialog.MapListPanel list)
+                list.MapSaved(rule, ReferenceEquals(editor.ReturnTab?.Tag, list));
+        }
     }
 
     internal void ScriptSaved(ScriptRule rule, ScriptRuleEditor editor)

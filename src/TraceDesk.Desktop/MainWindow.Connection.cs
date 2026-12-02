@@ -112,11 +112,5 @@ public partial class MainWindow
         if (Selected is { IsTunnel: false } entry) EditLocalMap(entry);
     }
 
-    private void EditLocalMap(Exchange entry)
-    {
-        var rule = RuleDialog.EditMap(this, session.Rules, entry);
-        if (rule == null) return;
-        foreach (var list in WorkTabs.Items.OfType<TabItem>().Select(tab=>tab.Tag).OfType<RuleDialog.MapListPanel>())
-            list.MapSaved(rule);
-    }
+    private void EditLocalMap(Exchange entry) => RuleDialog.EditMap(this, session.Rules, entry);
 }
