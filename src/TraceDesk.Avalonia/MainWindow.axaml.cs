@@ -1,0 +1,544 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using System.Collections.ObjectModel;
+using System.Text.Json;
+using TraceDesk.Core;
+
+namespace TraceDesk.Avalonia;
+
+public sealed partial class MainWindow : Window
+{
+    private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false, bool AutoScroll = true);
+    private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
+    private const string UnknownApplication = "Источник неизвестен";
+    private static readonly Geometry PlayIcon = Geometry.Parse("M7,4.5 L20,12 7,19.5 Z");
+    private static readonly Geometry StopIcon = Geometry.Parse("M6,5.5 H18 V18.5 H6 Z");
+    private static readonly Geometry RightLayoutIcon = Geometry.Parse("M3,4.5 H21 V19.5 H3 Z M14,4.5 V19.5");
+    private static readonly Geometry BottomLayoutIcon = Geometry.Parse("M3,4.5 H21 V19.5 H3 Z M3,13 H21");
+    private readonly string directory;
+    private readonly TraceSession session;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly Dictionary<long, Exchange> entries = [];
+    private readonly Dictionary<string, int> hostCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> appCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> hosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> applications = new(StringComparer.OrdinalIgnoreCase);
+    private ObservableCollection<Exchange> visibleEntries = [];
+    private Preferences settings = new();
+    private GridLength sidebarWidth = new(190);
+    private object? selectedDetails;
+    private Task? captureTransition;
+    private bool ready;
+    private bool closing;
+    private bool disposed;
+
+    public MainWindow() : this(App.DataDirectory) { }
+
+    internal MainWindow(string dataDirectory)
+    {
+        InitializeComponent();
+        directory = dataDirectory;
+        using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon");
+        if (icon != null && !OperatingSystem.IsMacOS()) Icon = new WindowIcon(icon);
+        session = new TraceSession(directory);
+        session.JournalWriteFailed += OnJournalError;
+        LoadPreferences();
+
+        ThemeMenu.ItemsSource = App.Themes.Select(theme =>
+        {
+            var item = new MenuItem { Header = theme.Label };
+            item.Click += (_, _) => Run(() =>
+            {
+                ((App)Application.Current!).ApplyTheme(theme.Key);
+                File.WriteAllText(Path.Combine(directory, "theme.txt"), theme.Key);
+                UpdateCaptureStatus();
+                ApplyFilters();
+            });
+            return item;
+        }).ToArray();
+
+        RequestInspector.Configure(false);
+        ResponseInspector.Configure(true);
+        Journal.ContextMenu = CreateJournalMenu();
+        MethodFilter.ItemsSource = new[] { "Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT" };
+        StatusFilter.ItemsSource = new[] { "Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx" };
+        MethodFilter.SelectedIndex = StatusFilter.SelectedIndex = 0;
+        AutoScroll.IsChecked = settings.AutoScroll;
+        AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
+        UpdateWrap();
+        UpdateCaptureStatus();
+
+        timer.Tick += (_, _) => RefreshJournal();
+        ready = true;
+        RefreshJournal();
+        ArrangeInspector();
+        timer.Start();
+        Closing += CloseSession;
+    }
+
+    private void LoadPreferences()
+    {
+        try
+        {
+            string path = Path.Combine(directory, "window.json");
+            if (File.Exists(path) && JsonSerializer.Deserialize<Preferences>(File.ReadAllText(path)) is { } saved
+                && saved.Port is >= 1 and <= 65535)
+                settings = saved;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Feedback.Text = ex.Message;
+        }
+    }
+
+    private void SavePreferences() => Run(() =>
+    {
+        settings = settings with { AutoScroll = AutoScroll.IsChecked == true };
+        var path = Path.Combine(directory, "window.json");
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(settings));
+        File.Move(path + ".tmp", path, true);
+    });
+
+    private async void CloseSession(object? sender, WindowClosingEventArgs e)
+    {
+        if (disposed) return;
+        e.Cancel = true;
+        if (closing) return;
+        closing = true;
+        timer.Stop();
+        Journal.ItemsSource = null;
+        selectedDetails = null;
+        session.JournalWriteFailed -= OnJournalError;
+        await Task.Yield();
+        try
+        {
+            if (captureTransition != null) await captureTransition;
+            await session.DisposeAsync();
+        }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
+        finally
+        {
+            disposed = true;
+            Close();
+        }
+    }
+
+    private void OnJournalError(string message) => Dispatcher.UIThread.Post(() => Feedback.Text = message);
+
+    private void Run(Action operation)
+    {
+        try { operation(); }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
+    }
+
+    private async void ToggleCapture(object? sender, RoutedEventArgs e)
+    {
+        if (closing || captureTransition != null) return;
+        captureTransition = ChangeCapture();
+        try { await captureTransition; }
+        finally { captureTransition = null; }
+    }
+
+    private async Task ChangeCapture()
+    {
+        CaptureButton.IsEnabled = false;
+        try
+        {
+            if (session.Running) await session.StopAsync();
+            else session.Start(settings.Port);
+            Feedback.Text = "";
+        }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
+        finally
+        {
+            UpdateCaptureStatus();
+            CaptureButton.IsEnabled = true;
+        }
+    }
+
+    private string Address => $"127.0.0.1:{(session.Running ? session.Port : settings.Port)}";
+
+    private void UpdateCaptureStatus()
+    {
+        bool running = session.Running;
+        string label = running ? "Остановить захват" : "Начать захват";
+        CaptureLabel.Text = label;
+        CaptureIcon.Data = running ? StopIcon : PlayIcon;
+        AutomationProperties.SetName(CaptureButton, label);
+        CaptureButton.Classes.Set("primary", !running);
+        CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
+        CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
+        Listener.Content = Address;
+    }
+
+    private void RefreshJournal()
+    {
+        var changes = session.TakeViewChanges();
+        if (!changes.Reset && changes.Added.Length == 0 && changes.Removed.Length == 0) return;
+        bool sourcesChanged = changes.Reset;
+        if (changes.Reset)
+        {
+            entries.Clear();
+            hostCounts.Clear();
+            appCounts.Clear();
+        }
+
+        foreach (long id in changes.Removed)
+            if (entries.Remove(id, out var item)) sourcesChanged |= TrackSource(item, -1);
+        foreach (var item in changes.Added)
+        {
+            if (entries.TryGetValue(item.Id, out var previous)) sourcesChanged |= TrackSource(previous, -1);
+            entries[item.Id] = item;
+            sourcesChanged |= TrackSource(item, 1);
+        }
+
+        if (changes.Reset || changes.Added.Length + changes.Removed.Length > 256)
+            ApplyFilters();
+        else
+        {
+            if (changes.Removed.Length != 0)
+            {
+                var removed = changes.Removed.ToHashSet();
+                for (int i = visibleEntries.Count - 1; i >= 0; i--)
+                    if (removed.Contains(visibleEntries[i].Id)) visibleEntries.RemoveAt(i);
+            }
+            foreach (var item in changes.Added.Where(Matches).OrderBy(item => item.Started))
+                InsertByTime(item);
+            UpdateCounts();
+        }
+        if (sourcesChanged) RefreshSources();
+        if (AutoScroll.IsChecked == true && changes.Added.Length > 0 && visibleEntries.FirstOrDefault() is { } latest)
+            Journal.ScrollIntoView(latest, null);
+    }
+
+    private void InsertByTime(Exchange item)
+    {
+        int first = 0, last = visibleEntries.Count;
+        while (first < last)
+        {
+            int middle = first + (last - first) / 2;
+            var existing = visibleEntries[middle];
+            if (existing.Started > item.Started || (existing.Started == item.Started && existing.Id > item.Id))
+                first = middle + 1;
+            else last = middle;
+        }
+        visibleEntries.Insert(first, item);
+    }
+
+    private bool TrackSource(Exchange item, int delta) =>
+        ChangeCount(hostCounts, item.Host, delta) | ChangeCount(appCounts, item.ClientApplication ?? UnknownApplication, delta);
+
+    private static bool ChangeCount(Dictionary<string, int> counts, string key, int delta)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        int previous = counts.GetValueOrDefault(key);
+        int next = previous + delta;
+        if (next == 0) counts.Remove(key);
+        else counts[key] = next;
+        return previous == 0 || next == 0;
+    }
+
+    private bool Matches(Exchange item) =>
+        (hosts.Count == 0 || hosts.Contains(item.Host)) &&
+        (applications.Count == 0 || applications.Contains(item.ClientApplication ?? UnknownApplication)) &&
+        (MethodFilter.SelectedIndex <= 0 || Equals(MethodFilter.SelectedItem, item.Request.Method)) &&
+        (StatusFilter.SelectedIndex <= 0 || StatusFilter.SelectedIndex == item.StatusClass) &&
+        (string.IsNullOrWhiteSpace(UrlSearch.Text) || item.UrlContains(UrlSearch.Text.Trim()));
+
+    private void ApplyFilters()
+    {
+        if (!ready) return;
+        long? selectedId = (Journal.SelectedItem as Exchange)?.Id;
+        visibleEntries = new ObservableCollection<Exchange>(
+            entries.Values.Where(Matches).OrderByDescending(item => item.Started).ThenByDescending(item => item.Id));
+        Journal.ItemsSource = visibleEntries;
+        if (selectedId is long id && entries.TryGetValue(id, out var selected) && Matches(selected))
+            Journal.SelectedItem = selected;
+        UpdateCounts();
+    }
+
+    private void UpdateCounts()
+    {
+        CountLabel.Text = $"Показано {visibleEntries.Count:N0} из {entries.Count:N0}";
+        EmptyJournal.Text = entries.Count == 0 ? "Журнал пока пуст" : "Нет запросов с такими фильтрами";
+        EmptyJournal.IsVisible = visibleEntries.Count == 0;
+        long length = FileLength(session.JournalPath) + FileLength(session.JournalPath + "-wal");
+        SizeLabel.Text = $"{JournalFormat.FormatBytes(length)} / {session.JournalLimits.Megabytes:N0} МБ";
+    }
+
+    private static long FileLength(string path)
+    {
+        try { return new FileInfo(path).Length; }
+        catch (FileNotFoundException) { return 0; }
+    }
+
+    private void RefreshSources()
+    {
+        if (!ready) return;
+        PopulateSources(HostChoices, hostCounts.Keys, hosts, HostSearch.Text?.Trim() ?? "");
+        PopulateSources(ApplicationChoices, appCounts.Keys, applications, "");
+        Applications.IsVisible = appCounts.Count != 0 || applications.Count != 0;
+    }
+
+    private void PopulateSources(StackPanel panel, IEnumerable<string> values, HashSet<string> selection, string search)
+    {
+        panel.Children.Clear();
+        var all = values.Concat(selection).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(item => item.Contains(search, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (selection.Count > 0) AddGroup("Выбранные", all.Where(selection.Contains));
+        AddGroup("В журнале", all.Where(item => !selection.Contains(item)));
+
+        void AddGroup(string label, IEnumerable<string> sources)
+        {
+            var group = sources.ToArray();
+            if (group.Length == 0) return;
+            panel.Children.Add(new TextBlock { Text = label, Classes = { "muted" }, FontSize = 11, Margin = new Thickness(5, 6, 0, 0) });
+            foreach (string source in group)
+            {
+                var name = new TextBlock { Text = source, TextTrimming = TextTrimming.CharacterEllipsis };
+                var choice = new CheckBox { Content = name, IsChecked = selection.Contains(source), MinHeight = 29 };
+                ToolTip.SetTip(choice, source);
+                choice.IsCheckedChanged += (_, _) =>
+                {
+                    if (choice.IsChecked == true) selection.Add(source);
+                    else selection.Remove(source);
+                    ApplyFilters();
+                    Dispatcher.UIThread.Post(RefreshSources, DispatcherPriority.Background);
+                };
+                panel.Children.Add(choice);
+            }
+        }
+    }
+
+    private void HostSearchChanged(object? sender, TextChangedEventArgs e) => RefreshSources();
+    private void UrlSearchChanged(object? sender, TextChangedEventArgs e) => ApplyFilters();
+    private void ClearUrlSearch(object? sender, RoutedEventArgs e) => UrlSearch.Clear();
+    private void SimpleFilterChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!ready) return;
+        int count = (MethodFilter.SelectedIndex > 0 ? 1 : 0) + (StatusFilter.SelectedIndex > 0 ? 1 : 0);
+        FilterButton.Content = count == 0 ? "Фильтры…" : $"Фильтры · {count}";
+        ApplyFilters();
+    }
+
+    private void ClearSimpleFilters(object? sender, RoutedEventArgs e)
+    {
+        MethodFilter.SelectedIndex = StatusFilter.SelectedIndex = 0;
+        FilterButton.Flyout?.Hide();
+    }
+
+    private void ClearHosts(object? sender, RoutedEventArgs e)
+    {
+        hosts.Clear();
+        ApplyFilters();
+        RefreshSources();
+    }
+
+    private void ToggleSidebar(object? sender, RoutedEventArgs e)
+    {
+        var frame = (Grid)HostSidebar.Parent!;
+        bool collapse = HostSearch.IsVisible;
+        if (collapse) sidebarWidth = frame.ColumnDefinitions[0].Width;
+        frame.ColumnDefinitions[0].Width = collapse ? new GridLength(42) : sidebarWidth;
+        HostHeading.IsVisible = HostSearch.IsVisible = SourcesScroll.IsVisible = SidebarSplitter.IsVisible = !collapse;
+        HostToggle.Content = collapse ? "›" : "‹";
+        string label = collapse ? "Развернуть панель хостов" : "Свернуть панель хостов";
+        ToolTip.SetTip(HostToggle, label);
+        AutomationProperties.SetName(HostToggle, label);
+    }
+
+    private void JournalSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!ready || closing) return;
+        var entry = Journal.SelectedItem as Exchange;
+        try
+        {
+            selectedDetails = entry?.RetainDetails();
+            ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}   {entry.Request.Method}   {entry.Response.Status}   {entry.Request.Url}";
+            ToolTip.SetTip(ExchangeTitle, ExchangeTitle.Text);
+            RequestInspector.Show(entry);
+            ResponseInspector.Show(entry);
+        }
+        catch (JournalEntryExpiredException) { Journal.SelectedItem = null; }
+        ArrangeInspector();
+    }
+
+    private void ToggleLayout(object? sender, RoutedEventArgs e)
+    {
+        settings = settings with { InspectorOnRight = !settings.InspectorOnRight };
+        ArrangeInspector();
+        SavePreferences();
+    }
+
+    private void ArrangeInspector()
+    {
+        bool show = Journal.SelectedItem != null;
+        bool right = settings.InspectorOnRight;
+        bool reflow = Workspace.RowDefinitions.Count != (show && !right ? 3 : 1)
+            || Workspace.ColumnDefinitions.Count != (show && right ? 3 : 1)
+            || PacketRegion.RowDefinitions.Count != (right ? 3 : 1);
+        string label = right ? "Детали снизу" : "Детали справа";
+        LayoutMenu.Header = label;
+        LayoutIcon.Data = right ? BottomLayoutIcon : RightLayoutIcon;
+        ToolTip.SetTip(LayoutButton, label);
+        AutomationProperties.SetName(LayoutButton, label);
+        Inspector.IsVisible = InspectorSplitter.IsVisible = show;
+        if (!reflow) return;
+
+        Workspace.RowDefinitions = new RowDefinitions(show && !right ? "55*,4,45*" : "*");
+        Workspace.ColumnDefinitions = new ColumnDefinitions(show && right ? "52*,4,48*" : "*");
+        Grid.SetRow(InspectorSplitter, show && !right ? 1 : 0);
+        Grid.SetColumn(InspectorSplitter, show && right ? 1 : 0);
+        Grid.SetRow(Inspector, show && !right ? 2 : 0);
+        Grid.SetColumn(Inspector, show && right ? 2 : 0);
+        InspectorSplitter.ResizeDirection = right ? GridResizeDirection.Columns : GridResizeDirection.Rows;
+        InspectorSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+
+        PacketRegion.RowDefinitions = new RowDefinitions(right ? "*,4,*" : "*");
+        PacketRegion.ColumnDefinitions = new ColumnDefinitions(right ? "*" : "*,4,*");
+        Grid.SetRow(PacketSplitter, right ? 1 : 0);
+        Grid.SetColumn(PacketSplitter, right ? 0 : 1);
+        Grid.SetRow(ResponseInspector, right ? 2 : 0);
+        Grid.SetColumn(ResponseInspector, right ? 0 : 2);
+        PacketSplitter.ResizeDirection = right ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+        PacketSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+    }
+
+    private void ToggleWrap(object? sender, RoutedEventArgs e)
+    {
+        settings = settings with { Wrap = !settings.Wrap };
+        UpdateWrap();
+        SavePreferences();
+    }
+
+    private void UpdateWrap()
+    {
+        WrapMenu.IsChecked = settings.Wrap;
+        RequestInspector.SetWrap(settings.Wrap);
+        ResponseInspector.SetWrap(settings.Wrap);
+    }
+
+    private ContextMenu CreateJournalMenu()
+    {
+        var copy = new MenuItem { Header = "Копировать URL" };
+        copy.Click += CopySelectedUrl;
+        var delete = new MenuItem { Header = "Удалить из журнала" };
+        delete.Click += (_, _) => Run(() =>
+        {
+            session.Remove(Journal.SelectedItems.OfType<Exchange>().Select(entry => entry.Id).ToArray());
+            RefreshJournal();
+        });
+        var menu = new ContextMenu { ItemsSource = new[] { copy, delete } };
+        menu.Opening += (_, _) =>
+        {
+            copy.IsEnabled = Journal.SelectedItems.Count == 1;
+            delete.IsEnabled = Journal.SelectedItems.Count > 0;
+        };
+        return menu;
+    }
+
+    private async void CopySelectedUrl(object? sender, RoutedEventArgs e)
+    {
+        if (Journal.SelectedItem is Exchange entry && Clipboard is { } clipboard)
+            try { await clipboard.SetTextAsync(entry.Request.Url); }
+            catch (Exception ex) { Feedback.Text = ex.Message; }
+    }
+
+    private async void CopyAddress(object? sender, RoutedEventArgs e)
+    {
+        if (Clipboard is { } clipboard)
+            try { await clipboard.SetTextAsync(Address); }
+            catch (Exception ex) { Feedback.Text = ex.Message; }
+    }
+
+    private async void ClearJournal(object? sender, RoutedEventArgs e)
+    {
+        if (entries.Count == 0) return;
+        if (await Dialog("Очистить журнал", new TextBlock { Text = "Удалить все записи журнала?" }, "Очистить"))
+            Run(() => { session.Clear(); RefreshJournal(); });
+    }
+
+    private async void ImportHar(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Загрузить HAR", FileTypeFilter = [HarFile], AllowMultiple = false
+            });
+            if (files.FirstOrDefault() is not { } file) return;
+            await using var stream = await file.OpenReadAsync();
+            await Task.Run(() => session.Import(JournalImport.ReadHar(stream)));
+            RefreshJournal();
+        }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
+    }
+
+    private async void ExportHar(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Экспорт HAR", SuggestedFileName = "tracedesk.har", DefaultExtension = "har", FileTypeChoices = [HarFile]
+            });
+            if (file is null) return;
+            string path = file.TryGetLocalPath() ?? throw new IOException("Выберите локальный файл для экспорта.");
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await Task.Run(() =>
+                {
+                    using var archive = File.Create(temp);
+                    CaptureTools.WriteHar(archive, session.Snapshot());
+                });
+                File.Move(temp, path, true);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
+    }
+
+    private async void EditPort(object? sender, RoutedEventArgs e)
+    {
+        var input = new NumericUpDown { Minimum = 1, Maximum = 65535, Increment = 1, Value = settings.Port, FormatString = "0" };
+        if (!await Dialog("Порт прослушивания", input, "Сохранить") || input.Value is not decimal port) return;
+        settings = settings with { Port = (int)port };
+        SavePreferences();
+        UpdateCaptureStatus();
+        if (session.Running) Feedback.Text = "Новый порт будет использован при следующем запуске захвата.";
+    }
+
+    private async void ShowCaptureHelp(object? sender, RoutedEventArgs e) =>
+        await Dialog("Как начать захват", new TextBlock
+        {
+            Text = $"Нажмите «Начать захват» и укажите {Address} в настройках прокси тестового клиента.",
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 420
+        });
+
+    private Task<bool> Dialog(string title, Control content, string? action = null)
+    {
+        var close = new Button { Content = action == null ? "Закрыть" : "Отмена", Classes = { "tool" }, IsCancel = true };
+        var buttons = new StackPanel { Orientation = global::Avalonia.Layout.Orientation.Horizontal, Spacing = 6, Children = { close } };
+        var dialog = new Window
+        {
+            Title = title, CanResize = false, MinWidth = 310, SizeToContent = SizeToContent.WidthAndHeight,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new Thickness(14), Spacing = 12, Children = { content, buttons } }
+        };
+        close.Click += (_, _) => dialog.Close(false);
+        if (action != null)
+        {
+            var confirm = new Button { Content = action, Classes = { "tool", "primary" }, IsDefault = true };
+            confirm.Click += (_, _) => dialog.Close(true);
+            buttons.Children.Add(confirm);
+        }
+        return dialog.ShowDialog<bool>(this);
+    }
+}

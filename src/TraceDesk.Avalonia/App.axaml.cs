@@ -1,0 +1,55 @@
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media;
+using Avalonia.Styling;
+using System.Xml.Linq;
+
+namespace TraceDesk.Avalonia;
+
+public sealed partial class App : Application
+{
+    internal static string DataDirectory { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk.Avalonia");
+
+    internal static readonly (string Key, string Label, bool Dark)[] Themes =
+    [
+        ("Paper", "Фарфор", false), ("Midnight", "Графит", true),
+        ("Meadow", "Шалфей", false), ("Plum", "Слива", true),
+        ("GrayLight", "Светло-серая", false), ("GrayMedium", "Серая", true),
+        ("GrayDark", "Тёмно-серая", true)
+    ];
+
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            string themePath = Path.Combine(DataDirectory, "theme.txt");
+            string theme = File.Exists(themePath)
+                ? File.ReadAllText(themePath).Trim()
+                : Themes[0].Key;
+            ApplyTheme(theme);
+            desktop.MainWindow = new MainWindow();
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    internal void ApplyTheme(string key)
+    {
+        var theme = Themes.FirstOrDefault(theme => theme.Key == key);
+        if (theme.Key == null) theme = Themes[0];
+        using var stream = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.Palette." + theme.Key)
+            ?? throw new InvalidOperationException($"Не найдена палитра {theme.Key}.");
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        foreach (var brush in XDocument.Load(stream).Root!.Elements().Where(item => item.Name.LocalName == "SolidColorBrush"))
+        {
+            var color = Color.Parse((string)brush.Attribute("Color")!);
+            string name = (string)brush.Attribute(xaml + "Key")!;
+            Resources[name] = new SolidColorBrush(color);
+            if (name == "Accent") Resources["SystemAccentColor"] = color;
+        }
+        RequestedThemeVariant = theme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
+    }
+}

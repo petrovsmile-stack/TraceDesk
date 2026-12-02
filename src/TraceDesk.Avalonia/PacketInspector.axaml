@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="TraceDesk.Avalonia.PacketInspector">
+  <Panel>
+    <TabControl x:Name="Tabs">
+      <TabItem Header="Заголовки">
+        <TextBox x:Name="Headers" Classes="packet" />
+      </TabItem>
+      <TabItem x:Name="ParametersTab" Header="Параметры">
+        <TextBox x:Name="Parameters" Classes="packet" />
+      </TabItem>
+      <TabItem Header="Тело">
+        <TextBox x:Name="Body" Classes="packet" />
+      </TabItem>
+      <TabItem Header="Raw">
+        <TextBox x:Name="Raw" Classes="packet" />
+      </TabItem>
+    </TabControl>
+    <TextBlock x:Name="Caption" Classes="muted" Margin="0,9,7,0" FontSize="12"
+               HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False" />
+  </Panel>
+</UserControl>
