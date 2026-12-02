@@ -64,58 +64,83 @@ internal static class ScriptRunner
         public string Body { get; set; } = "";
     }
 
-    public static Packet Run(ScriptRule? rule, Packet original, string stage, Action<string> note, CancellationToken token, Action<string>? log=null)
+    public static async Task<Packet> RunAsync(ScriptRule? rule, Packet original, string stage, Action<string> note,
+        CancellationToken token, Action<string>? log = null, Packet? request = null)
     {
         if (rule is null) return original;
-        var code = stage == "Request" ? rule.RequestCode : rule.ResponseCode;
+        bool proxyman = rule.Format == ScriptRule.ProxymanFormat;
+        var code = proxyman ? rule.ProxymanCode : stage == "Request" ? rule.RequestCode : rule.ResponseCode;
         if (string.IsNullOrWhiteSpace(code)) return original;
         token.ThrowIfCancellationRequested();
         try
         {
-            var data = new ScriptMessage
-            {
-                Method = original.Method, Status = original.Status, Headers = original.Headers,
-                Body = original.Text, Path = stage == "Request" ? new Uri(original.Url).PathAndQuery : "/"
-            };
+            using var timeout = proxyman ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            var executionToken = timeout?.Token ?? token;
             using var engine = new Engine(options =>
             {
-                options.TimeoutInterval(TimeSpan.FromMilliseconds(350));
+                options.TimeoutInterval(proxyman ? ProxymanScript.ExecutionLimit : TimeSpan.FromMilliseconds(350));
                 options.MaxStatements(30000);
                 options.LimitMemory(48 * 1024 * 1024);
                 options.LimitRecursion(48);
                 options.Constraints.StackOverflowGuard = true;
                 options.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(125);
-                options.CancellationToken(token);
+                options.CancellationToken(executionToken);
             });
-            // Only a JSON string crosses the boundary. CLR interop and module loading stay disabled.
-            engine.SetValue("inputJson", JsonSerializer.Serialize(data, Json));
-            var result = engine.Evaluate("(() => { 'use strict'; const message = JSON.parse(inputJson);\n" +
-                "const lines=[]; const log=(...args)=>{if(lines.length<100)lines.push(args.map(v=>typeof v==='string'?v:JSON.stringify(v)).join(' ').slice(0,2048));}; const console={log,info:log,warn:log,error:log}; (function(message) {\n" + code + "\n})(message);\nreturn JSON.stringify({message,lines}); })()");
-            using var envelope=JsonDocument.Parse(result.AsString());
-            if(log!=null)foreach(var line in envelope.RootElement.GetProperty("lines").EnumerateArray())log(line.GetString() ?? "");
-            var updated = envelope.RootElement.GetProperty("message").Deserialize<ScriptMessage>(Json)
-                ?? throw new ArgumentException("Обработчик вернул пустое сообщение.");
-            var next = original.Clone();
-            next.Headers = updated.Headers ?? throw new ArgumentException("Укажите массив headers.");
-            if (updated.Body is null) throw new ArgumentException("Поле body должно быть строкой.");
-            if (updated.Body != data.Body) next.Text = updated.Body;
-            if (stage == "Request")
-            {
-                next.Method = updated.Method;
-                if (string.IsNullOrEmpty(updated.Path) || !updated.Path.StartsWith('/') || updated.Path.Contains('#'))
-                    throw new ArgumentException("Поле path должно начинаться с / и может содержать параметры запроса.");
-                next.Url = new Uri(original.Url).GetLeftPart(UriPartial.Authority) + updated.Path;
-            }
-            else next.Status = updated.Status;
+            var next = proxyman
+                ? await ProxymanScript.RunAsync(engine, rule, request ?? original,
+                    stage == "Response" ? original : null, log, timeout!).ConfigureAwait(false)
+                : RunNative(engine, code, original, stage, log);
+            if (next is null) return original;
             MessageEdits.Validate(next, original, stage);
             note("Скрипт (" + stage + "): " + rule.Name);
             return next;
         }
         catch (Exception e) when (!token.IsCancellationRequested && e is not OutOfMemoryException)
         {
-            log?.Invoke(e.Message);
-            note("Ошибка скрипта «" + rule.Name + "»: " + e.Message);
+            string error = e is OperationCanceledException ? "Истекло время выполнения." : e.Message;
+            log?.Invoke(error);
+            note("Ошибка скрипта «" + rule.Name + "»: " + error);
             return original;
         }
+    }
+
+    private static Packet RunNative(Engine engine, string code, Packet original, string stage, Action<string>? log)
+    {
+        var data = new ScriptMessage
+        {
+            Method = original.Method, Status = original.Status, Headers = original.Headers,
+            Body = original.Text, Path = stage == "Request" ? new Uri(original.Url).PathAndQuery : "/"
+        };
+        // Only a JSON string crosses the boundary. CLR interop and module loading stay disabled.
+        engine.SetValue("inputJson", JsonSerializer.Serialize(data, Json));
+        var result = engine.Evaluate("(() => { 'use strict'; const message = JSON.parse(inputJson);\n" +
+            ConsoleSource + "(function(message) {\n" + code + "\n})(message);\nreturn JSON.stringify({message,lines}); })()");
+        using var envelope = JsonDocument.Parse(result.AsString());
+        ReadLogs(envelope.RootElement, log);
+        var updated = envelope.RootElement.GetProperty("message").Deserialize<ScriptMessage>(Json)
+            ?? throw new ArgumentException("Обработчик вернул пустое сообщение.");
+        var next = original.Clone();
+        next.Headers = updated.Headers ?? throw new ArgumentException("Укажите массив headers.");
+        if (updated.Body is null) throw new ArgumentException("Поле body должно быть строкой.");
+        if (updated.Body != data.Body) next.Text = updated.Body;
+        if (stage == "Request")
+        {
+            next.Method = updated.Method;
+            if (string.IsNullOrEmpty(updated.Path) || !updated.Path.StartsWith('/') || updated.Path.Contains('#'))
+                throw new ArgumentException("Поле path должно начинаться с / и может содержать параметры запроса.");
+            next.Url = new Uri(original.Url).GetLeftPart(UriPartial.Authority) + updated.Path;
+        }
+        else next.Status = updated.Status;
+        return next;
+    }
+
+    internal const string ConsoleSource =
+        "const lines=[]; const log=(...args)=>{if(lines.length<100)lines.push(args.map(v=>typeof v==='string'?v:JSON.stringify(v)).join(' ').slice(0,2048));}; const console={log,info:log,warn:log,error:log};\n";
+
+    internal static void ReadLogs(JsonElement envelope, Action<string>? log)
+    {
+        if (log is null) return;
+        foreach (var line in envelope.GetProperty("lines").EnumerateArray())
+            log(line.GetString() ?? "");
     }
 }

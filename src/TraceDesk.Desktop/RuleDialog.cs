@@ -14,6 +14,11 @@ namespace TraceDesk.Desktop;
 
 internal static class RuleDialog
 {
+    internal sealed class ScriptListPanel : DockPanel
+    {
+        internal Action<string>? ReloadAfterSave { get; set; }
+    }
+
     internal sealed class MapListPanel : DockPanel
     {
         internal DataGrid Table { get; } = new() { SelectionMode=DataGridSelectionMode.Single };
@@ -298,45 +303,26 @@ internal static class RuleDialog
         }
         return null;
     }
-    public static void EditScript(Window owner,RuleEngine engine,Exchange? entry=null,ScriptRule? existing=null)
+    public static void EditScript(MainWindow owner, RuleEngine engine, Exchange? entry = null, ScriptRule? existing = null)
     {
-        var rule=existing??new ScriptRule();
-        if(entry!=null){rule.Name=$"{entry.Request.Method} {new Uri(entry.Request.Url).AbsolutePath}";rule.Method=entry.Request.Method;rule.Pattern=entry.Request.Url;}
-        var root=Ui.Shell(owner,"JavaScript · правило",out var w,780,660,wrapControl:true);
-        var form=new StackPanel();Ui.Dock(root,form,Dock.Top);var fields=new Fields(form,rule);
-        string[] modes = ["Exact","Mask","Regex"];
-        string[] captions = ["Точный URL","Маска","Регулярное выражение"];
-        var kind=Ui.Choices(captions,captions[Math.Max(0,Array.IndexOf(modes,rule.MatchKind))]);
-        var pattern=Ui.Text(rule.Pattern);var row=new DockPanel();Ui.Dock(row,kind,Dock.Left);row.Children.Add(pattern);Ui.Field(form,"Сопоставление URL",row);
-        form.Children.Add(new TextBlock{Text="Обработчик изменяет message.body, message.headers и поля текущего запроса или ответа.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4,7,4,7)});
-        var tabs=new TabControl();
-        ICSharpCode.AvalonEdit.TextEditor Editor(string code)
+        var rule = existing ?? new ScriptRule();
+        if (owner.ActivateWorkspace(panel => panel is ScriptRuleEditor editor && editor.RuleId == rule.Id)) return;
+        if (existing == null && entry != null && Uri.TryCreate(entry.Request.Url, UriKind.Absolute, out var url))
         {
-            var ed=new ICSharpCode.AvalonEdit.TextEditor{Text=code,ShowLineNumbers=true,
-                SyntaxHighlighting=ICSharpCode.AvalonEdit.Highlighting.HighlightingManager.Instance.GetDefinition("JavaScript")};
-            ed.SetResourceReference(ICSharpCode.AvalonEdit.TextEditor.WordWrapProperty,"DataWrapEnabled");
-            ed.SetResourceReference(ICSharpCode.AvalonEdit.TextEditor.HorizontalScrollBarVisibilityProperty,"DataHorizontalScroll");
-            ed.SetResourceReference(Control.FontFamilyProperty,"CodeFont");ed.SetResourceReference(Control.ForegroundProperty,"Ink");ed.SetResourceReference(Control.BackgroundProperty,"Surface");
-            ICSharpCode.AvalonEdit.Search.SearchPanel.Install(ed);return ed;
+            rule.Name = $"{entry.Request.Method} {url.AbsolutePath}";
+            rule.Method = entry.Request.Method;
+            rule.Pattern = entry.Request.Url;
         }
-        var req=Editor(rule.RequestCode);var res=Editor(rule.ResponseCode);
-        var console=Ui.Text("",true,true);
-        void AppendLog(string id,string line){if(id==rule.Id)w.Dispatcher.InvokeAsync(()=>{if(console.Text.Length>64000)console.Clear();console.AppendText(line+Environment.NewLine);console.ScrollToEnd();});}
-        engine.ScriptConsole+=AppendLog;w.Closed+=(_,_)=>engine.ScriptConsole-=AppendLog;
-        tabs.Items.Add(MainWindow.Tab("Консоль",console));
-        tabs.Items.Add(MainWindow.Tab("Обработчик запроса",req));tabs.Items.Add(MainWindow.Tab("Обработчик ответа",res));tabs.SelectedIndex=1;
-        Ui.Dock(root,SaveButton(w,()=>
-        {
-            fields.Apply();rule.MatchKind=modes[kind.SelectedIndex];rule.Pattern=pattern.Text;rule.RequestCode=req.Text;rule.ResponseCode=res.Text;
-            if(rule.Pattern.Length==0)throw new InvalidOperationException("Укажите условие URL.");
-            var cfg=engine.Read();var i=cfg.Scripts.FindIndex(r=>r.Id==rule.Id);if(i==-1)cfg.Scripts.Add(rule);else cfg.Scripts[i]=rule;engine.Save(cfg);
-        }),Dock.Bottom);root.Children.Add(tabs);w.ShowDialog();
+        var editor = new ScriptRuleEditor(owner, engine, rule, existing != null);
+        owner.OpenWorkspace(existing != null ? $"Скрипт · {rule.Name}" : "Новый скрипт", editor, reuseTitle: false);
     }
-    public static void Manage(Window owner,RuleEngine engine,string title)
+    public static void Manage(MainWindow owner, RuleEngine engine, string title)
     {
         bool scripts=title=="Скрипты",maps=title=="Локальная подмена";
+        if (scripts && owner.ActivateWorkspace(panel => panel is ScriptListPanel)) return;
+        var scriptPanel = scripts ? new ScriptListPanel() : null;
         var mapPanel=maps ? new MapListPanel() : null;
-        DockPanel root=mapPanel ?? new DockPanel();
+        DockPanel root = (DockPanel?)scriptPanel ?? mapPanel ?? new DockPanel();
         root.Margin=new Thickness(12); var w=owner;
         var toolSwitch = new CheckBox { Content = scripts ? "Выполнять скрипты" : maps ? "Включить локальную подмену" : "Включить брейкпоинты",
             Margin = new Thickness(3, 2, 3, 8) };
@@ -360,6 +346,7 @@ internal static class RuleDialog
             else table.ItemsSource=all;
             table.SelectedItem=all.FirstOrDefault(x=>x.Id==id)??all.FirstOrDefault();
         }
+        if (scriptPanel != null) scriptPanel.ReloadAfterSave = id => Reload(id);
         void Mutate(Action<RuleSet> change,string? focus=null)
         {
             try{var cfg=engine.Read();change(cfg);engine.Save(cfg);}catch(Exception ex){Ui.Error(w,ex.Message);}
@@ -405,7 +392,11 @@ internal static class RuleDialog
         {
             var chosen=create?null:table.SelectedItem as Rule;
             if(!create && chosen==null)return;
-            if(scripts)EditScript(w,engine,existing:chosen as ScriptRule);
+            if (scripts)
+            {
+                EditScript(owner, engine, existing: chosen as ScriptRule);
+                return;
+            }
             else if(maps)
             {
                 var saved = EditMap(w,engine,existing:chosen as MapRule);
@@ -446,7 +437,7 @@ internal static class RuleDialog
                 Mutate(cfg=>{var from=cfg.Scripts.FindIndex(r=>r.Id==id);if(from<0)return;var to=target==null?cfg.Scripts.Count-1:cfg.Scripts.FindIndex(r=>r.Id==target.Id);var moved=cfg.Scripts[from];cfg.Scripts.RemoveAt(from);cfg.Scripts.Insert(Math.Clamp(to,0,cfg.Scripts.Count),moved);},id);
             };
         }
-        table.MouseDoubleClick+=(_,e)=>{if(!HitsFlag(e))Edit(false);};root.Children.Add(table);Reload();((MainWindow)owner).OpenWorkspace(title,root);
+        table.MouseDoubleClick+=(_,e)=>{if(!HitsFlag(e))Edit(false);};root.Children.Add(table);Reload();owner.OpenWorkspace(title,root);
     }
 }
 

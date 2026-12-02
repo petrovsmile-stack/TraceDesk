@@ -10,14 +10,14 @@ using TraceDesk.Core;
 namespace TraceDesk.Desktop;
 public partial class MainWindow
 {
-    internal void OpenWorkspace(string title,FrameworkElement content, bool activate = true)
+    internal void OpenWorkspace(string title, FrameworkElement content, bool activate = true, bool reuseTitle = true)
     {
-        var tab=WorkTabs.Items.OfType<TabItem>().FirstOrDefault(t=>Equals(t.ToolTip,title));
+        var tab = reuseTitle ? WorkTabs.Items.OfType<TabItem>().FirstOrDefault(t => Equals(t.ToolTip, title)) : null;
         if(tab==null)
         {
             tab=new TabItem{ToolTip=title}; var header=new StackPanel{Orientation=Orientation.Horizontal};
             header.Children.Add(new TextBlock{Text=title,VerticalAlignment=VerticalAlignment.Center});
-            var close=Ui.Button("×",()=>{WorkTabs.Items.Remove(tab);if(WorkTabs.SelectedItem==null)WorkTabs.SelectedIndex=0;WorkTabs.Visibility=WorkTabs.Items.Count>1?Visibility.Visible:Visibility.Collapsed;});
+            var close=Ui.Button("×",()=>CloseWorkspaceTab(tab));
             close.MinHeight=18;close.Padding=new Thickness(4,0,4,0);header.Children.Add(close);tab.Header=header;
             WorkTabs.Items.Add(tab);
         }
@@ -25,6 +25,45 @@ public partial class MainWindow
         WorkTabs.Visibility=Visibility.Visible;
         WorkTabs.SelectedItem = activate ? tab : WorkTabs.Items[0];
         ShowWorkspace();
+    }
+
+    internal bool ActivateWorkspace(Predicate<FrameworkElement> matches)
+    {
+        var tab = WorkTabs.Items.OfType<TabItem>().FirstOrDefault(item =>
+            item.Tag is FrameworkElement workspace && matches(workspace));
+        if (tab == null) return false;
+        WorkTabs.SelectedItem = tab;
+        return true;
+    }
+
+    internal void CloseWorkspace(FrameworkElement content)
+    {
+        var tab = WorkTabs.Items.OfType<TabItem>().FirstOrDefault(item => ReferenceEquals(item.Tag, content));
+        if (tab != null) CloseWorkspaceTab(tab);
+    }
+
+    private void CloseWorkspaceTab(TabItem tab)
+    {
+        if (tab.Tag is IDisposable workspace) workspace.Dispose();
+        WorkTabs.Items.Remove(tab);
+        if (WorkTabs.SelectedItem == null) WorkTabs.SelectedIndex = 0;
+        WorkTabs.Visibility = WorkTabs.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal void ScriptSaved(ScriptRule rule, ScriptRuleEditor editor)
+    {
+        foreach (var tab in WorkTabs.Items.OfType<TabItem>())
+        {
+            if (ReferenceEquals(tab.Tag, editor)) SetWorkspaceTitle(tab, $"Скрипт · {rule.Name}");
+            else if (tab.Tag is RuleDialog.ScriptListPanel scripts)
+                scripts.ReloadAfterSave?.Invoke(rule.Id);
+        }
+    }
+
+    private static void SetWorkspaceTitle(TabItem tab, string title)
+    {
+        if (tab.Header is StackPanel header && header.Children[0] is TextBlock caption) caption.Text = title;
+        tab.ToolTip = title;
     }
     private void WorkspaceChanged(object sender,SelectionChangedEventArgs e){if(e.Source==WorkTabs && ToolWorkspace!=null)ShowWorkspace();}
     private void ShowWorkspace()

@@ -11,6 +11,7 @@ internal static class RulesChecks
             await CheckQueries();
             await TransformChecks.RunAsync();
             await CheckScriptsAndMocks(directory);
+            await ProxymanScriptChecks.RunAsync(directory);
             await CheckPauses(directory);
             Console.WriteLine("PASS  Rules, Map Local, JavaScript, pause queue, JSONPath and jq");
         }

@@ -167,10 +167,13 @@ public sealed class TraceSession : IAsyncDisposable
 
     public const string SampleUrl = "http://tracedesk.test/items";
 
+    internal static bool IsSampleOrigin(Uri url) =>
+        url.Scheme == Uri.UriSchemeHttp && url.IsDefaultPort && url.Host == "tracedesk.test";
+
     private Task<Packet> ForwardAsync(Packet request, CancellationToken token)
     {
         var url = new Uri(request.Url);
-        if (url.Scheme != Uri.UriSchemeHttp || !url.IsDefaultPort || url.Host != "tracedesk.test")
+        if (!IsSampleOrigin(url))
             return transport.ForwardAsync(request, token);
 
         // A reserved local origin keeps the connectivity check and subsequent replays independent of a fixture or DNS.

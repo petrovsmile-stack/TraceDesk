@@ -272,7 +272,8 @@ internal sealed partial class McpService
     private static object RuleData(Rule rule, bool sensitive, bool details) => rule switch
     {
         ScriptRule script => new { script.Id, script.Name, script.Method, script.Enabled, pattern = Url(script.Pattern, sensitive),
-            script.MatchKind, requestCode = details ? script.RequestCode : null, responseCode = details ? script.ResponseCode : null },
+            script.MatchKind, script.Format, proxymanCode = details ? script.ProxymanCode : null,
+            requestCode = details ? script.RequestCode : null, responseCode = details ? script.ResponseCode : null },
         BreakpointRule point => new { point.Id, point.Name, point.Method, point.Enabled, point.Host, point.Path, point.Stage },
         MapRule map => new { map.Id, map.Name, map.Method, map.Enabled, pattern = Url(map.UrlExpression, sensitive), map.MatchKind, map.Status,
             headers = details ? map.Headers.Select(header => !sensitive && SensitiveName(header.Name) ? header with { Value = Mask } : header).ToArray() : null },
@@ -291,8 +292,7 @@ internal sealed partial class McpService
                 script.MatchKind = args.Text("matchKind") ?? script.MatchKind;
                 if (string.IsNullOrWhiteSpace(script.Pattern)) throw new ArgumentException("Укажите URL скрипта.");
                 if (script.MatchKind == "Exact") _ = HttpUrl(script.Pattern);
-                script.RequestCode = ScriptCode(args, "requestCode", script.RequestCode);
-                script.ResponseCode = ScriptCode(args, "responseCode", script.ResponseCode);
+                ApplyScriptFields(script, args);
                 RuleEngine.CheckScript(script);
                 break;
             case BreakpointRule point:
@@ -320,7 +320,17 @@ internal sealed partial class McpService
 
     private static object CheckScript(Arguments args)
     {
-        RuleEngine.CheckScript(new ScriptRule { RequestCode = ScriptCode(args, "requestCode"), ResponseCode = ScriptCode(args, "responseCode") });
+        var rule = new ScriptRule();
+        ApplyScriptFields(rule, args);
+        RuleEngine.CheckScript(rule);
         return new { valid = true };
+    }
+
+    private static void ApplyScriptFields(ScriptRule rule, Arguments args)
+    {
+        rule.Format = args.Text("format") ?? rule.Format;
+        rule.ProxymanCode = ScriptCode(args, "proxymanCode", rule.ProxymanCode);
+        rule.RequestCode = ScriptCode(args, "requestCode", rule.RequestCode);
+        rule.ResponseCode = ScriptCode(args, "responseCode", rule.ResponseCode);
     }
 }

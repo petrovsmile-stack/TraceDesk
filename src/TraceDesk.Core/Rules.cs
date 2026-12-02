@@ -55,13 +55,20 @@ public sealed class MapRule : EndpointRule
 
 public sealed class ScriptRule : Rule
 {
+    public const string NativeFormat = "TraceDesk";
+    public const string ProxymanFormat = "Proxyman";
+
     public string Pattern { get; set; } = "";
     public string MatchKind { get; set; } = "Exact";
+    public string Format { get; set; } = NativeFormat;
     public string RequestCode { get; set; } = "";
     public string ResponseCode { get; set; } = "";
+    public string ProxymanCode { get; set; } = "";
 
     internal bool Matches(string url) => UrlMatcher.Matches(url, Pattern, MatchKind);
 }
+
+public sealed record ScriptPreview(Packet Request, Packet Response, IReadOnlyList<string> Log);
 
 internal static class UrlMatcher
 {
@@ -165,13 +172,52 @@ public sealed class RuleEngine
 
     public static void CheckScript(ScriptRule rule)
     {
+        ValidateScriptFormat(rule);
+        if (rule.Format == ScriptRule.ProxymanFormat)
+        {
+            if (!string.IsNullOrWhiteSpace(rule.ProxymanCode))
+                CheckJavaScript(ProxymanScript.Wrap(rule.ProxymanCode));
+            return;
+        }
         foreach (var code in new[] { rule.RequestCode, rule.ResponseCode })
             if (!string.IsNullOrWhiteSpace(code))
+                CheckJavaScript("'use strict'; (function(message) {\n" + code + "\n});");
+    }
+
+    public static async Task<ScriptPreview> PreviewScriptAsync(ScriptRule rule, Packet request, Packet response,
+        CancellationToken token = default)
+    {
+        CheckScript(rule);
+        var log = new List<string>();
+        var nextRequest = await Run("Request", request, request).ConfigureAwait(false);
+        var nextResponse = await Run("Response", response, nextRequest).ConfigureAwait(false);
+        return new(nextRequest, nextResponse, log);
+
+        async Task<Packet> Run(string stage, Packet packet, Packet sourceRequest)
+        {
+            string label = stage == "Request" ? "Запрос" : "Ответ";
+            bool reported = false;
+            var result = await ScriptRunner.RunAsync(rule, packet, stage, note =>
             {
-                try { Jint.Engine.PrepareScript("'use strict'; (function(message) {\n" + code + "\n});"); }
-                catch (Jint.ScriptPreparationException ex)
-                { throw new ArgumentException("Синтаксическая ошибка JavaScript. " + ex.Message, ex); }
-            }
+                reported = true;
+                log.Add(label + " · " + note);
+            }, token, line => log.Add(label + " · " + line), sourceRequest).ConfigureAwait(false);
+            if (!reported) log.Add(label + " · нет обработчика для этого этапа");
+            return result;
+        }
+    }
+
+    private static void CheckJavaScript(string source)
+    {
+        try { Jint.Engine.PrepareScript(source); }
+        catch (Jint.ScriptPreparationException ex)
+        { throw new ArgumentException("Синтаксическая ошибка JavaScript. " + ex.Message, ex); }
+    }
+
+    private static void ValidateScriptFormat(ScriptRule rule)
+    {
+        if (rule.Format is not (ScriptRule.NativeFormat or ScriptRule.ProxymanFormat))
+            throw new ArgumentException("Неизвестный формат скрипта.");
     }
 
     public void Save(RuleSet value)
@@ -180,6 +226,7 @@ public sealed class RuleEngine
         {
             foreach (var rule in value.Scripts)
             {
+                ValidateScriptFormat(rule);
                 if (rule.MatchKind is not ("Exact" or "Mask" or "Regex"))
                     throw new ArgumentException("Неизвестный режим сопоставления URL.");
                 if (rule.MatchKind == "Regex") _ = new Regex(rule.Pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
@@ -261,12 +308,14 @@ public sealed class RuleEngine
         {
             foreach (var candidate in rules.Scripts.Where(s => s.MatchesMethod(request.Method)))
             {
+                if (candidate.Format == ScriptRule.ProxymanFormat && !ProxymanScript.IsTestOrigin(initial)) continue;
                 try { if (candidate.Matches(request.Url)) { script = candidate; break; } }
                 catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
             }
         }
         token.ThrowIfCancellationRequested();
-        Packet prepared = ScriptRunner.Run(script, request, "Request", note, token, line=>ScriptConsole?.Invoke(script!.Id,line));
+        Packet prepared = await ScriptRunner.RunAsync(script, request, "Request", note, token,
+            line => ScriptConsole?.Invoke(script!.Id, line)).ConfigureAwait(false);
         var breakpoint = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
             r.Matches(prepared, new Uri(prepared.Url)) && r.Stage is "Both" or "Request") : null;
         prepared = await PauseAsync(breakpoint, "Request", prepared, prepared, note, token).ConfigureAwait(false);
@@ -299,7 +348,8 @@ public sealed class RuleEngine
                 response = new Packet { Status = 502, Text = error, Headers = [new("Content-Type", "text/plain; charset=utf-8")] };
             }
         }
-        response = ScriptRunner.Run(script, response, "Response", note, token, line=>ScriptConsole?.Invoke(script!.Id,line));
+        response = await ScriptRunner.RunAsync(script, response, "Response", note, token,
+            line => ScriptConsole?.Invoke(script!.Id, line), request).ConfigureAwait(false);
         var responseBreak = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
             r.Matches(request, target) && r.Stage is "Both" or "Response") : null;
         return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);

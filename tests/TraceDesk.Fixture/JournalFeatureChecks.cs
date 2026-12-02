@@ -25,7 +25,8 @@ internal static class JournalFeatureChecks
         if(imported.Request.Url!=packet.Url || !entry.Response.Body.SequenceEqual(imported.Response.Body) || imported.Response.Status!=202 || imported.Request.Text!=packet.Text)
             throw new Exception("HAR round trip");
         var log=new List<string>();
-        ScriptRunner.Run(new ScriptRule{RequestCode="console.log('fixture', 42);"},packet,"Request",_=>{},default,log.Add);
+        ScriptRunner.RunAsync(new ScriptRule{RequestCode="console.log('fixture', 42);"},packet,"Request",_=>{},default,log.Add)
+            .GetAwaiter().GetResult();
         if(!log.SequenceEqual(["fixture 42"]))throw new Exception("Script console");
         Console.WriteLine("PASS cURL, HAR import, console.log");
     }

@@ -280,6 +280,8 @@ public partial class MainWindow : Window
         if (closing) return;
         RememberUrlSearch();
         closing = true;
+        foreach (var workspace in WorkTabs.Items.OfType<TabItem>().Select(tab => tab.Tag).OfType<IDisposable>())
+            workspace.Dispose();
         mcpStop?.Cancel();
         journalSizeTimer.Stop();
         IsEnabled = false;

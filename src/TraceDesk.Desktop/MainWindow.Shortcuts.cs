@@ -98,6 +98,23 @@ public partial class MainWindow
         Bind(wrapBinding, "ToggleWrap", wrapShortcut, ToggleWrap);
         Bind(filtersBinding, "JournalFilters", filtersShortcut, () => EditJournalFilters(this, new RoutedEventArgs()));
         Journal.PreviewKeyDown += JournalShortcutPressed;
+        PreviewKeyDown += DifferenceShortcutPressed;
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Save,
+            (_, e) =>
+            {
+                switch (ToolWorkspace.Content)
+                {
+                    case ScriptRuleEditor editor: editor.Save(); break;
+                    default: return;
+                }
+                e.Handled = true;
+            },
+            (_, e) =>
+            {
+                if (ToolWorkspace.Content is not ScriptRuleEditor) return;
+                e.CanExecute = true;
+                e.Handled = true;
+            }));
         WrapMenu.IsChecked = wrapLines;
         UpdateShortcutLabels();
     }
