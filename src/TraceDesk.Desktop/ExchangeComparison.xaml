@@ -7,49 +7,32 @@
   <Style x:Key="Choice" TargetType="RadioButton">
    <Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
-  <Style x:Key="DiffCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
-   <Setter Property="Padding" Value="0"/><Setter Property="VerticalContentAlignment" Value="Stretch"/>
-  </Style>
-  <Style x:Key="LineText" TargetType="local:DiffText">
-   <Setter Property="FontFamily" Value="{DynamicResource CodeFont}"/>
-   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-   <Setter Property="Background" Value="Transparent"/>
-   <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="5,1"/>
-   <Setter Property="IsReadOnly" Value="True"/><Setter Property="IsReadOnlyCaretVisible" Value="True"/>
-   <Setter Property="SelectionBrush" Value="{DynamicResource Focus}"/><Setter Property="SelectionOpacity" Value=".6"/>
-   <Setter Property="WrapLine" Value="{DynamicResource DataWrapEnabled}"/>
-   <Setter Property="Match" Value="{Binding ActiveSearchHit,RelativeSource={RelativeSource AncestorType={x:Type local:ExchangeComparison}}}"/>
-   <Setter Property="VerticalScrollBarVisibility" Value="Disabled"/>
-   <Setter Property="HorizontalScrollBarVisibility" Value="{DynamicResource DataHorizontalScroll}"/>
-   <EventSetter Event="PreviewMouseWheel" Handler="ScrollLines"/>
-   <Style.Triggers>
-    <DataTrigger Binding="{Binding IsAnnotation}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-   </Style.Triggers>
-  </Style>
-  <Style x:Key="DiffFoldButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-   <Setter Property="Visibility" Value="Collapsed"/>
-   <Setter Property="HorizontalAlignment" Value="Left"/>
-   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
-   <Setter Property="Margin" Value="0"/><Setter Property="Padding" Value="4,1"/>
-   <Setter Property="MinHeight" Value="22"/>
-   <Setter Property="local:IconGlyph.Kind" Value="Expand"/>
-   <Style.Triggers>
-    <DataTrigger Binding="{Binding IsFold}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
-    <DataTrigger Binding="{Binding FoldExpanded}" Value="True"><Setter Property="local:IconGlyph.Kind" Value="Collapse"/></DataTrigger>
-   </Style.Triggers>
-  </Style>
-  <Style x:Key="Number" TargetType="TextBlock">
-   <Setter Property="FontFamily" Value="{DynamicResource CodeFont}"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-   <Setter Property="TextAlignment" Value="Right"/><Setter Property="MinWidth" Value="28"/>
+  <Style x:Key="ViewMode" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="RadioButton">
+     <Border x:Name="Segment" MinHeight="26" Padding="8,3" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent">
+      <ContentPresenter VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Segment" Property="Background" Value="{DynamicResource SurfaceAlt}"/></Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="Segment" Property="Background" Value="{DynamicResource Selection}"/>
+       <Setter Property="Foreground" Value="{DynamicResource SelectionInk}"/>
+      </Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Segment" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
   </Style>
  </UserControl.Resources>
  <Grid Margin="8">
   <Grid.RowDefinitions>
-   <RowDefinition Height="110" MinHeight="75"/>
-   <RowDefinition Height="5"/>
+   <RowDefinition x:Name="CandidateRow" Height="0"/>
+   <RowDefinition Height="Auto"/>
    <RowDefinition Height="*" MinHeight="110"/>
   </Grid.RowDefinitions>
-  <DataGrid x:Name="Candidates" SelectionMode="Single" CanUserReorderColumns="False">
+  <DataGrid x:Name="Candidates" SelectionMode="Single" CanUserReorderColumns="False" Visibility="Collapsed">
    <DataGrid.Columns>
     <DataGridTemplateColumn Header="Слева" Width="58"><DataGridTemplateColumn.CellTemplate><DataTemplate>
      <RadioButton Style="{StaticResource Choice}" AutomationProperties.Name="Сравнить слева" Click="ChooseLeft">
@@ -70,77 +53,74 @@
         ClipboardContentBinding="{Binding DurationMs, Converter={StaticResource JournalMeasure}, ConverterParameter=DurationMs}" CellTemplate="{StaticResource DurationCell}"/>
    </DataGrid.Columns>
   </DataGrid>
-  <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{DynamicResource Line}"
+  <GridSplitter x:Name="CandidateSplitter" Grid.Row="1" Height="5" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{DynamicResource Line}"
                 ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Высота списка запросов"/>
   <Grid Grid.Row="2">
-   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
    <WrapPanel Margin="0,5">
+   <Button x:Name="ChooseRequests" Content="Выбрать запросы" Margin="0,0,8,0" Click="ToggleCandidates" local:IconGlyph.Kind="ChevronDown"/>
    <ComboBox x:Name="Side" SelectedIndex="1" SelectionChanged="OptionsChanged" AutomationProperties.Name="Часть обмена"><ComboBoxItem>Запрос</ComboBoxItem><ComboBoxItem>Ответ</ComboBoxItem></ComboBox>
    <ComboBox x:Name="Section" SelectedIndex="2" SelectionChanged="OptionsChanged" AutomationProperties.Name="Что сравнить"><ComboBoxItem>Сводка</ComboBoxItem><ComboBoxItem>Заголовки</ComboBoxItem><ComboBoxItem>Тело</ComboBoxItem></ComboBox>
-   <CheckBox x:Name="ChangesOnly" Margin="10,0" VerticalAlignment="Center" Content="Только различия" Click="FilterChanged"/>
-   <CheckBox x:Name="CollapseUnchanged" Margin="2,0,10,0" VerticalAlignment="Center" Content="Свернуть одинаковые строки" Click="FoldOptionChanged"/>
-   <CheckBox x:Name="FormatJson" Margin="2,0,10,0" VerticalAlignment="Center" IsChecked="True" Content="Форматировать JSON" Click="FormatChanged"/>
-   <CheckBox x:Name="IgnoreJsonOrder" Margin="2,0,10,0" VerticalAlignment="Center" Content="Игнорировать порядок в JSON" Click="FormatChanged"
-             ToolTip="Сравнить JSON без учёта порядка ключей объекта и элементов массива. Вложенность, значения и повторы учитываются."/>
-   <Button x:Name="ArrayKeys" VerticalAlignment="Center" Margin="2,0,6,0" Padding="8,3" MinHeight="28" Visibility="Collapsed"
-           Content="Ключи массивов…" Click="EditArrayKeys"/>
-   <Button VerticalAlignment="Center" Margin="2,0,6,0" Padding="6,3" MinHeight="28"
-           local:IconGlyph.Kind="Search" local:IconGlyph.IconOnly="True" ToolTip="Поиск по обеим сторонам (Ctrl+F)"
-           AutomationProperties.Name="Поиск в сравнении" Click="OpenSearch"/>
-   <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
-   </WrapPanel>
-   <Border x:Name="SearchStrip" Grid.Row="1" Visibility="Collapsed" Padding="4,2" Margin="0,0,0,4"
-           Background="{DynamicResource SurfaceAlt}" CornerRadius="5">
-    <WrapPanel>
-     <TextBox x:Name="FindText" Width="180" Style="{StaticResource BodySearchInput}" TextChanged="OnSearchTextChanged"
-              AutomationProperties.Name="Найти в обеих колонках" ToolTip="Поиск по обеим колонкам без учёта регистра"/>
-     <TextBlock x:Name="SearchPosition" Margin="8,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"
-                AutomationProperties.LiveSetting="Polite"/>
-     <Button x:Name="FindPrevious" Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="ArrowUp"
-             AutomationProperties.Name="Предыдущее совпадение" ToolTip="Предыдущее совпадение (Shift+F3)" Click="PreviousMatch"/>
-     <Button x:Name="FindNext" Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="ArrowDown"
-             AutomationProperties.Name="Следующее совпадение" ToolTip="Следующее совпадение (F3)" Click="NextMatch"/>
-     <Button Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="Close"
-             AutomationProperties.Name="Закрыть поиск" ToolTip="Закрыть поиск (Esc)" Click="CloseSearch"/>
-    </WrapPanel>
+   <Border VerticalAlignment="Center" Margin="8,0" Padding="2" CornerRadius="6" Background="{DynamicResource Canvas}"
+           BorderBrush="{DynamicResource Line}" BorderThickness="1">
+    <StackPanel Orientation="Horizontal" AutomationProperties.Name="Режим просмотра">
+     <RadioButton x:Name="FullText" Style="{StaticResource ViewMode}" Content="Весь текст" Checked="ViewModeChanged"/>
+     <RadioButton x:Name="WithContext" Style="{StaticResource ViewMode}" Content="С контекстом" Checked="ViewModeChanged"/>
+     <RadioButton x:Name="ChangesOnly" Style="{StaticResource ViewMode}" Content="Только различия" Checked="ViewModeChanged"/>
+    </StackPanel>
    </Border>
-   <Grid Grid.Row="2">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
-    <local:DiffOverview x:Name="Overview" Grid.Column="1" Margin="3,30,0,0" Cursor="Hand" Focusable="True"
-                        AutomationProperties.Name="Карта изменений" ToolTip="Нажмите на отметку, чтобы перейти к отличию. Стрелки вверх и вниз переключают отличия."/>
-   <DataGrid x:Name="Lines" RowHeight="NaN" MinRowHeight="21" FontSize="12"
-            CanUserSortColumns="False" CanUserReorderColumns="False" SelectionUnit="Cell" AlternationCount="0" GridLinesVisibility="Vertical"
-            VerticalGridLinesBrush="{DynamicResource Line}" CellStyle="{StaticResource DiffCell}">
-   <DataGrid.Columns>
-    <DataGridTemplateColumn x:Name="LeftColumn" Header="Слева" Width="*" ClipboardContentBinding="{Binding LeftText}">
-     <DataGridTemplateColumn.CellTemplate><DataTemplate>
-      <Grid><Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding Changed}" Value="True"><Setter Property="Background" Value="{DynamicResource DiffRemoved}"/></DataTrigger><DataTrigger Binding="{Binding LeftNumber}" Value="{x:Null}"><Setter Property="Background" Value="{DynamicResource SurfaceAlt}"/></DataTrigger><DataTrigger Binding="{Binding IsGroup}" Value="True"><Setter Property="Background" Value="{DynamicResource Selection}"/></DataTrigger></Style.Triggers></Style></Grid.Style>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <TextBlock Style="{StaticResource Number}" Text="{Binding LeftNumber}"/><TextBlock Grid.Column="1" Text="{Binding LeftMarker}" HorizontalAlignment="Center"/>
-       <local:DiffText Grid.Column="2" Style="{StaticResource LineText}"/>
-       <Button Grid.Column="2" Style="{StaticResource DiffFoldButton}" Content="{Binding FoldLabel}" Click="ToggleFold"/>
-       <TextBlock Grid.ColumnSpan="3" Text="{Binding GroupLabel}" ToolTip="{Binding GroupLabel}" TextWrapping="Wrap"
-                  Foreground="{DynamicResource SelectionInk}" FontWeight="SemiBold" Margin="7,3">
-        <TextBlock.Style><Style TargetType="TextBlock">
-         <Setter Property="Visibility" Value="Collapsed"/>
-         <Style.Triggers><DataTrigger Binding="{Binding IsGroup}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-        </Style></TextBlock.Style>
-       </TextBlock>
-      </Grid>
-     </DataTemplate></DataGridTemplateColumn.CellTemplate>
-    </DataGridTemplateColumn>
-    <DataGridTemplateColumn x:Name="RightColumn" Header="Справа" Width="*" ClipboardContentBinding="{Binding RightText}">
-     <DataGridTemplateColumn.CellTemplate><DataTemplate>
-      <Grid><Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding Changed}" Value="True"><Setter Property="Background" Value="{DynamicResource HighlightGreen}"/></DataTrigger><DataTrigger Binding="{Binding RightNumber}" Value="{x:Null}"><Setter Property="Background" Value="{DynamicResource SurfaceAlt}"/></DataTrigger><DataTrigger Binding="{Binding IsGroup}" Value="True"><Setter Property="Background" Value="{DynamicResource Selection}"/></DataTrigger></Style.Triggers></Style></Grid.Style>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <TextBlock Style="{StaticResource Number}" Text="{Binding RightNumber}"/><TextBlock Grid.Column="1" Text="{Binding RightMarker}" HorizontalAlignment="Center"/>
-       <local:DiffText Grid.Column="2" RightSide="True" Style="{StaticResource LineText}"/>
-      </Grid>
-     </DataTemplate></DataGridTemplateColumn.CellTemplate>
-    </DataGridTemplateColumn>
-   </DataGrid.Columns>
-   </DataGrid>
+   <Button x:Name="JsonOptions" VerticalAlignment="Center" Margin="0,0,6,0" Content="Настройки JSON" Click="OpenJsonOptions"
+           local:IconGlyph.Kind="Settings">
+    <Button.ContextMenu><ContextMenu>
+     <MenuItem x:Name="FormatJson" Header="Форматировать JSON" IsCheckable="True" IsChecked="True" Click="FormatChanged"/>
+     <MenuItem x:Name="IgnoreJsonOrder" Header="Игнорировать порядок в JSON" IsCheckable="True" Click="FormatChanged"
+               ToolTip="Вложенность, значения и повторы учитываются."/>
+     <MenuItem x:Name="ArrayKeys" Visibility="Collapsed" Header="Ключи массивов…" Click="EditArrayKeys"/>
+    </ContextMenu></Button.ContextMenu>
+   </Button>
+   <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+   <Button x:Name="PreviousDifference" Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="ArrowUp"
+           AutomationProperties.Name="Предыдущая группа изменений" ToolTip="{DynamicResource PreviousDifferenceHint}" Click="MoveDifference"/>
+   <Button x:Name="NextDifference" Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="ArrowDown"
+           AutomationProperties.Name="Следующая группа изменений" ToolTip="{DynamicResource NextDifferenceHint}" Click="MoveDifference"/>
+   </WrapPanel>
+   <TextBlock x:Name="SharedUrl" Grid.Row="1" Visibility="Collapsed" Margin="7,0,7,5"
+              Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+   <Grid Grid.Row="2" Margin="0,0,18,0" Background="{DynamicResource SurfaceAlt}">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <StackPanel x:Name="LeftPane">
+     <DockPanel Margin="6,2">
+      <Button x:Name="LeftSearchButton" DockPanel.Dock="Right" Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="Search"
+              AutomationProperties.Name="Поиск слева" ToolTip="Поиск слева (Ctrl+F)" Click="OpenSearch"/>
+      <StackPanel>
+       <TextBlock x:Name="LeftDetails" Text="Слева" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+       <TextBlock x:Name="LeftUrl" Visibility="Collapsed" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"
+                  ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+      </StackPanel>
+     </DockPanel>
+    </StackPanel>
+    <Border Grid.Column="1" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0">
+     <StackPanel x:Name="RightPane">
+      <DockPanel Margin="6,2">
+       <Button x:Name="RightSearchButton" DockPanel.Dock="Right" Style="{StaticResource BodySearchButton}" local:IconGlyph.Kind="Search"
+               AutomationProperties.Name="Поиск справа" ToolTip="Поиск справа (Ctrl+F)" Click="OpenSearch"/>
+       <StackPanel>
+        <TextBlock x:Name="RightDetails" Text="Справа" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="RightUrl" Visibility="Collapsed" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"
+                   ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+       </StackPanel>
+      </DockPanel>
+     </StackPanel>
+    </Border>
+   </Grid>
+    <Grid Grid.Row="3">
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1"/><ColumnDefinition/><ColumnDefinition Width="18"/></Grid.ColumnDefinitions>
+     <local:DiffText x:Name="LeftEditor" AutomationProperties.Name="Текст слева" VerticalScrollBarVisibility="Hidden"/>
+     <Border Grid.Column="1" Background="{DynamicResource Line}"/>
+     <local:DiffText x:Name="RightEditor" Grid.Column="2" RightSide="True" AutomationProperties.Name="Текст справа" VerticalScrollBarVisibility="Visible"/>
+     <local:DiffOverview x:Name="Overview" Grid.Column="3" Margin="3,0,0,0" Cursor="Hand" Focusable="True"
+                         AutomationProperties.Name="Карта изменений" ToolTip="Нажмите на отметку, чтобы перейти к отличию. Стрелки вверх и вниз переключают отличия."/>
+    </Grid>
    </Grid>
   </Grid>
- </Grid>
 </UserControl>

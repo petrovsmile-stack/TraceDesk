@@ -7,18 +7,37 @@ namespace TraceDesk.Desktop;
 public sealed class DiffOverview : FrameworkElement
 {
     private int[] changes = [];
+    private int[] groups = [];
     private IReadOnlyList<ComparedLine> lines = [];
     private int active = -1;
 
     internal event Action<int>? Jump;
+    internal bool HasChanges => changes.Length > 0;
 
     internal void Update(IReadOnlyList<ComparedLine> rows)
     {
         if (ReferenceEquals(rows, lines)) return;
         lines = rows;
         changes = Enumerable.Range(0, rows.Count).Where(i => rows[i].Changed).ToArray();
+        groups = changes.Where((line, i) => i == 0 || StartsGroup(changes[i - 1], line)).ToArray();
         active = -1;
         InvalidateVisual();
+    }
+
+    private bool StartsGroup(int previous, int next)
+    {
+        int scope = lines[next].ElementScope;
+        if (scope != lines[previous].ElementScope) return true;
+        return scope < 0 && next != previous + 1;
+    }
+
+    internal void MoveGroup(int delta)
+    {
+        if (groups.Length == 0) return;
+        int position = Array.BinarySearch(groups, active);
+        if (position < 0) position = delta > 0 ? ~position - 1 : ~position;
+        SetActive(groups[(position + delta + groups.Length) % groups.Length]);
+        Jump?.Invoke(active);
     }
 
     internal void SetActive(int index)

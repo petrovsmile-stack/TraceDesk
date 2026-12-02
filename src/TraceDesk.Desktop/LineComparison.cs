@@ -12,13 +12,37 @@ internal sealed record ComparedLine(int? LeftNumber, string? LeftText, int? Righ
     public int FoldStart { get; init; }
     public int FoldCount { get; init; }
     public bool FoldExpanded { get; init; }
-    public string FoldLabel => FoldExpanded ? $"Свернуть ({FoldCount})" : $"Скрытые строки ({FoldCount})";
+    public string? LeftFoldPath { get; init; }
+    public string? RightFoldPath { get; init; }
+    public string FoldLabel(bool right)
+    {
+        string label = $"{(FoldExpanded ? "Свернуть строки" : "Скрытые строки")} ({FoldCount})";
+        string? path = right ? RightFoldPath : LeftFoldPath;
+        return path == null ? label : label + "  |  " + path;
+    }
     public string LeftMarker => Changed && LeftNumber.HasValue ? "−" : "";
     public string RightMarker => Changed && RightNumber.HasValue ? "+" : "";
 }
 
+internal readonly record struct ComparisonFold(int Start, int End);
+
 internal static class LineComparison
 {
+    internal static List<ComparisonFold> ContextFolds(IReadOnlyList<ComparedLine> lines)
+    {
+        const int context = 2;
+        var folds = new List<ComparisonFold>();
+        for (int i = 0; i < lines.Count;)
+        {
+            if (lines[i].Changed) { i++; continue; }
+            int end = i + 1;
+            while (end < lines.Count && !lines[end].Changed && lines[end].ElementScope == lines[i].ElementScope) end++;
+            if (end - i - 2 * context >= 3) folds.Add(new(i + context, end - context));
+            i = end;
+        }
+        return folds;
+    }
+
     internal static List<ComparedLine> Align(string left, string right, CancellationToken token = default)
     {
         static string[] Lines(string text) => text.Length == 0 ? [] : text.ReplaceLineEndings("\n").Split('\n');

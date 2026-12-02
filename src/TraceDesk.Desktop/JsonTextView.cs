@@ -154,11 +154,17 @@ internal sealed class JsonTextView : TextEditor
 
     internal readonly record struct TokenSpan(int Start, int End, JsonTokenType Kind);
 
-    internal static TokenSpan[] Scan(string source, bool multipleValues = false, List<NewFolding>? ranges = null, bool partial = false)
+    internal static TokenSpan[] Scan(string source, bool multipleValues = false, List<NewFolding>? ranges = null,
+        bool partial = false, bool allowTrailingCommas = false, int colorLimit = ColorLimit)
     {
-        if (source.Length == 0 || source.Length > ColorLimit) return [];
+        if (source.Length == 0 || source.Length > colorLimit) return [];
         var bytes = Encoding.UTF8.GetBytes(source);
-        var reader = new Utf8JsonReader(bytes, isFinalBlock: !partial, new JsonReaderState(new JsonReaderOptions { AllowMultipleValues = multipleValues, MaxDepth = 256 }));
+        var reader = new Utf8JsonReader(bytes, isFinalBlock: !partial, new JsonReaderState(new JsonReaderOptions
+        {
+            AllowMultipleValues = multipleValues,
+            AllowTrailingCommas = allowTrailingCommas,
+            MaxDepth = 256
+        }));
         var result = new List<TokenSpan>();
         var containers = new Stack<int>();
         int byteOffset = 0, charOffset = 0;
@@ -200,19 +206,17 @@ internal sealed class JsonTextView : TextEditor
     }.ToDictionary(key => key, key => DependencyProperty.Register(key + "Brush", typeof(Brush), typeof(JsonTextView),
         new FrameworkPropertyMetadata(Brushes.Black, (sender, _) => ((JsonTextView)sender).TextArea?.TextView.Redraw())));
 
-    internal Brush TokenBrush(JsonTokenType kind)
+    internal Brush TokenBrush(JsonTokenType kind) => (Brush)GetValue(Palette[TokenBrushKey(kind)]);
+
+    internal static string TokenBrushKey(JsonTokenType kind) => kind switch
     {
-        string resource = kind switch
-        {
-            JsonTokenType.PropertyName => "JsonKey",
-            JsonTokenType.String => "JsonString",
-            JsonTokenType.Number => "JsonNumber",
-            JsonTokenType.True or JsonTokenType.False => "JsonLiteral",
-            JsonTokenType.Null => "JsonNull",
-            _ => throw new ArgumentOutOfRangeException(nameof(kind))
-        };
-        return (Brush)GetValue(Palette[resource]);
-    }
+        JsonTokenType.PropertyName => "JsonKey",
+        JsonTokenType.String => "JsonString",
+        JsonTokenType.Number => "JsonNumber",
+        JsonTokenType.True or JsonTokenType.False => "JsonLiteral",
+        JsonTokenType.Null => "JsonNull",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
     private sealed class TokenColors(JsonTextView owner) : DocumentColorizingTransformer
     {
         public TokenSpan[] Spans { get; set; } = [];
