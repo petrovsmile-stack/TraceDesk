@@ -174,6 +174,7 @@ public sealed partial class MainWindow : Window
         CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         Listener.Content = Address;
+        UpdateHttpsState();
     }
 
     private void RefreshJournal()
@@ -303,6 +304,7 @@ public sealed partial class MainWindow : Window
             {
                 var name = new TextBlock { Text = source, TextTrimming = TextTrimming.CharacterEllipsis };
                 var choice = new CheckBox { Content = name, IsChecked = selection.Contains(source), MinHeight = 29 };
+                if (ReferenceEquals(panel, HostChoices)) choice.ContextMenu = CreateHttpsHostMenu(source);
                 ToolTip.SetTip(choice, source);
                 choice.IsCheckedChanged += (_, _) =>
                 {
@@ -522,7 +524,7 @@ public sealed partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap, MaxWidth = 420
         });
 
-    private Task<bool> Dialog(string title, Control content, string? action = null)
+    private Task<bool> Dialog(string title, Control content, string? action = null, Window? owner = null, Func<bool>? validate = null)
     {
         var close = new Button { Content = action == null ? "Закрыть" : "Отмена", Classes = { "tool" }, IsCancel = true };
         var buttons = new StackPanel { Orientation = global::Avalonia.Layout.Orientation.Horizontal, Spacing = 6, Children = { close } };
@@ -536,9 +538,9 @@ public sealed partial class MainWindow : Window
         if (action != null)
         {
             var confirm = new Button { Content = action, Classes = { "tool", "primary" }, IsDefault = true };
-            confirm.Click += (_, _) => dialog.Close(true);
+            confirm.Click += (_, _) => { if (validate?.Invoke() != false) dialog.Close(true); };
             buttons.Children.Add(confirm);
         }
-        return dialog.ShowDialog<bool>(this);
+        return dialog.ShowDialog<bool>(owner ?? this);
     }
 }

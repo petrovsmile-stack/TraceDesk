@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using TraceDesk.Core;
 
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
+if (args.Contains("--verify-https")) { await TransportChecks.RunAsync(); return; }
 bool verify = args.Contains("--verify");
 if (verify)
 {
@@ -11,11 +12,13 @@ if (verify)
     Console.WriteLine("PASS  HTTP/1.1, CONNECT, selected-host TLS, upstream trust and proxy recovery");
 }
 
-string dataDir = verify
+bool temporary = verify || !OperatingSystem.IsWindows();
+string dataDir = temporary
     ? Path.Combine(Path.GetTempPath(), "TraceDesk-fixture-" + Guid.NewGuid().ToString("N"))
     : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk-Fixture");
 Directory.CreateDirectory(dataDir);
 using var fixtureCa = new Certificates(Path.Combine(dataDir,"certs"));
+if (fixtureCa.RequiresPassphrase) fixtureCa.Unlock(TransportChecks.NewTestPassphrase());
 using var cert = fixtureCa.GetServerCertificate("localhost");
 string caPath = Path.Combine(dataDir, "fixture-root.cer");
 File.WriteAllBytes(caPath, fixtureCa.Root.Export(X509ContentType.Cert));
@@ -65,5 +68,6 @@ if (verify)
 else
 {
     Console.WriteLine("Тестовый сертификат для проверки HTTPS вручную: " + caPath);
-    await app.WaitForShutdownAsync();
+    try { await app.WaitForShutdownAsync(); }
+    finally { if (temporary) Directory.Delete(dataDir, true); }
 }

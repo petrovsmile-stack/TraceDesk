@@ -5,23 +5,51 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace TraceDesk.Core;
 
-/// <summary>A per-user debug CA. The private key is persisted only in a DPAPI-protected envelope.</summary>
+/// <summary>A per-user debug CA, protected by DPAPI on Windows or an encrypted private key on Unix.</summary>
 public sealed class Certificates : IDisposable
 {
     private readonly string path;
     private readonly object gate = new();
     private X509Certificate2? authority;
+    private bool disposed;
 
-    public Certificates(string directory) => path = Path.Combine(directory, "authority.dpapi");
+    public Certificates(string directory) : this(directory, !OperatingSystem.IsWindows()) { }
+
+    internal Certificates(string directory, bool requiresPassphrase)
+    {
+        RequiresPassphrase = requiresPassphrase;
+        path = Path.Combine(directory, requiresPassphrase ? "authority-encrypted.json" : "authority.dpapi");
+    }
+
+    public bool RequiresPassphrase { get; }
+    public bool HasStoredAuthority => File.Exists(path);
+    public bool IsReady { get { lock (gate) return !disposed && (!RequiresPassphrase || authority != null); } }
+
+    public void Unlock(ReadOnlySpan<char> password)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (RequiresPassphrase && authority == null)
+                authority = PortableAuthority.OpenOrCreate(path, password);
+        }
+    }
 
     public X509Certificate2 Root
     {
         get
         {
             lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (RequiresPassphrase)
+                    return authority ?? throw new InvalidOperationException("Разблокируйте сертификат TraceDesk для просмотра HTTPS.");
                 return authority ??= ReadOrCreate();
+            }
         }
     }
+
+    public string ExportPublicCertificate() => Root.ExportCertificatePem();
 
     public void InstallTrust()
     {
@@ -57,8 +85,10 @@ public sealed class Certificates : IDisposable
         var until = DateTimeOffset.UtcNow.AddDays(14);
         var signerEnd = new DateTimeOffset(signer.NotAfter.ToUniversalTime());
         using var leaf = request.Create(signer, DateTimeOffset.UtcNow.AddMinutes(-2), until < signerEnd ? until : signerEnd, RandomNumberGenerator.GetBytes(16));
-        using var withKey = leaf.CopyWithPrivateKey(key);
+        var withKey = leaf.CopyWithPrivateKey(key);
+        if (!OperatingSystem.IsWindows()) return withKey;
         // Schannel needs a named key container for inbound TLS on Windows.
+        using var namedSource = withKey;
         var pfx = withKey.Export(X509ContentType.Pfx);
         try { return X509CertificateLoader.LoadPkcs12(pfx, (string?)null, X509KeyStorageFlags.UserKeySet); }
         finally { CryptographicOperations.ZeroMemory(pfx); }
@@ -70,11 +100,7 @@ public sealed class Certificates : IDisposable
         if (!File.Exists(path))
         {
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var request = new CertificateRequest("CN=TraceDesk Local Debug CA", key, HashAlgorithmName.SHA256);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
-            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
-            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(3));
+            using var certificate = CreateRoot(key);
             var pfx = certificate.Export(X509ContentType.Pfx);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -87,6 +113,15 @@ public sealed class Certificates : IDisposable
         var clear = Protect(File.ReadAllBytes(path), false);
         try { return X509CertificateLoader.LoadPkcs12(clear, (string?)null, X509KeyStorageFlags.EphemeralKeySet); }
         finally { CryptographicOperations.ZeroMemory(clear); }
+    }
+
+    internal static X509Certificate2 CreateRoot(ECDsa key)
+    {
+        var request = new CertificateRequest("CN=TraceDesk Local Debug CA", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(3));
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -119,5 +154,13 @@ public sealed class Certificates : IDisposable
         finally { pinned.Free(); }
     }
 
-    public void Dispose() { lock (gate) authority?.Dispose(); }
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            disposed = true;
+            authority?.Dispose();
+            authority = null;
+        }
+    }
 }

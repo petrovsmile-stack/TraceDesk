@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using TraceDesk.Core;
@@ -58,6 +59,7 @@ internal static class TransportChecks
                 if (Directory.Exists(child))
                 {
                     File.Delete(Path.Combine(child, "authority.dpapi"));
+                    File.Delete(Path.Combine(child, "authority-encrypted.json"));
                     Directory.Delete(child);
                 }
             }
@@ -112,7 +114,10 @@ internal static class TransportChecks
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = timeout.Token;
         using var originCA = new Certificates(Path.Combine(directory, "origin"));
-        using var clientCA = new Certificates(Path.Combine(directory, "client"));
+        if (originCA.RequiresPassphrase) originCA.Unlock(NewTestPassphrase());
+        string clientDirectory = Path.Combine(directory, "client");
+        string passphrase = NewTestPassphrase();
+        using var clientCA = CheckPortableAuthority(clientDirectory, passphrase);
         await CheckDelayedBody(clientCA, false);
         await CheckDelayedBody(clientCA, true);
         Console.WriteLine("PASS HTTP response body deadline and caller cancellation");
@@ -225,6 +230,43 @@ internal static class TransportChecks
             timeout.Cancel();
             origin.Stop();
             try { await originTask; } catch (Exception) when (token.IsCancellationRequested) { }
+        }
+    }
+
+    internal static string NewTestPassphrase() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    private static Certificates CheckPortableAuthority(string directory, string passphrase)
+    {
+        string publicCertificate;
+        using (var original = new Certificates(directory, requiresPassphrase: true))
+        {
+            Check(!original.IsReady && !original.HasStoredAuthority, "new portable authority starts locked");
+            original.Unlock(passphrase);
+            Check(original.IsReady && original.HasStoredAuthority, "portable authority is encrypted on disk");
+            publicCertificate = original.ExportPublicCertificate();
+            using var exported = X509Certificate2.CreateFromPem(publicCertificate);
+            Check(!exported.HasPrivateKey && exported.Thumbprint == original.Root.Thumbprint, "export only the public CA");
+        }
+
+        var reopened = new Certificates(directory, requiresPassphrase: true);
+        try
+        {
+            try
+            {
+                reopened.Unlock("wrong-" + passphrase);
+                throw new Exception("Wrong certificate password was accepted");
+            }
+            catch (CryptographicException) { }
+            Check(!reopened.IsReady, "wrong passphrase leaves the authority locked");
+            reopened.Unlock(passphrase);
+            Check(reopened.ExportPublicCertificate() == publicCertificate, "same authority after restart");
+            Console.WriteLine("PASS HTTPS: encrypted key, wrong passphrase rejected, only public certificate exported.");
+            return reopened;
+        }
+        catch
+        {
+            reopened.Dispose();
+            throw;
         }
     }
 

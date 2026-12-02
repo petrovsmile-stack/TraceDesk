@@ -26,6 +26,9 @@
         </MenuItem>
         <MenuItem Header="_Настройки">
           <MenuItem Header="Порт прослушивания…" Click="EditPort" />
+          <Separator />
+          <MenuItem Header="Список HTTPS-хостов…" Click="EditHttpsHosts" />
+          <MenuItem Header="Сертификат HTTPS…" Click="OpenHttpsCertificates" />
         </MenuItem>
         <MenuItem Header="_Справка">
           <MenuItem Header="Как начать захват" Click="ShowCaptureHelp" />
@@ -182,7 +185,7 @@
 
     <Border Grid.Row="2" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
             BorderThickness="0,1,0,0" Padding="9,2">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse x:Name="CaptureLight" Width="8" Height="8" VerticalAlignment="Center" />
           <TextBlock x:Name="CaptureState" VerticalAlignment="Center" FontSize="12" />
@@ -191,9 +194,12 @@
                 FontFamily="Consolas, Menlo, monospace" FontSize="12" Click="CopyAddress" ToolTip.Tip="Скопировать адрес прокси" />
         <TextBlock Grid.Column="2" x:Name="Feedback" Classes="muted" FontSize="12"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-        <CheckBox Grid.Column="3" x:Name="AutoScroll" Content="Автопрокрутка" FontSize="12" MinHeight="23" />
-        <TextBlock Grid.Column="4" x:Name="CountLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="5" x:Name="SizeLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+        <Button Grid.Column="3" x:Name="HttpsState" Classes="tool" Content="Сертификат HTTPS"
+                IsVisible="False" MinHeight="22" Padding="6,1" FontSize="11" Click="OpenHttpsCertificates"
+                ToolTip.Tip="Открыть настройки сертификата HTTPS" />
+        <CheckBox Grid.Column="4" x:Name="AutoScroll" Content="Автопрокрутка" FontSize="12" MinHeight="23" />
+        <TextBlock Grid.Column="5" x:Name="CountLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="6" x:Name="SizeLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
       </Grid>
     </Border>
   </Grid>

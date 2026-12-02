@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 namespace TraceDesk.Core;
@@ -32,11 +34,15 @@ public sealed class TraceSession : IAsyncDisposable
     {
         Directory.CreateDirectory(dataDir);
         hostsFile = Path.Combine(dataDir, "https-hosts.json");
-        if (File.Exists(hostsFile)) hosts.UnionWith(JsonSerializer.Deserialize<string[]>(File.ReadAllText(hostsFile)) ?? []);
+        if (File.Exists(hostsFile))
+        {
+            var stored = JsonSerializer.Deserialize<string[]>(File.ReadAllText(hostsFile)) ?? [];
+            hosts.UnionWith(stored.Select(NormalizeInspectHost));
+        }
         Rules = new(dataDir);
         Certificates = new(systemDirectory ?? dataDir);
         SystemProxy = new(systemDirectory ?? dataDir, systemSettings);
-        transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && IncludeInJournal?.Invoke(host)!=false; },
+        transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && Certificates.IsReady && IncludeInJournal?.Invoke(host)!=false; },
             async (request, ct) => (await Process(request, null, ct).ConfigureAwait(false)).Wire,
             (host, port, application) =>
             {
@@ -59,19 +65,55 @@ public sealed class TraceSession : IAsyncDisposable
 
     public void SetInspectHost(string host, bool enabled)
     {
-        host = host.Trim().Trim('[',']');
-        if (Uri.CheckHostName(host) == UriHostNameType.Unknown) throw new ArgumentException("Требуется имя хоста без пути и порта.");
+        host = NormalizeInspectHost(host);
         lock (gate)
         {
             var updated = new HashSet<string>(hosts, hosts.Comparer);
             bool changed = enabled ? updated.Add(host) : updated.Remove(host);
             if (!changed) return;
-            var tmp = hostsFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(updated));
-            File.Move(tmp, hostsFile, true);
-            hosts.Clear();
-            hosts.UnionWith(updated);
+            SaveInspectHosts(updated);
         }
+        transport.RefreshHostPolicy();
+    }
+
+    public void SetInspectHosts(IEnumerable<string> names)
+    {
+        var updated = new HashSet<string>(names.Select(NormalizeInspectHost), StringComparer.OrdinalIgnoreCase);
+        lock (gate)
+        {
+            if (hosts.SetEquals(updated)) return;
+            SaveInspectHosts(updated);
+        }
+        transport.RefreshHostPolicy();
+    }
+
+    private static string NormalizeInspectHost(string value)
+    {
+        string host = value.Trim().Trim('[', ']');
+        return Uri.CheckHostName(host) switch
+        {
+            UriHostNameType.Dns => new IdnMapping().GetAscii(host).ToLowerInvariant(),
+            UriHostNameType.IPv4 or UriHostNameType.IPv6 => IPAddress.Parse(host).ToString(),
+            _ => throw new ArgumentException("Укажите точное имя хоста или IP-адрес без порта и пути.")
+        };
+    }
+
+    private void SaveInspectHosts(HashSet<string> updated)
+    {
+        var temp = hostsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(updated.Order(StringComparer.OrdinalIgnoreCase)));
+            File.Move(temp, hostsFile, true);
+        }
+        finally { File.Delete(temp); }
+        hosts.Clear();
+        hosts.UnionWith(updated);
+    }
+
+    public void UnlockCertificates(ReadOnlySpan<char> password)
+    {
+        Certificates.Unlock(password);
         transport.RefreshHostPolicy();
     }
 

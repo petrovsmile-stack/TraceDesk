@@ -9,12 +9,26 @@ internal static class SessionChecks
 {
     public static async Task CheckHostFilterAsync(string origin, X509Certificate2 originRoot, string directory)
     {
-        await using var session = new TraceSession(Path.Combine(directory, "host-filter"));
+        string hostDirectory = Path.Combine(directory, "host-filter");
+        Directory.CreateDirectory(hostDirectory);
+        File.WriteAllText(Path.Combine(hostDirectory, "https-hosts.json"), """["тест.example"]""");
+        await using var session = new TraceSession(hostDirectory);
+        Require(session.InspectHosts.Contains("xn--e1aybc.example"), "normalize saved HTTPS host names");
         session.IncludeInJournal = _ => false;
-        session.SetInspectHost("localhost", true);
+        session.SetInspectHosts(["localhost", "LOCALHOST", "тест.example"]);
+        Require(session.InspectHosts.SetEquals(["localhost", "xn--e1aybc.example"]), "HTTPS hosts are normalized and deduplicated");
+        try
+        {
+            session.SetInspectHosts(["other.test", "https://localhost/path"]);
+            throw new InvalidOperationException("An invalid HTTPS host was accepted");
+        }
+        catch (ArgumentException) { }
+        Require(session.InspectHosts.Contains("localhost") && !session.InspectHosts.Contains("other.test"), "invalid host list is rejected as a whole");
+        session.SetInspectHosts(["localhost"]);
         session.Rules.SaveMap(new MapRule { Method = "GET", Host = "localhost", Path = "/connection-id", Status = 200 },
             "inspected"u8.ToArray());
         session.Start(0);
+        if (session.Certificates.RequiresPassphrase) session.UnlockCertificates(TransportChecks.NewTestPassphrase());
         var trust = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
         trust.CustomTrustStore.Add(originRoot);
         trust.CustomTrustStore.Add(session.Certificates.Root);
