@@ -10,8 +10,12 @@ public partial class MainWindow
 {
     private bool wrapLines;
     private string wrapShortcut = "Alt+Z", filtersShortcut = "Ctrl+Shift+F";
-    private string compareShortcut = "D", deleteShortcut = "Del";
+    private string compareShortcut = "D", deleteShortcut = "Del", commentShortcut = "C";
+    private string editReplayShortcut = "R", editAliasShortcut = "F2";
+    private string previousDifferenceShortcut = "S", nextDifferenceShortcut = "J";
     private (Key Key, ModifierKeys Modifiers) compareGesture, deleteGesture;
+    private (Key Key, ModifierKeys Modifiers) previousDifferenceGesture, nextDifferenceGesture;
+    private (Key Key, ModifierKeys Modifiers)? commentGesture, editReplayGesture, editAliasGesture;
     private readonly KeyBinding wrapBinding = new(), filtersBinding = new();
 
     private static KeyGesture? ReadShortcut(string? text)
@@ -36,18 +40,50 @@ public partial class MainWindow
         try
         {
             text = text.Trim();
+            var modifiers = ModifierKeys.None;
+            if (text.StartsWith("Shift+", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers = ModifierKeys.Shift;
+                text = text[6..].Trim();
+            }
             var key = text.Equals("Del", StringComparison.OrdinalIgnoreCase) ? Key.Delete
                 : new KeyConverter().ConvertFromInvariantString(text) as Key?;
             if (key is Key.Delete or (>= Key.A and <= Key.Z) or (>= Key.D0 and <= Key.D9) or (>= Key.F2 and <= Key.F12))
-                return (key.Value, ModifierKeys.None);
+                return (key.Value, modifiers);
         }
         catch (Exception ex) when (ex is FormatException or NotSupportedException or ArgumentException) { }
         return null;
     }
 
     private static bool DistinctShortcuts(KeyGesture wrap, KeyGesture filters,
-        (Key Key, ModifierKeys Modifiers) compare, (Key Key, ModifierKeys Modifiers) delete) =>
-        new[] { (wrap.Key, wrap.Modifiers), (filters.Key, filters.Modifiers), compare, delete }.Distinct().Count() == 4;
+        (Key Key, ModifierKeys Modifiers) compare, (Key Key, ModifierKeys Modifiers) delete,
+        params (Key Key, ModifierKeys Modifiers)?[] optional)
+    {
+        var gestures = new HashSet<(Key, ModifierKeys)> { (wrap.Key, wrap.Modifiers), (filters.Key, filters.Modifiers), compare, delete };
+        return gestures.Count == 4 && optional.All(gesture => gesture == null || gestures.Add(gesture.Value));
+    }
+
+    private static bool DistinctDifferenceShortcuts(KeyGesture wrap, KeyGesture filters,
+        (Key Key, ModifierKeys Modifiers) previous, (Key Key, ModifierKeys Modifiers) next)
+    {
+        var gestures = new HashSet<(Key, ModifierKeys)>
+        {
+            (wrap.Key, wrap.Modifiers), (filters.Key, filters.Modifiers), (Key.F3, ModifierKeys.None),
+            (Key.F3, ModifierKeys.Shift), previous, next
+        };
+        return gestures.Count == 6;
+    }
+
+    private void DifferenceShortcutPressed(object sender, KeyEventArgs e)
+    {
+        if (ToolWorkspace.Content is not ExchangeComparison comparison) return;
+        var gesture = (e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
+        int direction = gesture == previousDifferenceGesture ? -1 : gesture == nextDifferenceGesture ? 1 : 0;
+        if (direction == 0) return;
+        var source = e.OriginalSource as DependencyObject;
+        if (Ancestor<TextBoxBase>(source) == null && Ancestor<MenuItem>(source) == null &&
+            comparison.NavigateDifference(direction)) e.Handled = true;
+    }
 
     private void SetupShortcuts()
     {
@@ -72,6 +108,13 @@ public partial class MainWindow
         FiltersMenu.InputGestureText = filtersShortcut;
         compareGesture = ReadJournalShortcut(compareShortcut)!.Value;
         deleteGesture = ReadJournalShortcut(deleteShortcut)!.Value;
+        commentGesture = ReadJournalShortcut(commentShortcut);
+        editReplayGesture = ReadJournalShortcut(editReplayShortcut);
+        editAliasGesture = ReadJournalShortcut(editAliasShortcut);
+        previousDifferenceGesture = ReadJournalShortcut(previousDifferenceShortcut)!.Value;
+        nextDifferenceGesture = ReadJournalShortcut(nextDifferenceShortcut)!.Value;
+        Resources["PreviousDifferenceHint"] = $"Предыдущая группа изменений ({previousDifferenceShortcut})";
+        Resources["NextDifferenceHint"] = $"Следующая группа изменений ({nextDifferenceShortcut})";
         ApplyWrapResources(this);
     }
 
@@ -79,6 +122,18 @@ public partial class MainWindow
     {
         if (Journal.SelectedItems.Count == 0 || Ancestor<TextBoxBase>(e.OriginalSource as DependencyObject) != null) return;
         var gesture = (e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers);
+        if (Journal.SelectedItems.Count == 1 && Selected is { } entry)
+        {
+            Action? action = gesture == commentGesture ? () => EditJournalComment(entry) :
+                gesture == editAliasGesture ? () => OpenJournalAlias(entry) :
+                gesture == editReplayGesture && CanEditAndReplay(entry) ? () => EditAndReplay(entry) : null;
+            if (action != null)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) action();
+                return;
+            }
+        }
         if (gesture != compareGesture && gesture != deleteGesture) return;
         e.Handled = true;
         if (e.IsRepeat) return;
@@ -134,11 +189,21 @@ public partial class MainWindow
         var filterKey = Ui.Text(filtersShortcut);
         var compareKey = Ui.Text(compareShortcut);
         var deleteKey = Ui.Text(deleteShortcut);
+        var commentKey = Ui.Text(commentShortcut);
+        var previousDifferenceKey = Ui.Text(previousDifferenceShortcut);
+        var nextDifferenceKey = Ui.Text(nextDifferenceShortcut);
+        var editReplayKey = Ui.Text(editReplayShortcut);
+        var editAliasKey = Ui.Text(editAliasShortcut);
         Ui.Field(panel, "Переключить перенос строк", wrapKey);
         Ui.Field(panel, "Открыть фильтры журнала", filterKey);
         Ui.Field(panel, "Добавить в сравнение", compareKey);
         Ui.Field(panel, "Удалить выделенные записи", deleteKey);
-        const string guidance = "Перенос и фильтры используют Ctrl или Alt. Для сравнения и удаления также можно назначить букву, цифру, Del или F2–F12.";
+        Ui.Field(panel, "Добавить комментарий", commentKey);
+        Ui.Field(panel, "Предыдущая группа изменений в сравнении", previousDifferenceKey);
+        Ui.Field(panel, "Следующая группа изменений в сравнении", nextDifferenceKey);
+        Ui.Field(panel, "Изменить и повторить запрос", editReplayKey);
+        Ui.Field(panel, "Задать или переименовать алиас", editAliasKey);
+        const string guidance = "Перенос и фильтры используют Ctrl или Alt. Для команд журнала и сравнения подойдут и одиночные клавиши.";
         var hint = new TextBlock { Text = guidance, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(3, 5, 3, 8) };
         panel.Children.Add(hint);
         var buttons = new WrapPanel();
@@ -148,17 +213,46 @@ public partial class MainWindow
             var b = ReadShortcut(filterKey.Text);
             var c = ReadJournalShortcut(compareKey.Text);
             var d = ReadJournalShortcut(deleteKey.Text);
-            if (a == null || b == null || c == null || d == null || !DistinctShortcuts(a, b, c.Value, d.Value))
+            var comment = ReadJournalShortcut(commentKey.Text);
+            var previousDifference = ReadJournalShortcut(previousDifferenceKey.Text);
+            var nextDifference = ReadJournalShortcut(nextDifferenceKey.Text);
+            var replay = ReadJournalShortcut(editReplayKey.Text);
+            var alias = ReadJournalShortcut(editAliasKey.Text);
+            if (a == null || b == null || c == null || d == null ||
+                (comment == null && !string.IsNullOrWhiteSpace(commentKey.Text)) ||
+                (replay == null && !string.IsNullOrWhiteSpace(editReplayKey.Text)) ||
+                (alias == null && !string.IsNullOrWhiteSpace(editAliasKey.Text)) ||
+                !DistinctShortcuts(a, b, c.Value, d.Value, comment, replay, alias))
             {
                 hint.Text = "Укажите разные допустимые сочетания. " + guidance;
-                (a == null ? wrapKey : b == null ? filterKey : c == null ? compareKey : deleteKey).Focus();
+                (a == null ? wrapKey : b == null ? filterKey : c == null ? compareKey : d == null ? deleteKey :
+                    comment == null && !string.IsNullOrWhiteSpace(commentKey.Text) ? commentKey :
+                    alias == null && !string.IsNullOrWhiteSpace(editAliasKey.Text) ? editAliasKey : editReplayKey).Focus();
+                return;
+            }
+            if (previousDifference == null || nextDifference == null ||
+                !DistinctDifferenceShortcuts(a, b, previousDifference.Value, nextDifference.Value))
+            {
+                hint.Text = "Укажите разные сочетания для перехода между отличиями. F3 используется для поиска.";
+                (nextDifference == null ? nextDifferenceKey : previousDifferenceKey).Focus();
                 return;
             }
             var converter = new KeyGestureConverter();
-            var previous = (wrapShortcut, filtersShortcut, compareShortcut, deleteShortcut);
+            var previous = (wrapShortcut, filtersShortcut, compareShortcut, deleteShortcut, commentShortcut);
+            var previousNavigation = (previousDifferenceShortcut, nextDifferenceShortcut);
+            var previousActions = (editReplayShortcut, editAliasShortcut);
             (wrapShortcut, filtersShortcut) = (converter.ConvertToInvariantString(a)!, converter.ConvertToInvariantString(b)!);
-            (compareShortcut, deleteShortcut) = (compareKey.Text.Trim(), deleteKey.Text.Trim());
-            if (!SavePreferences()) { (wrapShortcut, filtersShortcut, compareShortcut, deleteShortcut) = previous; hint.Text = Feedback.Text; return; }
+            (compareShortcut, deleteShortcut, commentShortcut) = (compareKey.Text.Trim(), deleteKey.Text.Trim(), commentKey.Text.Trim());
+            (previousDifferenceShortcut, nextDifferenceShortcut) = (previousDifferenceKey.Text.Trim(), nextDifferenceKey.Text.Trim());
+            (editReplayShortcut, editAliasShortcut) = (editReplayKey.Text.Trim(), editAliasKey.Text.Trim());
+            if (!SavePreferences())
+            {
+                (wrapShortcut, filtersShortcut, compareShortcut, deleteShortcut, commentShortcut) = previous;
+                (previousDifferenceShortcut, nextDifferenceShortcut) = previousNavigation;
+                (editReplayShortcut, editAliasShortcut) = previousActions;
+                hint.Text = Feedback.Text;
+                return;
+            }
             wrapBinding.Gesture = a;
             filtersBinding.Gesture = b;
             UpdateShortcutLabels();
@@ -170,6 +264,11 @@ public partial class MainWindow
             filterKey.Text = "Ctrl+Shift+F";
             compareKey.Text = "D";
             deleteKey.Text = "Del";
+            commentKey.Text = "C";
+            previousDifferenceKey.Text = "S";
+            nextDifferenceKey.Text = "J";
+            editReplayKey.Text = "R";
+            editAliasKey.Text = "F2";
         }));
         panel.Children.Add(buttons);
         Ui.Field(panel, "Команды редакторов", new TextBlock { Text = "Ctrl+F   Поиск\nEsc   Закрыть поиск\nCtrl+S   Сохранить скрипт\nCtrl+Enter   Выполнить преобразование JSON", LineHeight = 22 });

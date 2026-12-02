@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using Ellipse = System.Windows.Shapes.Ellipse;
 using System.Windows.Automation;
 using System.Windows.Input;
@@ -9,6 +10,38 @@ using TraceDesk.Desktop;
 
 internal static partial class Program
 {
+    private static void CheckJournalPin(MainWindow window, Exchange entry)
+    {
+        var journal = window.Journal;
+        var prepare = typeof(MainWindow).GetMethod("JournalMenuOpening",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+        void CheckMarker(bool pinned)
+        {
+            journal.ScrollIntoView(entry);
+            journal.UpdateLayout();
+            var row = (DataGridRow)journal.ItemContainerGenerator.ContainerFromItem(entry);
+            var header = Children<DataGridRowHeader>(row).Single();
+            bool visible = Children<IconGlyph>(header).Any(icon => icon.Kind == IconKind.Pin && icon.IsVisible);
+            CheckThat(visible == pinned && Equals(header.ToolTip, pinned ? "Запрос закреплён" : null),
+                "значок и подсказка отображают состояние закрепления");
+        }
+
+        void PinFromMenu(string command)
+        {
+            journal.SelectedItem = entry;
+            prepare.Invoke(window, [journal, null]);
+            InvokeMenu(journal.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, command)));
+        }
+
+        CheckMarker(false);
+        PinFromMenu("Закрепить запрос");
+        CheckMarker(true);
+        PinFromMenu("Открепить запрос");
+        CheckMarker(false);
+        Console.WriteLine("PASS WPF: journal pin marker follows pin and unpin actions.");
+    }
+
     private static void CheckJournalCopy(MainWindow window)
     {
         var journal = window.Journal;

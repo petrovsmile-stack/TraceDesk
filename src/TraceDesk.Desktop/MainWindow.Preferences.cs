@@ -15,7 +15,9 @@ public partial class MainWindow
         bool WrapLines = false, string WrapShortcut = "Alt+Z", string FiltersShortcut = "Ctrl+Shift+F", bool MethodPaused = false, bool StatusPaused = false, bool AutoScroll = false,
         Dictionary<string, string>? SelectedPaths = null, string[]? Applications = null,
         Dictionary<string, Dictionary<string, string>>? ComparisonArrayKeys = null, string CompareShortcut = "D", string DeleteShortcut = "Del",
-        string[]? UrlSearchHistory = null);
+        string[]? UrlSearchHistory = null, string CommentShortcut = "C",
+        string PreviousDifferenceShortcut = "S", string NextDifferenceShortcut = "J",
+        string EditReplayShortcut = "R", string EditAliasShortcut = "F2");
     private string PreferenceFile => Path.Combine(directory,"journal-preferences.json");
     private void LoadPreferences()
     {
@@ -32,6 +34,22 @@ public partial class MainWindow
             if (ReadJournalShortcut(p.CompareShortcut) is { } compare && ReadJournalShortcut(p.DeleteShortcut) is { } delete &&
                 DistinctShortcuts(ReadShortcut(wrapShortcut)!, ReadShortcut(filtersShortcut)!, compare, delete))
                 (compareShortcut, deleteShortcut) = (p.CompareShortcut, p.DeleteShortcut);
+            var globalWrap = ReadShortcut(wrapShortcut)!;
+            var globalFilters = ReadShortcut(filtersShortcut)!;
+            var usedJournalKeys = new HashSet<(System.Windows.Input.Key, System.Windows.Input.ModifierKeys)>
+            {
+                (globalWrap.Key, globalWrap.Modifiers), (globalFilters.Key, globalFilters.Modifiers),
+                ReadJournalShortcut(compareShortcut)!.Value, ReadJournalShortcut(deleteShortcut)!.Value
+            };
+            string RestoreJournalKey(string shortcut) => ReadJournalShortcut(shortcut) is { } key &&
+                usedJournalKeys.Add(key) ? shortcut : "";
+            commentShortcut = RestoreJournalKey(p.CommentShortcut);
+            editReplayShortcut = RestoreJournalKey(p.EditReplayShortcut);
+            editAliasShortcut = RestoreJournalKey(p.EditAliasShortcut);
+            if (ReadJournalShortcut(p.PreviousDifferenceShortcut) is { } previousDifference &&
+                ReadJournalShortcut(p.NextDifferenceShortcut) is { } nextDifference &&
+                DistinctDifferenceShortcuts(globalWrap, globalFilters, previousDifference, nextDifference))
+                (previousDifferenceShortcut, nextDifferenceShortcut) = (p.PreviousDifferenceShortcut, p.NextDifferenceShortcut);
             aliases=p.Aliases ?? new(); endpointColors=p.Colors ?? new();
             globalAliases = p.GlobalAliases ?? new();
             aliasRules = p.AliasRules ?? [];
@@ -64,7 +82,7 @@ public partial class MainWindow
         var tmp=PreferenceFile+"."+Guid.NewGuid().ToString("N")+".tmp";
         try
         {
-            var p=new Preferences(aliases,endpointColors,[..pinnedHosts],[..selectedHosts],Search.Text,filterGroups,journalMethod,journalStatusClass,includedHosts,excludedHosts,globalAliases,aliasRules,updatedSets ?? filterSets,wrapLines,wrapShortcut,filtersShortcut,methodPaused,statusPaused,JournalAutoScroll.IsChecked == true,selectedPaths,[..selectedApplications],comparisonArrayKeys,compareShortcut,deleteShortcut,urlSearchHistory);
+            var p=new Preferences(aliases,endpointColors,[..pinnedHosts],[..selectedHosts],Search.Text,filterGroups,journalMethod,journalStatusClass,includedHosts,excludedHosts,globalAliases,aliasRules,updatedSets ?? filterSets,wrapLines,wrapShortcut,filtersShortcut,methodPaused,statusPaused,JournalAutoScroll.IsChecked == true,selectedPaths,[..selectedApplications],comparisonArrayKeys,compareShortcut,deleteShortcut,urlSearchHistory,commentShortcut,previousDifferenceShortcut,nextDifferenceShortcut,editReplayShortcut,editAliasShortcut);
             File.WriteAllText(tmp,JsonSerializer.Serialize(p)); File.Move(tmp,PreferenceFile,true);
             if (updatedSets != null) filterSets = updatedSets;
             return true;

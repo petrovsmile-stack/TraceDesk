@@ -454,7 +454,36 @@
    <Grid Name="ContentArea" Background="{DynamicResource Surface}">
     <Grid Name="JournalRegion" MinWidth="130">
      <DataGrid Name="Journal" AutomationProperties.Name="Журнал HTTP-обменов" SelectionMode="Extended" SelectionUnit="FullRow" VirtualizingPanel.ScrollUnit="Item"
-               SelectionChanged="SelectionChanged" ContextMenuOpening="JournalMenuOpening">
+               HeadersVisibility="All" RowHeaderWidth="22" SelectionChanged="SelectionChanged" ContextMenuOpening="JournalMenuOpening">
+      <DataGrid.RowHeaderStyle>
+       <Style TargetType="DataGridRowHeader">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template">
+         <Setter.Value>
+          <ControlTemplate TargetType="DataGridRowHeader">
+           <Border Background="{TemplateBinding Background}">
+            <local:IconGlyph x:Name="pin" Width="14" Height="14" HorizontalAlignment="Center"
+                            TextElement.Foreground="{DynamicResource Accent}"/>
+           </Border>
+           <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding Item.Pinned, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+             <Setter TargetName="pin" Property="local:IconGlyph.Kind" Value="Pin"/>
+            </DataTrigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+         <Trigger Property="IsRowSelected" Value="True">
+          <Setter Property="Background" Value="{DynamicResource Selection}"/>
+         </Trigger>
+         <DataTrigger Binding="{Binding Item.Pinned, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+          <Setter Property="ToolTip" Value="Запрос закреплён"/>
+          <Setter Property="AutomationProperties.Name" Value="Запрос закреплён"/>
+         </DataTrigger>
+        </Style.Triggers>
+       </Style>
+      </DataGrid.RowHeaderStyle>
       <DataGrid.ColumnHeaderStyle><Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
        <Setter Property="ToolTip" Value="{Binding Column.Header,RelativeSource={RelativeSource Self}}"/>
        <Setter Property="ContentTemplate"><Setter.Value><DataTemplate>

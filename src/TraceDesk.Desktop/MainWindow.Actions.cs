@@ -94,7 +94,7 @@ public partial class MainWindow
             return;
         }
         var x = Ancestor<DataGridRow>(source)?.Item as Exchange ?? Selected!;
-        AddMenu(m, IconKind.Edit, "Алиас метода…", () => Run(() => EditAlias(x)));
+        AddMenu(m, IconKind.Edit, "Алиас метода…", () => OpenJournalAlias(x)).InputGestureText = editAliasShortcut;
         AddMenu(m,IconKind.Copy, "Копировать URL",()=>Copy(x.Request.Url));
         AddMenu(m,IconKind.Copy, "Копировать значение ячейки",()=>Copy(cellValue));
         void SetTint(string key)
@@ -116,7 +116,7 @@ public partial class MainWindow
         tint.Items.Add(new Separator());
         AddMenu(tint, IconKind.Restore, "Сбросить", () => SetTint(""));
         AddComparisonMenu(m,x);
-        var canReplay=!x.IsTunnel && x.Socket == null && x.Request.Method!="WSS";
+        var canReplay = CanEditAndReplay(x);
         void CopyCurl(bool auth, Func<Exchange, bool, string> format)=>Run(()=>
         {
             if(x.RequestTruncated){Ui.Error(this,"Тело усечено. Для команды cURL потребуется полное тело.");return;}
@@ -136,7 +136,9 @@ public partial class MainWindow
             if(!session.Running)throw new InvalidOperationException("Сначала включите захват.");
             OpenEntry(await session.SendAsync(CaptureTools.Replay(x,ra.IsChecked),x.Id));
         }));
-        AddMenu(m,IconKind.Edit, "Изменить и повторить",()=>new ExchangeEditor(this,session,OpenEntry,x).Show()).IsEnabled=canReplay;
+        var editReplay = AddMenu(m, IconKind.Edit, "Изменить и повторить", () => EditAndReplay(x));
+        editReplay.IsEnabled = canReplay;
+        editReplay.InputGestureText = editReplayShortcut;
         var tools=new MenuItem{Icon=new IconGlyph { Kind=IconKind.Tools }, Header="Инструменты",IsEnabled=canReplay};m.Items.Add(tools);
         AddMenu(tools,IconKind.Pause, "Создать брейкпоинт",()=>RuleDialog.EditBreakpoint(this,session.Rules,x));
         AddMenu(tools,IconKind.Map, "Создать локальную подмену",()=>EditLocalMap(x));
@@ -149,7 +151,7 @@ public partial class MainWindow
                 view.SortDescriptions.Insert(0,new System.ComponentModel.SortDescription("Pinned",System.ComponentModel.ListSortDirection.Descending));
             view.Refresh();Journal.SelectedItem=x;
         }));
-        AddMenu(m,IconKind.Comment,"Добавить комментарий",()=>Run(()=>{if(Ui.Ask(this,"Комментарий",x.Comment,true) is string value){session.Annotate(x,x.Pinned,value,x.Color);RefreshEntries();view.Refresh();}}));
+        AddMenu(m, IconKind.Comment, "Добавить комментарий", () => EditJournalComment(x)).InputGestureText = commentShortcut;
         var colors=new MenuItem{Header="Выделить цветом",Icon=new IconGlyph { Kind=IconKind.Palette }};m.Items.Add(colors);
         foreach(var (label,value) in new[]{("Янтарный","#FFF0BE"),("Мятный","#CEF2E6"),("Голубой","#D8EBFC"),("Снять выделение","")})
         {
@@ -162,6 +164,20 @@ public partial class MainWindow
             AddMenu(m,IconKind.Lock, "Включить просмотр HTTPS для хоста",()=>Run(()=>session.SetInspectHost(uri.Host,true)));
         AddMenu(m,IconKind.Clear, "Удалить из журнала",()=>RemoveJournalRows([x])).InputGestureText = deleteShortcut;
     }
+
+    private static bool CanEditAndReplay(Exchange entry) => !entry.IsTunnel && entry.Socket == null && entry.Request.Method != "WSS";
+
+    private void EditAndReplay(Exchange entry) => new ExchangeEditor(this, session, OpenEntry, entry).Show();
+
+    private void OpenJournalAlias(Exchange entry) => Run(() => EditAlias(entry));
+
+    private void EditJournalComment(Exchange entry) => Run(() =>
+    {
+        if (Ui.Ask(this, "Комментарий", entry.Comment, true) is not string value) return;
+        session.Annotate(entry, entry.Pinned, value, entry.Color);
+        RefreshEntries();
+        view.Refresh();
+    });
 
     private Exchange[] SelectedJournalRows()
     {
