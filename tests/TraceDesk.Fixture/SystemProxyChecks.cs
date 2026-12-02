@@ -1,0 +1,112 @@
+using TraceDesk.Core;
+
+internal static class SystemProxyChecks
+{
+    private static readonly SystemProxyTarget Target = new("wifi", "Test Wi-Fi");
+
+    internal static void Run()
+    {
+        var directory = Directory.CreateTempSubdirectory("tracedesk-system-proxy-");
+        try
+        {
+            var platform = new Settings();
+            var initial = platform.Read(Target.Id);
+            using (var connection = new SystemProxyConnection(directory.FullName, platform))
+            {
+                connection.Enable(Target, 9090);
+                Require(connection.ActiveTarget == Target && connection.HasRecovery, "save address and scope for recovery");
+                Require(SystemProxyConnection.Equal(platform.Read(Target.Id), platform.ForListener(9090)), "apply HTTP/HTTPS proxy and mode");
+                using var second = new SystemProxyConnection(directory.FullName, platform);
+                Fails<IOException>(() => second.Restore(), "a second instance cannot restore an active connection");
+                Require(connection.Restore() == ProxyRestoreResult.Restored && !connection.HasRecovery, "restore after disconnect");
+                Require(SystemProxyConnection.Equal(platform.Read(Target.Id), initial), "restore unset as well as edited values");
+
+                connection.Enable(Target, 9090);
+                platform.Set("https", "changed-by-user:3128");
+                var externallyChanged = platform.Read(Target.Id);
+                Require(connection.Restore() == ProxyRestoreResult.ChangedExternally, "detect user edits");
+                Require(SystemProxyConnection.Equal(platform.Read(Target.Id), externallyChanged), "retain user edits");
+            }
+
+            platform.Reset(initial);
+            using (var first = new SystemProxyConnection(directory.FullName, platform))
+                first.Enable(Target, 9090);
+            using (var restarted = new SystemProxyConnection(directory.FullName, platform))
+            {
+                Require(restarted.HasRecovery && !restarted.OwnsRecovery, "recovery survives a restart");
+                Require(restarted.Restore() == ProxyRestoreResult.Restored, "recover after restart");
+                Require(SystemProxyConnection.Equal(platform.Read(Target.Id), initial), "restored original settings after restart");
+            }
+
+            using (var connection = new SystemProxyConnection(directory.FullName, platform))
+            {
+                platform.FailAfterChanges.Enqueue(1);
+                Fails<InvalidOperationException>(() => connection.Enable(Target, 9090), "apply fails midway");
+                Require(!connection.HasRecovery && !connection.OwnsRecovery, "successful rollback releases recovery");
+                Require(SystemProxyConnection.Equal(platform.Read(Target.Id), initial), "partial apply is rolled back");
+
+                platform.FailAfterChanges.Enqueue(1);
+                platform.FailAfterChanges.Enqueue(0);
+                Fails<InvalidOperationException>(() => connection.Enable(Target, 9090), "apply and rollback fail");
+                Require(connection.HasRecovery && connection.OwnsRecovery, "failed rollback leaves a recovery record");
+                Require(connection.Restore() == ProxyRestoreResult.Restored, "retry a failed rollback");
+
+                connection.Enable(Target, 9090);
+                platform.FailAfterChanges.Enqueue(1);
+                Fails<InvalidOperationException>(() => connection.Restore(), "restore fails midway");
+                Require(connection.HasRecovery && connection.OwnsRecovery, "preserve recovery on partial restore");
+                Require(connection.Restore() == ProxyRestoreResult.Restored, "finish a partial restore");
+                Require(SystemProxyConnection.Equal(platform.Read(Target.Id), initial), "finish with the original settings");
+            }
+            Console.WriteLine("PASS system proxy: apply, disconnect, concurrent instance, crash recovery, external edits and partial writes.");
+        }
+        finally
+        {
+            foreach (var file in directory.EnumerateFiles()) file.Delete();
+            directory.Delete();
+        }
+    }
+
+    private static void Fails<T>(Action action, string message) where T : Exception
+    {
+        try { action(); }
+        catch (T) { return; }
+        throw new InvalidOperationException(message);
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class Settings : ISystemProxyPlatform
+    {
+        private Dictionary<string, string?> values = new() { ["http"] = null, ["https"] = "previous:80", ["mode"] = "auto" };
+        internal Queue<int> FailAfterChanges { get; } = new();
+        public string Name => "Test";
+        public IReadOnlyList<SystemProxyTarget> Targets() => [Target];
+        public Dictionary<string, string?> Read(string target)
+        {
+            Require(target == Target.Id, "restore only the selected network service");
+            return new(values);
+        }
+
+        public Dictionary<string, string?> ForListener(int port) =>
+            new() { ["http"] = $"127.0.0.1:{port}", ["https"] = $"127.0.0.1:{port}", ["mode"] = "manual" };
+
+        public bool TryWrite(string target, Dictionary<string, string?> expected, Dictionary<string, string?> next)
+        {
+            if (!SystemProxyConnection.Equal(Read(target), expected)) return false;
+            int failure = FailAfterChanges.TryDequeue(out int after) ? after : -1;
+            foreach (var pair in next.Where(item => expected[item.Key] != item.Value))
+            {
+                if (failure-- == 0) throw new InvalidOperationException("Simulated platform write error");
+                values[pair.Key] = pair.Value;
+            }
+            return true;
+        }
+
+        internal void Set(string key, string value) => values[key] = value;
+        internal void Reset(Dictionary<string, string?> initial) => values = new(initial);
+    }
+}

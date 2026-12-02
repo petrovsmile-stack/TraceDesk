@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private static readonly Geometry BottomLayoutIcon = Geometry.Parse("M3,4.5 H21 V19.5 H3 Z M3,13 H21");
     private readonly string directory;
     private readonly TraceSession session;
+    private readonly SystemProxyConnection? systemProxy;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Dictionary<long, Exchange> entries = [];
     private readonly Dictionary<string, int> hostCounts = new(StringComparer.OrdinalIgnoreCase);
@@ -37,12 +38,13 @@ public sealed partial class MainWindow : Window
     private bool closing;
     private bool disposed;
 
-    public MainWindow() : this(App.DataDirectory) { }
+    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.DataDirectory)) { }
 
-    internal MainWindow(string dataDirectory)
+    internal MainWindow(string dataDirectory, SystemProxyConnection? systemProxy)
     {
         InitializeComponent();
         directory = dataDirectory;
+        this.systemProxy = systemProxy;
         using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon");
         if (icon != null && !OperatingSystem.IsMacOS()) Icon = new WindowIcon(icon);
         session = new TraceSession(directory);
@@ -110,19 +112,38 @@ public sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
-        timer.Stop();
-        Journal.ItemsSource = null;
-        selectedDetails = null;
-        session.JournalWriteFailed -= OnJournalError;
         await Task.Yield();
         try
         {
             if (captureTransition != null) await captureTransition;
+            await RestoreOwnedSystemProxy();
+        }
+        catch (Exception ex)
+        {
+            Feedback.Text = ex.Message;
+            bool exit = await Dialog("Восстановление системного прокси", new TextBlock
+            {
+                Text = $"Не удалось восстановить прежние настройки. {ex.Message}\n\nПри выходе их можно будет восстановить кнопкой «Восстановить прокси» при следующем запуске.",
+                TextWrapping = TextWrapping.Wrap, MaxWidth = 460
+            }, "Закрыть TraceDesk");
+            if (!exit)
+            {
+                closing = false;
+                return;
+            }
+        }
+        timer.Stop();
+        Journal.ItemsSource = null;
+        selectedDetails = null;
+        session.JournalWriteFailed -= OnJournalError;
+        try
+        {
             await session.DisposeAsync();
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }
         finally
         {
+            systemProxy?.Dispose();
             disposed = true;
             Close();
         }
@@ -136,28 +157,37 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
-    private async void ToggleCapture(object? sender, RoutedEventArgs e)
+    private async void ToggleCapture(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
+    {
+        if (session.Running)
+        {
+            await RestoreOwnedSystemProxy();
+            await session.StopAsync();
+        }
+        else session.Start(settings.Port);
+    });
+
+    private async Task RunCaptureAction(Func<Task> action)
     {
         if (closing || captureTransition != null) return;
-        captureTransition = ChangeCapture();
+        captureTransition = ChangeCapture(action);
         try { await captureTransition; }
         finally { captureTransition = null; }
     }
 
-    private async Task ChangeCapture()
+    private async Task ChangeCapture(Func<Task> action)
     {
-        CaptureButton.IsEnabled = false;
+        CaptureButton.IsEnabled = SystemProxyButton.IsEnabled = false;
         try
         {
-            if (session.Running) await session.StopAsync();
-            else session.Start(settings.Port);
             Feedback.Text = "";
+            await action();
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }
         finally
         {
             UpdateCaptureStatus();
-            CaptureButton.IsEnabled = true;
+            CaptureButton.IsEnabled = SystemProxyButton.IsEnabled = true;
         }
     }
 
@@ -175,6 +205,7 @@ public sealed partial class MainWindow : Window
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         Listener.Content = Address;
         UpdateHttpsState();
+        UpdateSystemProxyState();
     }
 
     private void RefreshJournal()
@@ -520,7 +551,8 @@ public sealed partial class MainWindow : Window
     private async void ShowCaptureHelp(object? sender, RoutedEventArgs e) =>
         await Dialog("Как начать захват", new TextBlock
         {
-            Text = $"Нажмите «Начать захват» и укажите {Address} в настройках прокси тестового клиента.",
+            Text = (systemProxy == null ? "" : $"Нажмите «Подключить {systemProxy.PlatformName}» для захвата приложений с системным прокси.\n\n")
+                + $"Для ручного подключения нажмите «Начать захват» и укажите {Address} в тестовом клиенте.",
             TextWrapping = TextWrapping.Wrap, MaxWidth = 420
         });
 

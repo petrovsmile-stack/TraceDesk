@@ -4,11 +4,13 @@ using TraceDesk.Core;
 
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
 if (args.Contains("--verify-https")) { await TransportChecks.RunAsync(); return; }
+if (args.Contains("--verify-system-proxy")) { SystemProxyChecks.Run(); return; }
 bool verify = args.Contains("--verify");
 if (verify)
 {
     await RulesChecks.RunAsync();
     await TransportChecks.RunAsync();
+    SystemProxyChecks.Run();
     Console.WriteLine("PASS  HTTP/1.1, CONNECT, selected-host TLS, upstream trust and proxy recovery");
 }
 
