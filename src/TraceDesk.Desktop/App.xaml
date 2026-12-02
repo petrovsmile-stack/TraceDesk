@@ -169,7 +169,8 @@
           <ToggleButton Style="{StaticResource BodySearchOption}" ToolTip="Регулярное выражение" AutomationProperties.Name="Регулярное выражение"
                         Content=".*" IsChecked="{Binding UseRegex, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
          </StackPanel>
-         <TextBlock Text="{TemplateBinding Tag}" Foreground="{DynamicResource Muted}" Margin="4,0"
+         <TextBlock Text="{TemplateBinding Tag}" Foreground="{DynamicResource Muted}" Margin="4,0" Width="92"
+                    TextTrimming="CharacterEllipsis" ToolTip="{TemplateBinding Tag}"
                     FontSize="11" MinHeight="26" LineHeight="24" LineStackingStrategy="BlockLineHeight"
                     AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="BodySearchStatus"/>
          <StackPanel Orientation="Horizontal" Margin="0,1">

@@ -37,11 +37,12 @@ public partial class MainWindow
                 binding.Converter = measure;
                 binding.ConverterParameter = key;
             }
+            Binding? tooltip = size ? new Binding(key) { Converter = measure, ConverterParameter = "ExactBytes" }
+                : key == "Alias" ? new Binding(nameof(TraceDesk.Core.Exchange.Path)) : null;
             var column = new DataGridTextColumn
             {
                 Header = label, Width = width, MinWidth = size ? 32 : Math.Min(width, 125),
-                ElementStyle = JournalTextStyle(key == "Id",
-                    size ? new Binding(key) { Converter = measure, ConverterParameter = "ExactBytes" } : null),
+                ElementStyle = JournalTextStyle(key == "Id", tooltip),
                 Binding = binding,
                 SortMemberPath = binding.Path.Path
             };

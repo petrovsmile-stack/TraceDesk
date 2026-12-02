@@ -29,6 +29,9 @@ internal static partial class Program
         var container = (DataGridRow)window.Journal.ItemContainerGenerator.ContainerFromItem(row);
         var aliasCell = Children<DataGridCell>(container).Single(c => c.Column == aliasColumn);
         CheckThat(Equals(aliasCell.ToolTip, row.Path), "на ячейке алиаса отображается путь");
+        var aliasText = (TextBlock)aliasColumn.GetCellContent(row);
+        CheckThat(aliasText.Text == "Локальный" && Equals(aliasText.ToolTip, row.Path),
+            "при наведении прямо на текст алиаса отображается путь");
         Save(other, null, "Общий", "Все хосты");
         CheckThat(row.Alias == "Локальный" && window.ResolveAlias(other) == "Общий", "локальный алиас имеет приоритет");
         CheckThat(window.ResolveAlias(Request("POST", other.Request.Url)) == "" &&

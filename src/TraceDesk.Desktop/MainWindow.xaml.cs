@@ -7,6 +7,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using ICSharpCode.AvalonEdit;
 using Microsoft.Win32;
 using TraceDesk.Core;
 
@@ -50,7 +51,7 @@ public partial class MainWindow : Window
     private readonly HashSet<string> selectedHosts = new(StringComparer.OrdinalIgnoreCase);
     private bool syncingHosts;
     private string? cellValue;
-    private readonly TextBox reqHeaders = Ui.Text("", true, true), resHeaders = Ui.Text("", true, true);
+    private readonly TextEditor reqHeaders = HeaderEditor(), resHeaders = HeaderEditor();
     private readonly JsonTextView reqBody = new(folding: true), resBody = new(folding: true), queryResult = new(multipleValues: true);
     private readonly TextBox reqQuery = Ui.Text("", true, true), expression = Ui.Text();
     private readonly ComboBox queryMode = Ui.Choices(["JSONPath", "jq", "JMESPath"], "JSONPath");
@@ -150,9 +151,10 @@ public partial class MainWindow : Window
             box.BorderThickness = new Thickness(0);
             box.FontSize = 12.5;
         }
-        RequestTabs.Items.Add(Tab("Заголовки", FindPane(reqHeaders))); RequestTabs.Items.Add(Tab("Параметры", reqQuery));
+        AddHeaderTab(RequestTabs, reqHeaders);
+        RequestTabs.Items.Add(Tab("Параметры", reqQuery));
         AddBodyTab(RequestTabs, reqBody); RequestTabs.Items.Add(JsonTree(false));
-        ResponseTabs.Items.Add(Tab("Заголовки", FindPane(resHeaders)));
+        AddHeaderTab(ResponseTabs, resHeaders);
         var queryPanel = new StackPanel { Margin = new Thickness(6, 0, 6, 5) };
         var actions = new WrapPanel();
         actions.Children.Add(queryMode);
@@ -201,17 +203,22 @@ public partial class MainWindow : Window
         tabs.Items.Add(tab);
         editor.InstallBodySearch(tab);
     }
-    private DockPanel FindPane(TextBox content)
+    private static void AddHeaderTab(TabControl tabs, TextEditor editor)
     {
-        var panel=new DockPanel();var bar=new DockPanel();var term=Ui.Text();term.ToolTip="Поиск в заголовках";
-        void Next(){if(term.Text.Length==0)return;
-            int index=content.Text.IndexOf(term.Text,content.SelectionStart+content.SelectionLength,StringComparison.OrdinalIgnoreCase);
-            if(index<0)index=content.Text.IndexOf(term.Text,StringComparison.OrdinalIgnoreCase);
-            if(index<0){Feedback.Text="Совпадений нет";return;}content.Focus();content.Select(index,term.Text.Length);
-            content.ScrollToLine(content.GetLineIndexFromCharacterIndex(index));}
-        Ui.Dock(bar,Ui.Button(IconKind.Search,"Найти",Next),Dock.Right);bar.Children.Add(term);
-        term.KeyDown+=(_,e)=>{if(e.Key==Key.Enter)Next();};
-        Ui.Dock(panel,bar,Dock.Bottom);panel.Children.Add(content);return panel;
+        var tab = Tab("Заголовки", editor);
+        tabs.Items.Add(tab);
+        JsonTextView.InstallTextSearch(editor, tab);
+    }
+
+    private static TextEditor HeaderEditor()
+    {
+        var editor = new TextEditor { IsReadOnly = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        editor.SetResourceReference(FontFamilyProperty, "CodeFont");
+        editor.SetResourceReference(ForegroundProperty, "Ink");
+        editor.SetResourceReference(BackgroundProperty, "Surface");
+        editor.SetResourceReference(TextEditor.WordWrapProperty, "DataWrapEnabled");
+        editor.SetResourceReference(TextEditor.HorizontalScrollBarVisibilityProperty, "DataHorizontalScroll");
+        return editor;
     }
     private void OpenTransform(bool response)
     {

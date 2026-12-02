@@ -98,28 +98,30 @@ internal sealed class JsonTextView : TextEditor
         foreach (var range in Folds.AllFoldings) range.IsFolded = collapsed;
     }
 
-    internal SearchPanel InstallBodySearch(UIElement scope)
+    internal SearchPanel InstallBodySearch(UIElement scope) => InstallTextSearch(this, scope);
+
+    internal static SearchPanel InstallTextSearch(TextEditor editor, UIElement scope)
     {
-        var search = SearchPanel.Install(this);
-        search.Style = (Style)FindResource("BodySearchPanel");
+        var search = SearchPanel.Install(editor);
+        search.Style = (Style)editor.FindResource("BodySearchPanel");
         search.Localization = new BodySearchLabels();
         (int Offset, int Length)[] matches = [];
         void UpdateMatchPosition()
         {
             if (matches.Length == 0 || search.IsClosed) return;
-            int index = Array.BinarySearch(matches, (SelectionStart, SelectionLength));
+            int index = Array.BinarySearch(matches, (editor.SelectionStart, editor.SelectionLength));
             search.Tag = $"{Math.Max(0, index + 1)} из {matches.Length}";
         }
-        var refreshCount = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
+        var refreshCount = new DispatcherTimer(DispatcherPriority.Background, editor.Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
         refreshCount.Tick += (_, _) =>
         {
             refreshCount.Stop();
-            if (search.IsClosed || string.IsNullOrEmpty(search.SearchPattern) || Document == null) return;
+            if (search.IsClosed || string.IsNullOrEmpty(search.SearchPattern) || editor.Document == null) return;
             try
             {
                 var mode = search.UseRegex ? SearchMode.RegEx : SearchMode.Normal;
                 var strategy = SearchStrategyFactory.Create(search.SearchPattern, !search.MatchCase, search.WholeWords, mode);
-                matches = strategy.FindAll(Document, 0, Document.TextLength)
+                matches = strategy.FindAll(editor.Document, 0, editor.Document.TextLength)
                     .Select(match => (match.Offset, match.Length)).ToArray();
                 if (matches.Length == 0) search.Tag = "Нет совпадений";
                 else UpdateMatchPosition();
@@ -140,9 +142,9 @@ internal sealed class JsonTextView : TextEditor
             refreshCount.Stop();
             matches = [];
         };
-        TextArea.SelectionChanged += (_, _) => UpdateMatchPosition();
-        TextArea.Caret.PositionChanged += (_, _) => UpdateMatchPosition();
-        TextChanged += (_, _) => ScheduleCount();
+        editor.TextArea.SelectionChanged += (_, _) => UpdateMatchPosition();
+        editor.TextArea.Caret.PositionChanged += (_, _) => UpdateMatchPosition();
+        editor.TextChanged += (_, _) => ScheduleCount();
         scope.CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, e) =>
         {
             search.Open();
