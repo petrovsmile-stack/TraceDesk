@@ -21,6 +21,7 @@ internal partial class JsonTransformWindow : Window
     private string? completeResult;
     private bool syncing;
     private bool fieldsReady;
+    private readonly Dictionary<TreeViewItem, bool> projectionExpansion = [];
     private sealed record FilterInputs(ComboBox Field, ComboBox Operator, TextBox Value);
     private bool pathsLimited;
     internal JsonTextView Preview { get; } = new(multipleValues: true, folding: true);
@@ -73,6 +74,8 @@ internal partial class JsonTransformWindow : Window
         ClearConditions.Click+=(_,_)=>{AdditionalFilters.Children.Clear();FilterValue.Clear();FilterField.SelectedIndex=0;Rebuild();};
         AddCondition.Click += (_, _) => AddFilter();
         AllFields.Click += (_, _) => SelectAll();
+        ProjectionSearch.TextChanged += (_, _) => FilterProjection();
+        ClearProjectionSearch.Click += (_, _) => ClearFieldSearch();
         Manual.Click += (_, _) => SwitchMode();
         Expression.TextChanged += (_, _) =>
         {
@@ -92,6 +95,11 @@ internal partial class JsonTransformWindow : Window
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
             {
                 Evaluate(immediate:true);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && ProjectionSearch.IsKeyboardFocusWithin && ProjectionSearch.Text.Length > 0)
+            {
+                ClearFieldSearch();
                 e.Handled = true;
             }
             else if (e.Key == Key.Escape && !search.IsClosed)
@@ -174,7 +182,7 @@ internal partial class JsonTransformWindow : Window
             FilterField.ItemsSource = new[] { new Choice("Без фильтра", "") }.Concat(choices).ToList();
             SortField.ItemsSource = new[] { new Choice("Исходный порядок", "") }.Concat(choices).ToList();
             FilterField.SelectedIndex = SortField.SelectedIndex = 0;
-            Projection.Items.Clear();FieldBoxes.Clear();
+            Projection.Items.Clear();FieldBoxes.Clear();projectionExpansion.Clear();
             var branches=new Dictionary<string,TreeViewItem>();
             AdditionalFilters.Children.Clear();
             foreach (var choice in choices)
@@ -197,12 +205,55 @@ internal partial class JsonTransformWindow : Window
             BuilderLimit.Visibility = limited ? Visibility.Visible : Visibility.Collapsed;
             if (limited) BuilderLimit.Text = "В списках показано до 256 элементов. В ручном выражении доступны все пути и поля.";
             fieldsReady = true;
+            FilterProjection();
             syncing = false;
             SwitchMode();
         }
         catch (OperationCanceledException) when (current.IsCancellationRequested) { }
         catch (Exception ex) { SetStatus(ex.Message, true); }
         finally { if (ReferenceEquals(fieldsWork, current)) fieldsWork = null; }
+    }
+
+    private void ClearFieldSearch()
+    {
+        ProjectionSearch.Clear();
+        ProjectionSearch.Focus();
+    }
+
+    private void FilterProjection()
+    {
+        string query = ProjectionSearch.Text.Trim();
+        ClearProjectionSearch.Visibility = ProjectionSearch.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (query.Length == 0)
+        {
+            foreach (var (node, expanded) in projectionExpansion)
+            {
+                node.Visibility = Visibility.Visible;
+                node.IsExpanded = expanded;
+            }
+            projectionExpansion.Clear();
+            Projection.Visibility = Visibility.Visible;
+            ProjectionNoMatches.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        bool saveExpansion = projectionExpansion.Count == 0;
+        bool found = false;
+        foreach (TreeViewItem node in Projection.Items) found |= MatchNode(node);
+        Projection.Visibility = found ? Visibility.Visible : Visibility.Collapsed;
+        ProjectionNoMatches.Visibility = fieldsReady && !found ? Visibility.Visible : Visibility.Collapsed;
+
+        bool MatchNode(TreeViewItem node)
+        {
+            if (saveExpansion) projectionExpansion[node] = node.IsExpanded;
+            bool matchingChild = false;
+            foreach (TreeViewItem child in node.Items) matchingChild |= MatchNode(child);
+            var path = (string)((CheckBox)node.Header).Tag;
+            bool visible = matchingChild || path.Contains(query, StringComparison.OrdinalIgnoreCase);
+            node.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            node.IsExpanded = matchingChild;
+            return visible;
+        }
     }
 
     private void SelectAll()

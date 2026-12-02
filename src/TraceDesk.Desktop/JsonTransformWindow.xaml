@@ -19,7 +19,7 @@
   </Border>
   <Grid>
    <Grid.ColumnDefinitions><ColumnDefinition Width="260" MinWidth="180" MaxWidth="420"/><ColumnDefinition Width="5"/><ColumnDefinition Width="*" MinWidth="210"/></Grid.ColumnDefinitions>
-   <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Canvas}" HorizontalScrollBarVisibility="Disabled">
+   <ScrollViewer x:Name="BuilderScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="{DynamicResource Canvas}" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Name="BuilderPane" Margin="14,4,14,14">
      <TextBlock Text="Массив" Style="{StaticResource Caption}"/>
      <ComboBox Name="ArraySource" AutomationProperties.Name="Исходный массив"/>
@@ -35,8 +35,37 @@
      <ComboBox Name="SortField" AutomationProperties.Name="Поле сортировки"/>
      <ComboBox Name="SortOrder" Margin="0,4,0,0" AutomationProperties.Name="Порядок сортировки"/>
      <TextBlock Text="Поля результата" Style="{StaticResource Caption}"/>
+     <Grid Margin="0,0,0,5">
+      <TextBox x:Name="ProjectionSearch" Padding="26,4,27,4" MinHeight="30"
+               AutomationProperties.Name="Поиск по полям результата" ToolTip="Поиск по части имени или пути к полю"/>
+      <local:IconGlyph Kind="Search" TextElement.Foreground="{DynamicResource Muted}" Width="14" Height="14"
+                       Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
+      <TextBlock Text="Найти поле" Margin="27,0,0,0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" IsHitTestVisible="False">
+       <TextBlock.Style><Style TargetType="TextBlock">
+        <Setter Property="Visibility" Value="Collapsed"/>
+        <Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=ProjectionSearch}" Value="">
+         <Setter Property="Visibility" Value="Visible"/>
+        </DataTrigger></Style.Triggers>
+       </Style></TextBlock.Style>
+      </TextBlock>
+      <Button x:Name="ClearProjectionSearch" local:IconGlyph.Kind="Close" local:IconGlyph.IconOnly="True"
+              Content="Очистить поиск полей" ToolTip="Очистить поиск полей" Visibility="Collapsed"
+              HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0" Padding="2,0"
+              MinHeight="20" MinWidth="20" Background="Transparent" BorderThickness="0"/>
+     </Grid>
      <CheckBox Name="AllFields" Content="Все поля" Margin="2,1,0,3" IsChecked="True"/>
-     <TreeView Name="Projection" AutomationProperties.Name="Выбор полей результата"/>
+     <TextBlock x:Name="ProjectionNoMatches" Text="Поля не найдены" Foreground="{DynamicResource Muted}" Visibility="Collapsed" Margin="0,3"/>
+     <TreeView Name="Projection" AutomationProperties.Name="Выбор полей результата"
+               Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="1">
+      <TreeView.Template>
+       <ControlTemplate TargetType="{x:Type TreeView}">
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+         <ItemsPresenter/>
+        </Border>
+       </ControlTemplate>
+      </TreeView.Template>
+     </TreeView>
      <TextBlock Name="BuilderLimit" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
     </StackPanel>
    </ScrollViewer>

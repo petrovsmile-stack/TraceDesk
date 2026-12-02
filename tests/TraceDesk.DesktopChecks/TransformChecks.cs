@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using TraceDesk.Core;
 using TraceDesk.Desktop;
@@ -73,6 +74,63 @@ internal static class TransformChecks
             Console.WriteLine("PASS WPF JSON Transform: body action, nested source, two filters, descending sort, projection, manual query, error and return to builder.");
         }
         finally { form.Close(); }
+        await CheckFieldSearchAndScrolling(window);
+    }
+
+    private static async Task CheckFieldSearchAndScrolling(MainWindow window)
+    {
+        var row = new JsonObject
+        {
+            ["Instrument"] = new JsonObject { ["InstrumentId"] = 1, ["Name"] = "Example" }
+        };
+        for (int index = 0; index < 85; index++) row["Metric" + index] = index;
+        var form = new JsonTransformWindow(window, new JsonArray(row).ToJsonString(), "Тест полей результата") { Opacity = 0 };
+        form.Show();
+        try
+        {
+            await Until(() => form.CopyResult.IsEnabled, form);
+            var instrument = Field(form.Projection.Items, "Instrument");
+            var instrumentId = Field(instrument.Items, "Instrument.InstrumentId");
+            var metric = Field(form.Projection.Items, "Metric0");
+            var uncheckedField = (CheckBox)metric.Header;
+            form.UpdateLayout();
+            form.BuilderScroll.ScrollToVerticalOffset(340);
+            await Until(() => form.BuilderScroll.VerticalOffset > 0, form);
+            double builderOffset = form.BuilderScroll.VerticalOffset;
+            Wheel((CheckBox)instrument.Header, -120);
+            await Until(() => form.BuilderScroll.VerticalOffset > builderOffset, form);
+            double previewOffset = form.Preview.TextArea.TextView.VerticalOffset;
+            Wheel(form.Preview.TextArea.TextView, -120);
+            await Until(() => form.Preview.TextArea.TextView.VerticalOffset > previewOffset, form);
+
+            uncheckedField.IsChecked = false;
+            uncheckedField.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            string expression = form.Expression.Text;
+            bool expanded = instrument.IsExpanded;
+            form.ProjectionSearch.Text = "instrument.instrumentID";
+            if (form.Expression.Text != expression || !instrument.IsExpanded ||
+                instrumentId.Visibility != Visibility.Visible || metric.Visibility != Visibility.Collapsed)
+                throw new Exception("Поиск по пути должен раскрывать совпадение и сохранять выражение.");
+
+            form.ProjectionSearch.Text = "instrumentid";
+            if (instrumentId.Visibility != Visibility.Visible || !instrument.IsExpanded)
+                throw new Exception("Поиск по имени вложенного поля.");
+            form.ProjectionSearch.Text = "unknown-field";
+            if (form.ProjectionNoMatches.Visibility != Visibility.Visible || form.Projection.Visibility != Visibility.Collapsed)
+                throw new Exception("Пустой результат поиска по полям.");
+            form.ClearProjectionSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (form.ProjectionSearch.Text.Length != 0 || metric.Visibility != Visibility.Visible ||
+                instrument.IsExpanded != expanded || uncheckedField.IsChecked != false || form.Expression.Text != expression)
+                throw new Exception("Очистка поиска должна вернуть дерево без изменения выбранных полей.");
+            Console.WriteLine("PASS WPF JSON Transform: mouse-wheel scrolling and field search preserve the projection.");
+        }
+        finally { form.Close(); }
+
+        static TreeViewItem Field(ItemCollection items, string path) =>
+            items.OfType<TreeViewItem>().Single(node => ((CheckBox)node.Header).Tag is string value && value.Replace("\"", "") == path);
+
+        static void Wheel(UIElement source, int delta) => source.RaiseEvent(
+            new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = Mouse.MouseWheelEvent });
     }
 
     private static JsonNode? Read(JsonTransformWindow window) => JsonNode.Parse(window.Preview.Text);
