@@ -15,57 +15,51 @@ using TraceDesk.Desktop;
 
 internal static partial class Program
 {
-    private static async Task CheckMapBodyTools(MenuItem open, string file, string saved)
+    private static async Task CheckMapBodyTools(MainWindow window, MenuItem open, string file, string saved)
     {
         var app = System.Windows.Application.Current;
-        var inspect = app.Dispatcher.InvokeAsync(async () =>
+        var editor = OpenMapEditor(window, () => InvokeMenu(open));
+        try
         {
-            var dialog = app.Windows.Cast<System.Windows.Window>().Single(w => w.Title == "Локальная подмена ответа");
-            try
+            var body = Children<JsonTextView>(editor).Single();
+            body.Text = """{"items":[{"id":19},{"id":25}]}""";
+            Click(FindButton(editor, "Форматировать JSON"));
+            await WaitUntil(() => body.Folds!.AllFoldings.Count() >= 4);
+            var fold = body.Folds!.AllFoldings.First();
+            fold.IsFolded = true;
+            CheckThat(fold.IsFolded, "сворачивание JSON в локальной подмене");
+            fold.IsFolded = false;
+            ApplicationCommands.Find.Execute(null, body.TextArea);
+            editor.UpdateLayout();
+            var search = Children<SearchPanel>(editor).Single(p => !p.IsClosed);
+            search.UseRegex = true;
+            search.SearchPattern = "id";
+            var buttons = Children<Button>(search).ToArray();
+            foreach (var (command, glyph) in new[] { (SearchCommands.FindPrevious, IconKind.ArrowUp),
+                         (SearchCommands.FindNext, IconKind.ArrowDown), (SearchCommands.CloseSearchPanel, IconKind.Close) })
+                CheckThat(Children<IconGlyph>(buttons.Single(b => b.Command == command)).Any(i => i.IsVisible && i.Kind == glyph),
+                    "значок поиска в редакторе подмены: " + glyph);
+            search.Close();
+            var draft = body.Text;
+            var transform = app.Dispatcher.InvokeAsync(async () =>
             {
-                dialog.UpdateLayout();
-                var body = Children<JsonTextView>(dialog).Single();
-                body.Text = """{"items":[{"id":19},{"id":25}]}""";
-                Click(FindButton(dialog, "Форматировать JSON"));
-                await WaitUntil(() => body.Folds!.AllFoldings.Count() >= 4);
-                var fold = body.Folds!.AllFoldings.First();
-                fold.IsFolded = true;
-                CheckThat(fold.IsFolded, "сворачивание JSON в локальной подмене");
-                fold.IsFolded = false;
-                ApplicationCommands.Find.Execute(null, body.TextArea);
-                dialog.UpdateLayout();
-                var search = Children<SearchPanel>(dialog).Single(p => !p.IsClosed);
-                search.UseRegex = true;
-                search.SearchPattern = "id";
-                var buttons = Children<Button>(search).ToArray();
-                foreach (var (command, glyph) in new[] { (SearchCommands.FindPrevious, IconKind.ArrowUp),
-                             (SearchCommands.FindNext, IconKind.ArrowDown), (SearchCommands.CloseSearchPanel, IconKind.Close) })
-                    CheckThat(Children<IconGlyph>(buttons.Single(b => b.Command == command)).Any(i => i.IsVisible && i.Kind == glyph),
-                        "значок поиска в редакторе подмены: " + glyph);
-                search.Close();
-                var draft = body.Text;
-                var transform = app.Dispatcher.InvokeAsync(async () =>
+                var tool = app.Windows.OfType<JsonTransformWindow>().Single();
+                try
                 {
-                    var tool = app.Windows.OfType<JsonTransformWindow>().Single();
-                    try
-                    {
-                        await WaitUntil(() => tool.CopyResult.IsEnabled);
-                        tool.Expression.Text = "items[1].id";
-                        await WaitUntil(() => tool.ApplyResult.IsEnabled && tool.Preview.Text == "25");
-                        Click(tool.ApplyResult);
-                    }
-                    finally { if (tool.IsLoaded) tool.Close(); }
-                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                Click(FindButton(dialog, "Преобразовать JSON"));
-                await transform.Task.Unwrap();
-                CheckThat(body.Text == "25" && File.ReadAllText(file) == saved, "преобразован только текущий черновик подмены");
-                CheckThat(body.Undo() && body.Text == draft, "отмена преобразования одной правкой");
-                Click(FindButton(dialog, "Отмена"));
-            }
-            finally { if (dialog.IsLoaded) dialog.Close(); }
-        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        InvokeMenu(open);
-        await inspect.Task.Unwrap();
+                    await WaitUntil(() => tool.CopyResult.IsEnabled);
+                    tool.Expression.Text = "items[1].id";
+                    await WaitUntil(() => tool.ApplyResult.IsEnabled && tool.Preview.Text == "25");
+                    Click(tool.ApplyResult);
+                }
+                finally { if (tool.IsLoaded) tool.Close(); }
+            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Click(FindButton(editor, "Преобразовать JSON"));
+            await transform.Task.Unwrap();
+            CheckThat(body.Text == "25" && File.ReadAllText(file) == saved, "преобразован только текущий черновик подмены");
+            CheckThat(body.Undo() && body.Text == draft, "отмена преобразования одной правкой");
+            Click(FindButton(editor, "Отмена"));
+        }
+        finally { window.CloseWorkspace(editor); }
         CheckThat(File.ReadAllText(file) == saved, "отмена редактора сохраняет исходный файл");
         Console.WriteLine("PASS WPF: сворачивание, поиск и преобразование текущего тела локальной подмены.");
     }
@@ -231,6 +225,27 @@ internal static partial class Program
             ApplicationCommands.Copy.CanExecute(null, title), "копирование строки запроса");
         foreach (var tabs in new[] { window.RequestTabs, window.ResponseTabs })
         {
+            var headers = tabs.Items.OfType<TabItem>().Single(t => Equals(t.Header, "Заголовки"));
+            tabs.SelectedItem = headers;
+            window.UpdateLayout();
+            var headerEditor = (ICSharpCode.AvalonEdit.TextEditor)headers.Content;
+            CheckThat(!Children<Button>(headerEditor).Any(button => Equals(button.Content, "Найти")),
+                "у заголовков нет отдельной панели с кнопкой поиска");
+            ApplicationCommands.Find.Execute(null, headerEditor.TextArea);
+            window.UpdateLayout();
+            var headerFind = Children<SearchPanel>(headerEditor).Single(p => !p.IsClosed);
+            var headerTerm = Children<TextBox>(headerFind).Single(t => t.IsVisible);
+            var searchFrame = Children<Border>(headerFind).First();
+            double inputWidth = headerTerm.ActualWidth, toolbarWidth = searchFrame.ActualWidth;
+            headerFind.SearchPattern = "очень длинная строка поиска, которой нет в заголовках";
+            var headerStatus = Children<TextBlock>(headerFind).Single(b => AutomationProperties.GetAutomationId(b) == "BodySearchStatus");
+            await WaitUntil(() => headerStatus.Text == "Нет совпадений");
+            window.UpdateLayout();
+            CheckThat(headerTerm.ActualWidth == inputWidth && searchFrame.ActualWidth == toolbarWidth,
+                "ширина поиска не меняется при вводе строки и появлении статуса");
+            SearchCommands.CloseSearchPanel.Execute(null, headerEditor.TextArea);
+            await WaitUntil(() => headerFind.IsClosed);
+
             var bodyTab = tabs.Items.OfType<TabItem>().Single(t => Equals(t.Header, "Тело"));
             tabs.SelectedItem = bodyTab;
             window.UpdateLayout();

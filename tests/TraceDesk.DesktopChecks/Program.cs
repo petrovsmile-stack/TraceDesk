@@ -37,7 +37,21 @@ internal static partial class Program
                     try { await CheckUrlSearch(testData.FullName, new TestProxySettings()); }
                     finally { testData.Delete(true); }
                 }
-                else await Check(app, args is ["--images", var directory] ? Path.GetFullPath(directory) : null);
+                else if (args is ["--workspace-tabs"])
+                {
+                    var testData = Directory.CreateTempSubdirectory("tracedesk-workspace-tabs-");
+                    var window = new MainWindow(testData.FullName, new TestProxySettings())
+                        { ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
+                    try { window.Show(); CheckWorkspaceTabs(window, testData.FullName); }
+                    finally
+                    {
+                        if (window.IsLoaded) window.Close();
+                        await WaitUntil(() => !window.IsLoaded);
+                        testData.Delete(true);
+                    }
+                }
+                else await Check(app, args is ["--images", var directory] ? Path.GetFullPath(directory) : null,
+                    comparisonOnly: args is ["--comparison"], mapOnly: args is ["--map-editor"]);
                 result = 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }
@@ -52,7 +66,7 @@ internal static partial class Program
         listener.Start(); return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private static async Task Check(App app, string? images)
+    private static async Task Check(App app, string? images, bool comparisonOnly, bool mapOnly)
     {
         var builder = WebApplication.CreateBuilder();
         int serverPort = AvailablePort();
@@ -86,6 +100,26 @@ internal static partial class Program
         window.Show(); window.UpdateLayout();
         try
         {
+            CheckWorkspaceTabs(window, data);
+            if (comparisonOnly || mapOnly)
+            {
+                Click(window.StartButton);
+                using var testClient = new HttpClient(new HttpClientHandler
+                {
+                    Proxy = new WebProxy("127.0.0.1", proxyPort), UseProxy = true
+                });
+                (await testClient.GetAsync(mapOnly ? secondUrl : firstUrl)).EnsureSuccessStatusCode();
+                await WaitUntil(() => window.Journal.Items.Count == 1);
+                if (mapOnly)
+                {
+                    window.Journal.SelectedIndex = 0;
+                    typeof(MainWindow).GetMethod("JournalMenuOpening", BindingFlags.NonPublic | BindingFlags.Instance)!
+                        .Invoke(window, [window.Journal, null]);
+                    await CheckMap(window, testClient, window.Journal.ContextMenu, secondUrl, data);
+                }
+                else await CheckExchangeComparison(window, () => testClient.GetStringAsync(secondUrl), data);
+                return;
+            }
             await CheckCaption(window);
             await CheckJournalShortcuts(Path.Combine(data, "journal-shortcuts"), settings);
             await CheckDiskJournalUi(Path.Combine(data,"disk-journal"),settings);
@@ -108,6 +142,8 @@ internal static partial class Program
             }
             await CheckResourceLocation(Path.Combine(data, "resources-check"));
             await CheckRuleFlags(window, data);
+            CheckScriptEditor(window, data);
+            await CheckScriptPreview(window);
             await CheckPinnedPaths(Path.Combine(data, "pinned-paths"), settings);
             await CheckApplicationSources(Path.Combine(data, "applications"), settings);
             await CheckBreakpointQueue(Path.Combine(data, "breakpoint-queue"), serverPort);
@@ -124,6 +160,7 @@ internal static partial class Program
             CheckThat(((Exchange)window.Journal.Items[0]).Request.Url == secondUrl &&
                 window.Journal.Columns.Single(c => c.SortMemberPath == "Started").SortDirection == System.ComponentModel.ListSortDirection.Descending,
                 "новый запрос сверху, стрелка вниз у времени");
+            CheckJournalPin(window, (Exchange)window.Journal.Items[0]);
             window.Journal.SelectedItem=window.Journal.Items.Cast<Exchange>().Single(x=>x.Request.Url==firstUrl);
             var first = (Exchange)window.Journal.SelectedItem;
             Click(window.LayoutButton);
@@ -203,12 +240,10 @@ internal static partial class Program
             window.ResponseTabs.SelectedIndex = 1;
             CheckThat(window.SelectedMapButton.IsVisible && window.SelectedMapButton.IsEnabled,
                 "действие подмены в панели выбранного обмена");
-            InModal("Локальная подмена ответа", () => Click(window.SelectedMapButton), dialog =>
-            {
-                CheckThat(Children<JsonTextView>(dialog).Any(field => field.Text.Contains("\"count\":9")),
-                    "подмена из инспектора открывает актуальный файл");
-                Click(FindButton(dialog, "Отмена"));
-            });
+            var mapEditor = OpenMapEditor(window, () => Click(window.SelectedMapButton));
+            CheckThat(Children<JsonTextView>(mapEditor).Any(field => field.Text.Contains("\"count\":9")),
+                "вкладка подмены из инспектора открывает актуальный файл");
+            Click(FindButton(mapEditor, "Отмена"));
             var inspected = grid.SelectedItem;
             grid.UnselectAll();
             foreach (var selected in grid.Items.Cast<Exchange>().Take(3)) grid.SelectedItems.Add(selected);
@@ -417,6 +452,24 @@ internal static partial class Program
             }
 
             Select(rows[0]);
+            CheckThat(!Press(Key.R, window.Search) && !Press(Key.F2, window.Search),
+                "клавиши действий журнала не срабатывают в поиске");
+            CheckThat(Press(Key.R, journal), "R открывает редактор выбранного запроса");
+            var replay = Application.Current.Windows.Cast<Window>().Single(w => w.Title.StartsWith("Изменить и повторить"));
+            replay.Close();
+            InModal("Алиас метода", () => CheckThat(Press(Key.F2, journal), "F2 открывает редактор алиаса"), dialog =>
+                CheckThat(Children<TextBox>(dialog).Single(box => box.Name == "AliasPath").Text == rows[0].Path,
+                    "редактор алиаса относится к выбранному запросу"));
+            CheckThat(!Press(Key.C, window.Search), "C в поле поиска вводит символ");
+            InModal("Комментарий", () => CheckThat(Press(Key.C, journal), "C открывает комментарий к запросу"), dialog =>
+            {
+                Children<TextBox>(dialog).Single().Text = "Проверка комментария";
+                Click(FindButton(dialog, "Сохранить"));
+            });
+            CheckThat(journal.Items.OfType<Exchange>().Single(row => row.Id == rows[0].Id).Comment == "Проверка комментария",
+                "комментарий сохранён в журнале");
+            rows = journal.Items.OfType<Exchange>().ToArray();
+            Select(rows[0]);
             bool staged = Press(Key.D, journal);
             CheckThat(staged && window.WorkTabs.SelectedIndex == 0 &&
                 Comparison().Candidates.Items.Count == 1 && Comparison().Left == rows[0],
@@ -446,15 +499,27 @@ internal static partial class Program
             InModal("Горячие клавиши", () => InvokeMenu(shortcuts), dialog =>
             {
                 var fields = Children<TextBox>(dialog).ToArray();
-                CheckThat(fields[2].Text == "D" && fields[3].Text == "Del", "клавиши сравнения и удаления видны в настройках");
+                CheckThat(fields[2].Text == "D" && fields[3].Text == "Del" && fields[4].Text == "C" &&
+                    fields[5].Text == "S" && fields[6].Text == "J" && fields[7].Text == "R" && fields[8].Text == "F2",
+                    "клавиши журнала и перехода между отличиями видны в настройках");
                 fields[2].Text = "F6";
                 fields[3].Text = "F8";
+                fields[4].Text = "F9";
+                fields[5].Text = "F7";
+                fields[6].Text = "F11";
+                fields[7].Text = "Ctrl+Shift+R";
+                fields[8].Text = "Shift+F2";
                 Click(FindButton(dialog, "Сохранить сочетания"));
                 dialog.Close();
             });
             using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "journal-preferences.json")));
             CheckThat(saved.RootElement.GetProperty("CompareShortcut").GetString() == "F6" &&
-                saved.RootElement.GetProperty("DeleteShortcut").GetString() == "F8", "новые сочетания сохранены");
+                saved.RootElement.GetProperty("DeleteShortcut").GetString() == "F8" &&
+                saved.RootElement.GetProperty("CommentShortcut").GetString() == "F9" &&
+                saved.RootElement.GetProperty("PreviousDifferenceShortcut").GetString() == "F7" &&
+                saved.RootElement.GetProperty("NextDifferenceShortcut").GetString() == "F11" &&
+                saved.RootElement.GetProperty("EditReplayShortcut").GetString() == "Ctrl+Shift+R" &&
+                saved.RootElement.GetProperty("EditAliasShortcut").GetString() == "Shift+F2", "новые сочетания сохранены");
             Select((Exchange)journal.Items[0]);
             CheckThat(!Press(Key.Delete, journal) && Press(Key.F8, journal) && journal.Items.Count == 1,
                 "назначенная клавиша заменяет Del");
@@ -505,27 +570,29 @@ internal static partial class Program
         AddFromJournal(entry);
         CheckThat(panel.Candidates.Items.Count == 1, "повторное добавление не дублирует запись");
         AddFromJournal(journal.Items.Cast<Exchange>().Single(x => x != entry));
-        await WaitUntil(() => panel.Lines.Items.OfType<ComparedLine>().Any(row => row.Changed));
+        await WaitUntil(() => panel.LeftEditor.Rows.Any(row => row.Changed));
+        Console.WriteLine("PASS WPF: сравнение открывается с двумя текстовыми панелями.");
         CheckThat(panel.Left != panel.Right && panel.Candidates.Items.Count == 2, "оба запроса доступны в сравнении");
+        CheckThat(!panel.Candidates.IsVisible && panel.WithContext.IsChecked == true,
+            "для двух запросов список свёрнут, просмотр по умолчанию с контекстом");
+        Click(panel.ChooseRequests);
+        window.UpdateLayout();
         var before = panel.Left;
         var swap = Children<RadioButton>(panel.Candidates).Single(b => b.DataContext == before &&
             System.Windows.Automation.AutomationProperties.GetName(b) == "Сравнить справа");
         swap.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         CheckThat(panel.Right == before, "можно поменять стороны");
-        panel.CollapseUnchanged.IsChecked = true;
-        Click(panel.CollapseUnchanged);
         panel.FormatJson.IsChecked = false;
-        Click(panel.FormatJson);
+        InvokeMenu(panel.FormatJson);
         panel.IgnoreJsonOrder.IsChecked = true;
-        Click(panel.IgnoreJsonOrder);
+        InvokeMenu(panel.IgnoreJsonOrder);
         panel.Side.SelectedIndex = 0;
         panel.Section.SelectedIndex = 0;
-        await WaitUntil(() => panel.Lines.Items.OfType<ComparedLine>().Any(r => r.RightText?.Contains(before!.Request.Url) == true));
+        await WaitUntil(() => panel.RightEditor.Rows.Any(r => r.RightText?.Contains(before!.Request.Url) == true));
         panel.Section.SelectedIndex = 1;
-        await WaitUntil(() => panel.Lines.Items.OfType<ComparedLine>().Any(r => r.LeftText?.Contains("Host:", StringComparison.OrdinalIgnoreCase) == true));
+        await WaitUntil(() => panel.LeftEditor.Rows.Any(r => r.LeftText?.Contains("Host:", StringComparison.OrdinalIgnoreCase) == true));
         panel.ChangesOnly.IsChecked = true;
-        panel.ChangesOnly.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        CheckThat(panel.Lines.Items.OfType<ComparedLine>().All(row => row.Changed), "фильтр различий");
+        CheckThat(panel.LeftEditor.Rows.All(row => row.Changed), "фильтр различий");
         Click(Children<Button>((StackPanel)tab.Header).Single());
         var upper = (Exchange)journal.Items[0];
         var lower = (Exchange)journal.Items[1];
@@ -551,21 +618,19 @@ internal static partial class Program
         var pairPanel = (ExchangeComparison)pairTab.Tag;
         CheckThat(pairPanel.Left == upper && pairPanel.Right == lower, "передана выделенная пара в порядке журнала");
         CheckThat(pairPanel.Side.SelectedIndex == 0 && pairPanel.Section.SelectedIndex == 1 &&
-            pairPanel.ChangesOnly.IsChecked == true && pairPanel.CollapseUnchanged.IsChecked == true &&
+            pairPanel.ChangesOnly.IsChecked == true && pairPanel.WithContext.IsChecked == false &&
             pairPanel.FormatJson.IsChecked == false && pairPanel.IgnoreJsonOrder.IsChecked == true,
             "новая вкладка восстанавливает все параметры сравнения в пределах сеанса");
-        pairPanel.ChangesOnly.IsChecked = false;
-        Click(pairPanel.ChangesOnly);
-        pairPanel.CollapseUnchanged.IsChecked = false;
-        Click(pairPanel.CollapseUnchanged);
+        pairPanel.FullText.IsChecked = true;
         pairPanel.FormatJson.IsChecked = true;
-        Click(pairPanel.FormatJson);
+        InvokeMenu(pairPanel.FormatJson);
         pairPanel.Side.SelectedIndex = 1;
         pairPanel.Section.SelectedIndex = 2;
+        Click(pairPanel.ChooseRequests);
         window.UpdateLayout();
         var comparisonSplitter = Children<GridSplitter>(pairPanel).Single();
         var comparisonToolbar = (WrapPanel)pairPanel.Side.Parent;
-        double ResultGap() => pairPanel.Lines.TranslatePoint(new Point(), pairPanel).Y -
+        double ResultGap() => pairPanel.LeftPane.TranslatePoint(new Point(), pairPanel).Y -
             comparisonToolbar.TranslatePoint(new Point(0, comparisonToolbar.ActualHeight), pairPanel).Y;
         double candidateHeight = pairPanel.Candidates.ActualHeight;
         CheckThat(ResultGap() is >= 0 and <= 6, "результаты сразу под настройками сравнения");
@@ -578,26 +643,26 @@ internal static partial class Program
         pairPanel.SetValue(ExchangeComparison.LeftProperty, new Exchange
         {
             Response = new Packet { Text = """[{"id":1,"price":5},{"id":2,"price":7}]""" },
-            Request = new Packet { Text = """{"item":{"id":1,"price":5}}""" }
+            Request = new Packet { Text = """{"item":{"id":1,"price":69.5750}}""" }
         });
         pairPanel.SetValue(ExchangeComparison.RightProperty, new Exchange
         {
             Response = new Packet { Text = """[{"price":7,"id":2},{"price":5,"id":1,}]""" },
-            Request = new Packet { Text = """{"item":{"price":9,"id":1}}""" }
+            Request = new Packet { Text = """{"item":{"price":69.6050,"id":1}}""" }
         });
         pairPanel.IgnoreJsonOrder.IsChecked = false;
-        pairPanel.IgnoreJsonOrder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        InvokeMenu(pairPanel.IgnoreJsonOrder);
         await WaitUntil(() => pairPanel.Summary.Text.StartsWith("Строк с различиями:"));
         pairPanel.IgnoreJsonOrder.IsChecked = true;
-        pairPanel.IgnoreJsonOrder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        InvokeMenu(pairPanel.IgnoreJsonOrder);
         await WaitUntil(() => pairPanel.Summary.Text == "Совпадает без учёта порядка");
         CheckThat(Equals(pairPanel.Summary.Foreground, window.FindResource("SocketIncoming")), "перестановка выделяется голубым");
         pairPanel.SetValue(ExchangeComparison.RightProperty, new Exchange
         {
             Response = new Packet { Text = """[ { "id": 1, "price": 5 }, { "id": 2, "price": 7 } ]""" },
-            Request = new Packet { Text = """{"item":{"price":9,"id":1}}""" }
+            Request = new Packet { Text = """{"item":{"price":69.6050,"id":1}}""" }
         });
-        pairPanel.IgnoreJsonOrder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        InvokeMenu(pairPanel.IgnoreJsonOrder);
         await WaitUntil(() => pairPanel.Summary.Text == "Совпадает");
         CheckThat(Equals(pairPanel.Summary.Foreground, window.FindResource("SocketOutgoing")), "одинаковый порядок выделяется зелёным при разном форматировании");
         CheckThat(!JsonComparison.MatchesInOrder("""{"a":1,"b":2}""", """{"b":2,"a":1}""", CancellationToken.None),
@@ -605,7 +670,31 @@ internal static partial class Program
         pairPanel.Side.SelectedIndex = 0;
         await WaitUntil(() => pairPanel.Summary.Text == "Строк с различиями: 1");
         CheckThat(Equals(pairPanel.Summary.Foreground, window.FindResource("Muted")), "цвет совпадения сброшен при различиях");
-        CheckThat(!pairPanel.ArrayKeys.IsVisible, "объект без массива скрывает кнопку ключей");
+        CheckThat(pairPanel.ArrayKeys.Visibility == Visibility.Collapsed, "объект без массива скрывает пункт ключей");
+        var leftEditor = pairPanel.LeftEditor;
+        var rightEditor = pairPanel.RightEditor;
+        int priceLine = Array.FindIndex(leftEditor.Rows.ToArray(), row => row.Changed) + 1;
+        leftEditor.ScrollToLine(priceLine);
+        window.UpdateLayout();
+        void CheckNumericHighlight(DiffText editor, string brush, string value, string changedDigits)
+        {
+            var view = editor.TextArea.TextView;
+            view.EnsureVisualLines();
+            var line = view.GetVisualLine(priceLine);
+            var parts = line.Elements;
+            string Text(ICSharpCode.AvalonEdit.Rendering.VisualLineElement part) =>
+                editor.Document.GetText(line.FirstDocumentLine.Offset + part.RelativeTextOffset, part.DocumentLength);
+            var tinted = parts.Where(part => Equals(part.TextRunProperties.BackgroundBrush, window.FindResource(brush))).ToArray();
+            CheckThat(string.Concat(tinted.Select(Text)) == value &&
+                Text(tinted.Single(part => part.TextRunProperties.Typeface.Weight == FontWeights.Bold &&
+                    part.TextRunProperties.TextDecorations.Count > 0)) == changedDigits &&
+                parts.Any(part => Text(part) == "\"price\"" &&
+                    Equals(part.TextRunProperties.ForegroundBrush, window.FindResource("JsonKey"))),
+                "целое число выделено, изменившиеся цифры подчёркнуты, ключ окрашен как JSON");
+        }
+        CheckNumericHighlight(leftEditor, "DiffRemoved", "69.5750", "57");
+        CheckNumericHighlight(rightEditor, "HighlightGreen", "69.6050", "60");
+        Console.WriteLine("PASS WPF: подсветка синтаксиса и изменённых цифр.");
         var plain = Enumerable.Range(1, 200).Select(i => $"Line {i}").ToArray();
         var modified = (string[])plain.Clone();
         modified[34] = "Updated line 35";
@@ -613,55 +702,91 @@ internal static partial class Program
         pairPanel.SetValue(ExchangeComparison.LeftProperty, new Exchange { Request = new Packet { Text = string.Join('\n', plain) } });
         pairPanel.SetValue(ExchangeComparison.RightProperty, new Exchange { Request = new Packet { Text = string.Join('\n', modified) } });
         pairPanel.IgnoreJsonOrder.IsChecked = false;
-        Click(pairPanel.IgnoreJsonOrder);
-        await WaitUntil(() => pairPanel.Lines.Items.Count == plain.Length);
-        CheckThat(!pairPanel.ArrayKeys.IsVisible, "текстовое тело скрывает кнопку ключей");
-        var manyLines = pairPanel.Lines.Items.OfType<ComparedLine>().ToArray();
-        pairPanel.Lines.ScrollIntoView(manyLines[0]);
+        InvokeMenu(pairPanel.IgnoreJsonOrder);
+        await WaitUntil(() => leftEditor.Rows.Count == plain.Length);
+        CheckThat(pairPanel.ArrayKeys.Visibility == Visibility.Collapsed, "текстовое тело скрывает пункт ключей");
+        var manyLines = leftEditor.Rows.ToArray();
+        leftEditor.ScrollToHome();
         window.UpdateLayout();
-        var resultsScroll = Children<ScrollViewer>(pairPanel.Lines).First();
-        void Wheel(DataGridColumn column, ComparedLine line, int delta)
+        double LeftOffset() => leftEditor.TextArea.TextView.VerticalOffset;
+        double RightOffset() => rightEditor.TextArea.TextView.VerticalOffset;
+        void Wheel(DiffText editor, int delta)
         {
-            var cell = Children<ScrollViewer>(column.GetCellContent(line)).Single();
+            var scroll = Children<ScrollViewer>(editor).First();
             var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
-                { RoutedEvent = Mouse.PreviewMouseWheelEvent };
-            cell.RaiseEvent(args);
-            CheckThat(args.Handled, "колесо над текстом передано таблице результатов");
+                { RoutedEvent = Mouse.MouseWheelEvent };
+            scroll.RaiseEvent(args);
         }
-        Wheel(pairPanel.LeftColumn, manyLines[0], -120);
-        await WaitUntil(() => resultsScroll.VerticalOffset > 0);
-        window.UpdateLayout();
-        Wheel(pairPanel.RightColumn, manyLines[(int)resultsScroll.VerticalOffset + 1], 120);
-        await WaitUntil(() => resultsScroll.VerticalOffset == 0);
-        var cellText = Children<DiffText>(pairPanel.LeftColumn.GetCellContent(manyLines[0])).Single();
-        var run = ((Paragraph)cellText.Document.Blocks.FirstBlock!).Inlines.OfType<Run>().Single();
-        cellText.Selection.Select(run.ContentStart.GetPositionAtOffset(5)!, run.ContentEnd);
-        CheckThat(cellText.Selection.Text == "1" && ApplicationCommands.Copy.CanExecute(null, cellText),
-            "в таблице можно выделить и скопировать часть значения");
-        pairPanel.CollapseUnchanged.IsChecked = true;
-        Click(pairPanel.CollapseUnchanged);
-        CheckThat(pairPanel.Lines.Items.Count < manyLines.Length && !pairPanel.Lines.Items.Contains(manyLines[104]),
+        Wheel(leftEditor, -120);
+        await WaitUntil(() => LeftOffset() > 0 && Math.Abs(LeftOffset() - RightOffset()) < .5);
+        Wheel(rightEditor, 120);
+        await WaitUntil(() => LeftOffset() == 0 && RightOffset() == 0);
+        leftEditor.Select(5, 6);
+        CheckThat(leftEditor.IsReadOnly && rightEditor.IsReadOnly && leftEditor.SelectedComparedText() == "1" + Environment.NewLine + "Line",
+            "можно выделить часть двух строк в редакторе для чтения");
+        var copyEditor = new DiffText();
+        copyEditor.SetRows([new(1, "old", 1, "new"), new(null, null, 2, "inserted"),
+            new(null, null, null, null) { FoldStart = 2, FoldCount = 3 }, new(5, "", 6, ""),
+            new(6, "tail", 7, "tail")], new Dictionary<ComparedLine, JsonTextView.TokenSpan[]>());
+        copyEditor.Select(1, copyEditor.Document.TextLength - 3);
+        CheckThat(copyEditor.SelectedComparedText() == string.Join(Environment.NewLine, "ld", "", "ta"),
+            "при копировании зазоры и подписи свёртки пропускаются, исходные пустые строки остаются");
+        Console.WriteLine("PASS WPF: синхронная прокрутка и копирование через строки.");
+        pairPanel.WithContext.IsChecked = true;
+        CheckThat(leftEditor.Rows.Count < manyLines.Length && !leftEditor.Rows.Contains(manyLines[104]),
             "блок совпадающих строк скрывается");
-        var fold = pairPanel.Lines.Items.OfType<ComparedLine>().First(row => row.IsFold);
-        pairPanel.Lines.ScrollIntoView(fold);
-        window.UpdateLayout();
-        Click(Children<Button>(pairPanel.LeftColumn.GetCellContent(fold)).Single(button => button.IsVisible));
-        CheckThat(pairPanel.Lines.Items.Contains(manyLines[fold.FoldStart]), "блок можно раскрыть");
-        Click(Children<Button>(pairPanel).Single(button => AutomationProperties.GetName(button) == "Поиск в сравнении"));
-        pairPanel.FindText.Text = "Line 105";
-        await WaitUntil(() => pairPanel.SearchPosition.Text == "1 из 2");
-        CheckThat(pairPanel.Lines.Items.Contains(manyLines[104]) && ReferenceEquals(pairPanel.Lines.CurrentCell.Item, manyLines[104]),
+        var fold = leftEditor.Rows.First(row => row.IsFold);
+        CheckThat(fold.FoldLabel(false) == $"Скрытые строки ({fold.FoldCount})", "обычный текст показывает только счётчик");
+        CheckAnnotationThemes(leftEditor, fold, directory);
+        pairPanel.ToggleFold(fold);
+        CheckThat(leftEditor.Rows.Contains(manyLines[fold.FoldStart]) && ReferenceEquals(leftEditor.Rows, rightEditor.Rows),
+            "блок раскрывается одновременно в обеих панелях");
+        Console.WriteLine("PASS WPF: синхронное раскрытие блока.");
+        Click(pairPanel.LeftSearchButton);
+        var leftFind = Children<TextBox>(pairPanel.LeftPane).Single();
+        leftFind.Text = "Line 105";
+        await WaitUntil(() => Children<TextBlock>(pairPanel.LeftPane).Any(label => label.Text == "1 из 1"));
+        CheckThat(leftEditor.Rows.Contains(manyLines[104]) &&
+            pairPanel.LeftSearchHit is KeyValuePair<ComparedLine, DiffSearchHit> leftHit && ReferenceEquals(leftHit.Key, manyLines[104]),
             "поиск автоматически раскрывает совпадение");
-        Click(pairPanel.FindNext);
-        await WaitUntil(() => pairPanel.SearchPosition.Text == "2 из 2");
-        CheckThat(pairPanel.Lines.CurrentCell.Column == pairPanel.RightColumn, "поиск переходит на правую сторону");
-        Click(Children<Button>(pairPanel.SearchStrip).Single(button => AutomationProperties.GetName(button) == "Закрыть поиск"));
+        CheckThat(pairPanel.RightSearchHit == null,
+            "поиск слева не переходит на правую сторону");
+        Console.WriteLine("PASS WPF: поиск слева раскрывает блок и выделяет совпадение.");
+        Click(pairPanel.RightSearchButton);
+        var rightFind = Children<TextBox>(pairPanel.RightPane).Single();
+        rightFind.Text = "Updated line";
+        await WaitUntil(() => Children<TextBlock>(pairPanel.RightPane).Any(label => label.Text == "1 из 2"));
+        Click(Children<Button>(pairPanel.RightPane).Single(button => AutomationProperties.GetName(button) == "Следующее совпадение справа"));
+        CheckThat(Children<TextBlock>(pairPanel.RightPane).Any(label => label.Text == "2 из 2") &&
+            pairPanel.RightSearchHit is KeyValuePair<ComparedLine, DiffSearchHit> rightHit && ReferenceEquals(rightHit.Key, manyLines[174]) &&
+            leftFind.Text == "Line 105" &&
+            pairPanel.LeftSearchHit != null, "поиск справа независимо хранит и листает совпадения");
+        Console.WriteLine("PASS WPF: независимый поиск справа.");
+        bool PressDifferenceKey(Key key, UIElement target)
+        {
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window),
+                Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            target.RaiseEvent(args);
+            return args.Handled;
+        }
+        var jumps = new List<int>();
+        pairPanel.Overview.Jump += jumps.Add;
+        CheckThat(!PressDifferenceKey(Key.J, leftFind) && jumps.Count == 0, "J в поле поиска вводит символ");
+        Click(Children<Button>(pairPanel.RightPane).Single(button => AutomationProperties.GetName(button) == "Закрыть поиск справа"));
+        Click(Children<Button>(pairPanel.LeftPane).Single(button => AutomationProperties.GetName(button) == "Закрыть поиск слева"));
+        CheckThat(PressDifferenceKey(Key.S, leftEditor.TextArea) && PressDifferenceKey(Key.J, rightEditor.TextArea) &&
+            jumps.SequenceEqual(new[] { 34, 174 }) && Equals(pairPanel.PreviousDifference.ToolTip, "Предыдущая группа изменений (S)") &&
+            Equals(pairPanel.NextDifference.ToolTip, "Следующая группа изменений (J)"), "S и J переходят между группами изменений");
+        Click(pairPanel.PreviousDifference);
         pairPanel.Overview.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window),
             Environment.TickCount, Key.Down) { RoutedEvent = Keyboard.KeyDownEvent });
-        CheckThat(ReferenceEquals(pairPanel.Lines.CurrentCell.Item, manyLines[174]), "карта переводит к следующему отличию");
-        pairPanel.CollapseUnchanged.IsChecked = false;
-        Click(pairPanel.CollapseUnchanged);
+        await WaitUntil(() => leftEditor.TextArea.TextView.VisualLinesValid &&
+            leftEditor.TextArea.TextView.VisualLines.Any(line =>
+                ReferenceEquals(leftEditor.Rows[line.FirstDocumentLine.LineNumber - 1], manyLines[174])));
+        Console.WriteLine("PASS WPF: переход к следующему отличию.");
+        pairPanel.FullText.IsChecked = true;
         await CheckArrayKeys(window, pairPanel, directory);
+        await CheckFoldBreadcrumbs(pairPanel);
         pairPanel.Section.SelectedIndex = 1;
         CheckThat(pairPanel.IgnoreJsonOrder.Visibility == Visibility.Collapsed, "игнорирование порядка доступно только для тела");
         Console.WriteLine("PASS WPF: JSON comparison ignores ordering and retains values, nesting and duplicates.");
@@ -673,6 +798,47 @@ internal static partial class Program
         CheckThat(!journal.ContextMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Сравнить запросы")),
             "для одной строки восстановлено обычное меню");
         Console.WriteLine("PASS WPF: выбор пары и сторон, построчное сравнение и колонка времени.");
+    }
+
+    private static async Task CheckFoldBreadcrumbs(ExchangeComparison panel)
+    {
+        const string rootArray = """
+            [
+              {
+                "Yield": 0
+              }
+            ]
+            """;
+        CheckThat(JsonComparison.FoldBreadcrumbs(rootArray, [(0, rootArray.IndexOf("    \"Yield\"", StringComparison.Ordinal))],
+            CancellationToken.None).Count == 0, "один индекс без имени свойства не дописывается к счётчику");
+
+        static Exchange Sample(int balance, bool insert)
+        {
+            object[] items = [false, new { Account = new { Name = "Клиент", cash = 1, limit = 2,
+                available = 3, open = 4, reserved = 5, max = 6, min = 7, balance, currency = "RUB" } }];
+            if (insert) items = items.Prepend(true).ToArray();
+            return new Exchange
+            {
+                Request = new Packet { Url = "https://fixture.test/fold-breadcrumbs" },
+                Response = new Packet { Text = System.Text.Json.JsonSerializer.Serialize(new { items }) }
+            };
+        }
+
+        panel.SetValue(ExchangeComparison.LeftProperty, Sample(10, false));
+        panel.SetValue(ExchangeComparison.RightProperty, Sample(11, true));
+        panel.WithContext.IsChecked = true;
+        panel.IgnoreJsonOrder.IsChecked = false;
+        InvokeMenu(panel.IgnoreJsonOrder);
+        await WaitUntil(() => panel.LeftEditor.Rows.Any(row => row.IsFold));
+        var fold = panel.LeftEditor.Rows.Single(row => row.IsFold);
+        string prefix = $"Скрытые строки ({fold.FoldCount})  |  [ ] items › {{ }} ";
+        CheckThat(panel.LeftEditor.Text.Contains(prefix + "1 › { } Account") &&
+            panel.RightEditor.Text.Contains(prefix + "2 › { } Account"),
+            "подпись свёртки показывает положение вложенного объекта отдельно для каждой стороны");
+        panel.ToggleFold(fold);
+        CheckThat(panel.LeftEditor.Text.Contains($"Свернуть строки ({fold.FoldCount})") &&
+            panel.RightEditor.Text.Contains("2 › { } Account"), "путь сохраняется при раскрытии");
+        Console.WriteLine("PASS WPF: JSON breadcrumbs in collapsed comparison rows.");
     }
 
     private static async Task CheckArrayKeys(MainWindow window, ExchangeComparison panel, string directory)
@@ -705,7 +871,8 @@ internal static partial class Program
             Response = new Packet { Text = after }
         });
         panel.Side.SelectedIndex = 1;
-        await WaitUntil(() => panel.ArrayKeys.IsVisible);
+        await WaitUntil(() => panel.ArrayKeys.Visibility == Visibility.Visible);
+        Console.WriteLine("PASS WPF: ключи массивов доступны для JSON-массива.");
         var inspect = window.Dispatcher.InvokeAsync(async () =>
         {
             var dialog = Application.Current.Windows.OfType<ArrayKeyEditor>().Single();
@@ -733,19 +900,20 @@ internal static partial class Program
             }
             finally { if (dialog.IsLoaded) dialog.Close(); }
         }, DispatcherPriority.ApplicationIdle);
-        Click(panel.ArrayKeys);
+        InvokeMenu(panel.ArrayKeys);
         await inspect.Task.Unwrap();
-        await WaitUntil(() => panel.Lines.Items.OfType<ComparedLine>().Any(r => r.LeftText?.Contains("\"Amount\": 100") == true));
-        var changed = panel.Lines.Items.OfType<ComparedLine>().Where(row => row.Changed).ToArray();
+        await WaitUntil(() => panel.LeftEditor.Rows.Any(r => r.LeftText?.Contains("\"Amount\": 100") == true));
+        var changed = panel.LeftEditor.Rows.Where(row => row.Changed).ToArray();
         var pairedChange = changed.Single(row => row.LeftText != null && row.RightText != null);
         CheckThat(pairedChange.LeftText!.Contains("100") && pairedChange.RightText!.Contains("101") &&
             changed.Any(row => row.LeftText == null && row.RightText?.Contains("\"NEW\"") == true),
             "составной ключ сопоставляет нужный счёт, учитывает null и показывает новый элемент отдельно");
         panel.ChangesOnly.IsChecked = true;
         Click(panel.ChangesOnly);
-        var groupHeaders = panel.Lines.Items.OfType<ComparedLine>().Where(row => row.IsGroup).Select(row => row.GroupLabel).ToArray();
+        var groupHeaders = panel.LeftEditor.Rows.Where(row => row.IsGroup).Select(row => row.GroupLabel).ToArray();
         CheckThat(groupHeaders.Length == 2 && groupHeaders.Any(label => label?.Contains("Account.AccountId = 2") == true) &&
             groupHeaders.Any(label => label?.StartsWith("Добавлен") == true), "различия подписаны значениями составного ключа");
+        CheckAnnotationThemes(panel.RightEditor, panel.RightEditor.Rows.First(row => row.IsGroup), directory);
         panel.ChangesOnly.IsChecked = false;
         Click(panel.ChangesOnly);
         using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "journal-preferences.json")));
@@ -813,6 +981,228 @@ internal static partial class Program
         engine.Save(moved);
         CheckThat(await Send(url) == "origin", "глобальное отключение подмены действует при включённом правиле");
         Console.WriteLine("PASS: папка ресурсов, сопоставление полного URL и отключение инструментов.");
+    }
+
+    private static void CheckWorkspaceTabs(MainWindow window, string directory)
+    {
+        var list = new TextBox();
+        var editor = new TextBox();
+        var journalTab = (TabItem)window.WorkTabs.Items[0];
+        string previousTheme = ThemeManager.CurrentId;
+        try
+        {
+            window.OpenWorkspace("Локальная подмена", list);
+            var listTab = (TabItem)window.WorkTabs.SelectedItem;
+            window.OpenWorkspace("Подмена · Тест", editor);
+            var editorTab = (TabItem)window.WorkTabs.SelectedItem;
+            var tabs = new[] { journalTab, listTab, editorTab };
+            foreach (var theme in ThemeManager.Themes)
+            {
+                ThemeManager.Select(theme.Id, directory);
+                foreach (var selected in tabs)
+                {
+                    window.WorkTabs.SelectedItem = selected;
+                    window.UpdateLayout();
+                    foreach (var tab in tabs)
+                    {
+                        var surface = (Border)tab.Template.FindName("WorkspaceTabSurface", tab);
+                        var label = (ContentPresenter)tab.Template.FindName("WorkspaceTabLabel", tab);
+                        var indicator = (Border)tab.Template.FindName("WorkspaceTabIndicator", tab);
+                        bool active = tab == selected;
+                        var fill = (SolidColorBrush)window.FindResource("Selection");
+                        var ink = (SolidColorBrush)window.FindResource(active ? "SelectionInk" : "Muted");
+                        CheckThat(Equals(surface.Background, fill) == active &&
+                            indicator.IsVisible == active && (!active || indicator.ActualHeight >= 2) &&
+                            Equals(TextElement.GetForeground(label), ink) &&
+                            TextElement.GetFontWeight(label) == (active ? FontWeights.SemiBold : FontWeights.Normal),
+                            $"оформление активной рабочей вкладки · {theme.Name}");
+                        if (tab.Header is StackPanel header && header.Children[0] is TextBlock caption)
+                            CheckThat(Equals(caption.Foreground, ink), $"цвет видимого заголовка вкладки · {theme.Name}");
+                    }
+                }
+            }
+            editor.Focus();
+            CheckThat(editorTab.IsSelected &&
+                ((Border)editorTab.Template.FindName("WorkspaceTabIndicator", editorTab)).IsVisible,
+                "активная вкладка выделена при фокусе в редакторе");
+            Console.WriteLine("PASS WPF: selected workspace tab remains distinct in every theme.");
+        }
+        finally
+        {
+            window.CloseWorkspace(editor);
+            window.CloseWorkspace(list);
+            window.WorkTabs.SelectedItem = journalTab;
+            ThemeManager.Select(previousTheme, directory);
+        }
+    }
+
+    private static void CheckScriptEditor(MainWindow window, string directory)
+    {
+        string profile = Path.Combine(directory, "script-editor");
+        var engine = new RuleEngine(profile);
+        var existing = new ScriptRule
+        {
+            Name = "Локальный тест", Pattern = "http://localhost/editor-fixture", Enabled = false,
+            ResponseCode = "// Комментарий\nconst sample = 1;"
+        };
+        engine.Save(new RuleSet { Scripts = [existing] });
+        RuleDialog.Manage(window, engine, "Скрипты");
+        window.UpdateLayout();
+        var listTab = (TabItem)window.WorkTabs.SelectedItem;
+        var list = (RuleDialog.ScriptListPanel)listTab.Tag;
+        var grid = Children<DataGrid>(list).Single();
+        Button Action(FrameworkElement panel, string label) =>
+            Children<Button>(panel).Single(button => Equals(button.Content, label));
+
+        int windows = Application.Current.Windows.Count;
+        Click(Action(list, "Изменить"));
+        window.UpdateLayout();
+        var editTab = (TabItem)window.WorkTabs.SelectedItem;
+        var editor = (ScriptRuleEditor)editTab.Tag;
+        CheckThat(windows == Application.Current.Windows.Count && window.WorkTabs.Items.Contains(listTab),
+            "редактор скрипта открывается рядом со списком во вкладке того же окна");
+        var tabs = Children<TabControl>(editor).Single();
+        var console = Children<TextBox>(editor).Single(box => AutomationProperties.GetName(box) == "Вывод скрипта");
+        var response = (ScriptCodeEditor)((TabItem)tabs.SelectedItem).Content;
+        var method = Children<ComboBox>(editor).Single(box => AutomationProperties.GetName(box) == "HTTP-метод");
+        CheckThat(Equals(((TabItem)tabs.SelectedItem).Header, "Ответ") && response.ShowLineNumbers &&
+            Children<GridSplitter>(editor).Single().IsVisible && console.Visibility == Visibility.Collapsed &&
+            method.IsEditable && method.Items.Contains("ANY") && method.Items.Contains("PATCH"),
+            "заполненный этап открыт, рядом есть консоль и список HTTP-методов");
+
+        string originalTheme = ThemeManager.CurrentId;
+        try
+        {
+            foreach (var theme in ThemeManager.Themes)
+            {
+                ThemeManager.Select(theme.Id, profile);
+                window.UpdateLayout();
+                var view = response.TextArea.TextView;
+                view.EnsureVisualLines();
+                foreach (var (lineNumber, sample, resource) in new[] { (1, "// Комментарий", "Muted"), (2, "const", "JsonKey"), (2, "1", "JsonNumber") })
+                {
+                    var line = view.GetVisualLine(lineNumber);
+                    var part = line.Elements.Single(element => element.DocumentLength > 0 &&
+                        response.Document.GetText(line.FirstDocumentLine.Offset + element.RelativeTextOffset, element.DocumentLength) == sample);
+                    var ink = (SolidColorBrush)part.TextRunProperties.ForegroundBrush;
+                    double a = Luminance(ink.Color), b = Luminance(((SolidColorBrush)response.Background).Color);
+                    CheckThat(Equals(ink, window.FindResource(resource)) &&
+                        (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05) >= 4.5, $"контраст JavaScript · {theme.Name} · {sample}");
+                }
+            }
+        }
+        finally { ThemeManager.Select(originalTheme, profile); }
+
+        response.Text = "const = ;";
+        Click(Action(editor, "Сохранить"));
+        CheckThat(engine.Read().Scripts.Single().ResponseCode == existing.ResponseCode &&
+            Children<TextBlock>(editor).Any(label => label.Text.Contains("Синтаксическая ошибка JavaScript")), "синтаксическая ошибка видна в редакторе");
+        response.Text = "console.log('updated fixture');";
+        method.Text = "PROPFIND";
+        Children<TextBox>(editor).Single(box => AutomationProperties.GetName(box) == "Название скрипта").Text = "Переименованный скрипт";
+        ApplicationCommands.Save.Execute(null, response.TextArea);
+        CheckThat(ReferenceEquals(window.WorkTabs.SelectedItem, editTab) &&
+            grid.Items.OfType<ScriptRule>().Single() is { Enabled: false, Name: "Переименованный скрипт", Method: "PROPFIND", ResponseCode: "console.log('updated fixture');" },
+            "Ctrl+S сохраняет нестандартный метод и обновляет список сразу");
+
+        var consoleEvent = typeof(RuleEngine).GetField("ScriptConsole", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        window.WorkTabs.SelectedItem = listTab;
+        var subscribers = (Action<string, string>)consoleEvent.GetValue(engine)!;
+        subscribers.Invoke("another-rule", "лишняя запись");
+        subscribers.Invoke(existing.Id, "тестовое сообщение");
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Click(Action(list, "Изменить"));
+        window.UpdateLayout();
+        CheckThat(ReferenceEquals(window.WorkTabs.SelectedItem, editTab) &&
+            console.IsVisible && console.Text.Trim() == "тестовое сообщение", "повторное открытие выбирает ту же вкладку, лог поступает и в фоне");
+        Click(Action(editor, "Очистить"));
+        CheckThat(console.Visibility == Visibility.Collapsed && console.Text == "", "консоль очищается");
+        Click(Action(editor, "Закрыть"));
+        CheckThat(!window.WorkTabs.Items.Contains(editTab) && consoleEvent.GetValue(engine) == null, "закрытие вкладки отключает консоль");
+
+        window.WorkTabs.SelectedItem = listTab;
+        Click(Action(list, "Создать"));
+        window.UpdateLayout();
+        var draft = (ScriptRuleEditor)((TabItem)window.WorkTabs.SelectedItem).Tag;
+        Children<TextBox>(draft).Single(box => AutomationProperties.GetName(box) == "URL скрипта").Text = "http://localhost/editor-new";
+        Children<ComboBox>(draft).Single(box => AutomationProperties.GetName(box) == "HTTP-метод").SelectedItem = "GET";
+        var format = Children<ComboBox>(draft).Single(box => AutomationProperties.GetName(box) == "Формат скрипта");
+        var codeTabs = Children<TabControl>(draft).Single();
+        var nativeTab = (TabItem)codeTabs.SelectedItem;
+        ((ScriptCodeEditor)nativeTab.Content).Text = "console.log('native draft');";
+        format.SelectedItem = ScriptRule.ProxymanFormat;
+        window.UpdateLayout();
+        var imported = (TabItem)codeTabs.SelectedItem;
+        const string importedCode = "async function onResponse(context, url, request, response) { return response; }";
+        ((ScriptCodeEditor)imported.Content).Text = importedCode;
+        CheckThat(Equals(imported.Header, "JavaScript") && nativeTab.Visibility == Visibility.Collapsed &&
+            Action(draft, "Открыть .js…").IsVisible && Action(draft, "Пробный запуск…").IsVisible,
+            "режим Proxyman показывает единый редактор, импорт и пробный запуск");
+        format.SelectedItem = ScriptRule.NativeFormat;
+        CheckThat(ReferenceEquals(codeTabs.SelectedItem, nativeTab) &&
+            ((ScriptCodeEditor)nativeTab.Content).Text == "console.log('native draft');", "смена формата сохраняет черновик");
+        format.SelectedItem = ScriptRule.ProxymanFormat;
+        Click(Action(draft, "Сохранить"));
+        CheckThat(grid.Items.OfType<ScriptRule>().Count() == 2 &&
+            grid.SelectedItem is ScriptRule { Pattern: "http://localhost/editor-new", Method: "GET",
+                Format: ScriptRule.ProxymanFormat, ProxymanCode: importedCode }, "созданный скрипт Proxyman сразу появляется в списке");
+        Click(Action(draft, "Закрыть"));
+        window.CloseWorkspace(list);
+        Console.WriteLine("PASS WPF: script tabs, list refresh, live console, HTTP dropdown and theme contrast.");
+
+        static double Luminance(Color color) => .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB;
+    }
+
+    private static async Task CheckScriptPreview(MainWindow window)
+    {
+        const string title = "Пробный запуск скрипта";
+        const string resultJson = """{"item":"updated"}""";
+        var open = window.Dispatcher.InvokeAsync(() => ScriptPreviewDialog.Show(window, new ScriptRule
+        {
+            ResponseCode = "message.body = '" + resultJson + "';"
+        }), DispatcherPriority.Background);
+        Window? dialog = null;
+        try
+        {
+            await WaitUntil(() => (dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Title == title)) is not null);
+            var preview = dialog!;
+            preview.Opacity = 0;
+            preview.UpdateLayout();
+            var input = Children<JsonTextView>(preview).Single(editor => !editor.IsReadOnly);
+            var output = Children<JsonTextView>(preview).Single(editor => editor.IsReadOnly);
+            CheckThat(Math.Abs(input.TranslatePoint(new Point(), preview).Y - output.TranslatePoint(new Point(), preview).Y) < 1,
+                "тела пробного запуска выровнены");
+            input.Text = """{"item":"sample"}""";
+            Click(FindButton(preview, "Форматировать JSON"));
+            CheckThat(input.Text.Contains('\n') && input.Text.Contains("\"item\": \"sample\""), "форматирование исходного тела");
+
+            Click(FindButton(preview, "Выполнить"));
+            await WaitUntil(() => output.Text.Contains("updated"));
+            var format = Children<CheckBox>(preview).Single(box => AutomationProperties.GetName(box) == "Форматировать JSON в результате");
+            CheckThat(output.Text.Contains('\n') && output.Text.Contains("\"item\": \"updated\"") &&
+                Children<TextBox>(preview).Any(box => box.Text.StartsWith("HTTP 200") && box.Text.Contains("Content-Type")),
+                "результат по умолчанию отформатирован, статус и заголовки показаны отдельно");
+            format.IsChecked = false;
+            CheckThat(output.Text == resultJson, "переключение показывает исходный результат");
+            format.IsChecked = true;
+
+            ApplicationCommands.Find.Execute(null, input.TextArea);
+            preview.UpdateLayout();
+            var sourceSearch = Children<ICSharpCode.AvalonEdit.Search.SearchPanel>(preview).Single(panel => !panel.IsClosed);
+            sourceSearch.SearchPattern = "sample";
+            Click(Children<Button>(preview).Single(button => AutomationProperties.GetName(button) == "Поиск · Ответ · результат"));
+            preview.UpdateLayout();
+            var resultSearch = Children<ICSharpCode.AvalonEdit.Search.SearchPanel>(preview)
+                .Single(panel => !panel.IsClosed && panel != sourceSearch);
+            resultSearch.SearchPattern = "updated";
+            await WaitUntil(() => Equals(sourceSearch.Tag, "1 из 1") && Equals(resultSearch.Tag, "1 из 1"));
+            Console.WriteLine("PASS WPF: JSON formatting, original result, aligned panes and independent search in the script preview.");
+        }
+        finally
+        {
+            if (dialog?.IsLoaded == true) dialog.Close();
+            await open.Task;
+        }
     }
 
     private static async Task CheckRuleFlags(MainWindow window, string directory)
@@ -1030,7 +1420,7 @@ internal static partial class Program
         var rules=Children<DataGrid>(window.ToolWorkspace).Single();
         window.WorkTabs.SelectedIndex=0;
 
-        InModal("Локальная подмена ответа",()=>InvokeMenu(create),editor=>
+        var editor = OpenMapEditor(window, () => InvokeMenu(create));
         {
             CheckThat(!Children<CheckBox>(editor).Any(c=>Equals(c.Content,"Перенос строк")), "в редакторе подмены убран флажок переноса");
             var body=Children<JsonTextView>(editor).Single();
@@ -1042,7 +1432,11 @@ internal static partial class Program
             InvokeMenu(window.WrapMenu);
             var status = Children<TextBox>(editor).Single(box=>box.Text=="200");
             status.Text = "202";
-            Children<JsonTextView>(editor).Single(box=>!box.IsReadOnly).Text = modified;
+            body.Text = modified;
+            window.WorkTabs.SelectedItem = mapTab;
+            window.WorkTabs.SelectedIndex = 0;
+            CheckThat(ReferenceEquals(editor, OpenMapEditor(window, () => InvokeMenu(create))) && body.Text == modified,
+                "переключение вкладок сохраняет черновик, команда из журнала повторно открывает ту же вкладку");
             ShowHeaders(editor);
             Click(FindButton(editor,"+ Строка"));
             var table=Children<DataGrid>(editor).Single();
@@ -1050,53 +1444,80 @@ internal static partial class Program
             SetCell(table,item,0,"X-TraceDesk-Test");
             SetCell(table,item,1,"from-disk");
             Click(FindButton(editor,"Сохранить"));
-        });
+            CheckThat(ReferenceEquals(window.ToolWorkspace.Content, editor) &&
+                ((TabItem)window.WorkTabs.SelectedItem).ToolTip?.ToString()?.StartsWith("Подмена · ") == true &&
+                Children<TextBlock>(editor).Any(label => label.Text == "Подмена сохранена."),
+                "первое сохранение оставляет вкладку открытой и обновляет её заголовок");
+            Click(FindButton(editor, "Сохранить"));
+            CheckThat(ReferenceEquals(window.ToolWorkspace.Content, editor) && rules.Items.OfType<MapRule>().Count() == 1,
+                "повторное сохранение новой подмены обновляет ту же запись");
+            Click(FindButton(editor, "Закрыть"));
+        }
         var bodyPath = Directory.GetFiles(Path.Combine(directory,"responses")).Single();
         var added=rules.Items.OfType<MapRule>().Single();
         CheckThat(added.Status==202 && window.WorkTabs.SelectedIndex==0,"новая подмена появилась в открытой фоновой вкладке");
         CheckThat(File.ReadAllText(bodyPath)==modified,"содержимое файла подмены");
-        await CheckMapBodyTools(create, bodyPath, modified);
+        await CheckMapBodyTools(window, create, bodyPath, modified);
 
-        InModal("Локальная подмена ответа", () => InvokeMenu(create), editor =>
+        editor = OpenMapEditor(window, () => InvokeMenu(create));
         {
             var body = Children<JsonTextView>(editor).Single(box => !box.IsReadOnly);
             CheckThat(body.Text == modified && Children<TextBox>(editor).Any(box => box.Text == "202"),
                 "повторная команда из журнала открывает сохранённую подмену");
             body.Text = "{";
             Click(FindButton(editor, "Сохранить"));
-            CheckThat(editor.IsLoaded && Children<TextBlock>(editor).Any(label => label.Text.Contains("Ошибка JSON"))
+            CheckThat(ReferenceEquals(window.ToolWorkspace.Content, editor) &&
+                      Children<TextBlock>(editor).Any(label => label.Text.Contains("Ошибка JSON"))
                       && File.ReadAllText(bodyPath) == modified,
                 "некорректный JSON показан в редакторе, файл сохраняет прежнее содержимое");
-            body.Text = revised;
+            body.Text = """{"source":"desktop-editor","count":10}""";
             Children<TextBox>(editor).Single(box=>box.Text==added.Name).Text="Обновлённое правило";
+            ApplicationCommands.Save.Execute(null, editor);
+            CheckThat(ReferenceEquals(window.ToolWorkspace.Content, editor) && File.ReadAllText(bodyPath) == body.Text,
+                "Ctrl+S сохраняет изменения без закрытия редактора");
+            body.Text = revised;
             Click(FindButton(editor, "Сохранить"));
-        });
+            CheckThat(ReferenceEquals(window.ToolWorkspace.Content, editor) && File.ReadAllText(bodyPath) == revised,
+                "редактор сохраняет последовательные изменения без конфликта с собственным сохранением");
+            Click(FindButton(editor, "Закрыть"));
+        }
         CheckThat(Directory.GetFiles(Path.Combine(directory, "responses")).Single() == bodyPath &&
                   File.ReadAllText(bodyPath) == revised, "повторное редактирование обновляет тот же файл");
 
         CheckThat(window.WorkTabs.SelectedIndex==0 && rules.SelectedItem is MapRule current &&
             current.Id==added.Id && current.Name=="Обновлённое правило", "изменённое правило обновилось с сохранением выделения");
-        window.WorkTabs.SelectedItem=mapTab;window.UpdateLayout();var list=window;
-        
+        window.WorkTabs.SelectedItem = mapTab;
+        window.UpdateLayout();
         {
             CheckThat(Children<DataGrid>(window.ToolWorkspace).Single().Items.OfType<MapRule>().Count() == 1,
                 "в списке одно правило после повторного сохранения");
-            InModal("Локальная подмена ответа",()=>Click(FindButton(list,"Изменить")),editor=>
-            {
-                var boxes=Children<TextBox>(editor).ToArray();
-                CheckThat(boxes.Any(t=>t.Text=="202") && Children<JsonTextView>(editor).Any(t=>t.Text==revised) &&
-                    boxes.Any(t=>t.Text==url) && boxes.All(t=>t.Text!=bodyPath),"сохранённый статус, полный URL и JSON в редакторе");
-                ShowHeaders(editor);
-                var table=Children<DataGrid>(editor).Single();
-                CheckThat(table.Items.Cast<PairRow>().Any(r=>r.Key=="X-TraceDesk-Test" && r.Value=="from-disk"),"сохранённый заголовок в редакторе");
-            });
+            editor = OpenMapEditor(window, () => Click(FindButton(window.ToolWorkspace, "Изменить")));
+            var boxes = Children<TextBox>(editor).ToArray();
+            CheckThat(boxes.Any(t => t.Text == "202") && Children<JsonTextView>(editor).Any(t => t.Text == revised) &&
+                boxes.Any(t => t.Text == url) && boxes.All(t => t.Text != bodyPath), "сохранённый статус, полный URL и JSON в редакторе");
+            ShowHeaders(editor);
+            var table = Children<DataGrid>(editor).Single();
+            CheckThat(table.Items.Cast<PairRow>().Any(r => r.Key == "X-TraceDesk-Test" && r.Value == "from-disk"),
+                "сохранённый заголовок в редакторе");
+            Click(FindButton(editor, "Отмена"));
+            CheckThat(ReferenceEquals(window.WorkTabs.SelectedItem, mapTab), "отмена возвращает в список подмен");
         }
         window.WorkTabs.SelectedIndex=0;
 
         using var result=await client.GetAsync(url);
         CheckThat(result.StatusCode==HttpStatusCode.Accepted && result.Headers.GetValues("X-TraceDesk-Test").Single()=="from-disk"
             && await result.Content.ReadAsStringAsync()==revised,"ответ локальной подмены на стороне клиента");
-        Console.WriteLine("PASS WPF Map Local: контекстное меню, редактирование статуса, заголовка и JSON, файл ответа, повторное открытие правила, ответ клиенту.");
+        Console.WriteLine("PASS WPF Map Local: workspace tabs, retained drafts, save shortcut, list refresh and loopback response.");
+    }
+
+    private static RuleDialog.MapEditorPanel OpenMapEditor(MainWindow window, Action open)
+    {
+        int windows = Application.Current.Windows.Count;
+        open();
+        window.UpdateLayout();
+        CheckThat(Application.Current.Windows.Count == windows && window.ToolWorkspace.Content is RuleDialog.MapEditorPanel,
+            "редактор подмены открывается рабочей вкладкой");
+        return (RuleDialog.MapEditorPanel)window.ToolWorkspace.Content;
     }
 
     private static void CheckJsonColors(MainWindow owner, string data)
@@ -1150,7 +1571,49 @@ internal static partial class Program
         work.Task.GetAwaiter().GetResult();
     }
 
-    private static void ShowHeaders(Window editor)
+    private static void CheckAnnotationThemes(DiffText editor, ComparedLine row, string directory)
+    {
+        int number = Array.IndexOf(editor.Rows.ToArray(), row) + 1;
+        editor.ScrollToLine(number);
+        var view = editor.TextArea.TextView;
+        string original = ThemeManager.CurrentId;
+        try
+        {
+            foreach (var theme in ThemeManager.Themes)
+            {
+                ThemeManager.Select(theme.Id, directory);
+                editor.UpdateLayout();
+                view.EnsureVisualLines();
+                var line = view.GetVisualLine(number);
+                var font = (FontFamily)editor.FindResource("UiFont");
+                var textBrush = (SolidColorBrush)editor.FindResource("Muted");
+                var fill = (SolidColorBrush)editor.FindResource("Canvas");
+                CheckThat(line.Elements.Any(element => element.DocumentLength > 0 &&
+                    element.TextRunProperties.Typeface.FontFamily.Equals(font) &&
+                    element.TextRunProperties.Typeface.Weight == FontWeights.SemiBold &&
+                    Equals(element.TextRunProperties.ForegroundBrush, textBrush)), $"шрифт и цвет служебной строки · {theme.Name}");
+
+                var drawing = new DrawingGroup();
+                using (var context = drawing.Open())
+                    foreach (var renderer in view.BackgroundRenderers)
+                        renderer.Draw(view, context);
+                var rowBounds = new Rect(0, line.VisualTop - view.VerticalOffset, view.ActualWidth, line.Height);
+                var fills = drawing.Children.OfType<GeometryDrawing>()
+                    .Where(item => item.Geometry.Bounds.Top < rowBounds.Bottom && item.Geometry.Bounds.Bottom > rowBounds.Top)
+                    .ToArray();
+                CheckThat(fills.Length == 1 && Equals(fills[0].Brush, fill) && fills[0].Geometry.Bounds == rowBounds,
+                    $"ровный фон без линий · {theme.Name}");
+                double a = Luminance(textBrush.Color), b = Luminance(fill.Color);
+                CheckThat((Math.Max(a, b) + .05) / (Math.Min(a, b) + .05) >= 4.5,
+                    $"контраст подписи служебной строки · {theme.Name}");
+            }
+        }
+        finally { ThemeManager.Select(original, directory); }
+
+        static double Luminance(Color color) => .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB;
+    }
+
+    private static void ShowHeaders(FrameworkElement editor)
     {
         var tabs=Children<TabControl>(editor).Single();
         tabs.SelectedItem=tabs.Items.Cast<TabItem>().Single(t=>Equals(t.Header,"Заголовки"));
@@ -1169,7 +1632,7 @@ internal static partial class Program
         CheckThat(table.CommitEdit(DataGridEditingUnit.Cell,true),"сохранение ячейки заголовка");
         table.CommitEdit(DataGridEditingUnit.Row,true);
     }
-    private static Button FindButton(Window w,string name)=>Children<Button>(w).Single(b=>Equals(b.Content,name));
+    private static Button FindButton(DependencyObject root,string name)=>Children<Button>(root).Single(b=>Equals(b.Content,name));
     private static void InvokeMenu(MenuItem m)=>m.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     private static void Click(ButtonBase button)=>button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static void CheckThat(bool value,string name){if(!value)throw new Exception(name);}
