@@ -31,7 +31,9 @@ public sealed partial class App : Application
                 ? File.ReadAllText(themePath).Trim()
                 : Themes[0].Key;
             ApplyTheme(theme);
-            desktop.MainWindow = new MainWindow();
+            var window = new MainWindow();
+            desktop.MainWindow = window;
+            window.StartMcpJournal();
         }
         base.OnFrameworkInitializationCompleted();
     }

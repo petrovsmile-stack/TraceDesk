@@ -1,4 +1,5 @@
 using System.Windows;
+using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
 

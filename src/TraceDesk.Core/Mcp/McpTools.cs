@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace TraceDesk.Desktop;
+namespace TraceDesk.Core;
 
 internal sealed record McpRequest(string Name, JsonElement Arguments);
 internal sealed record McpReply(bool IsError, JsonElement Data)

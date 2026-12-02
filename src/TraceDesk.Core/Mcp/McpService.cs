@@ -1,11 +1,8 @@
-using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using TraceDesk.Core;
-
-namespace TraceDesk.Desktop;
+namespace TraceDesk.Core;
 
 internal sealed partial class McpService(TraceSession session, CancellationToken stop)
 {

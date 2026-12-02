@@ -35,6 +35,8 @@
           <Separator />
           <MenuItem Header="Список HTTPS-хостов…" Click="EditHttpsHosts" />
           <MenuItem Header="Сертификат HTTPS…" Click="OpenHttpsCertificates" />
+          <Separator />
+          <MenuItem x:Name="McpAccessMenu" Header="Доступ MCP…" Click="OpenMcpSettings" IsEnabled="False" />
         </MenuItem>
         <MenuItem Header="_Справка">
           <MenuItem Header="Как начать захват" Click="ShowCaptureHelp" />

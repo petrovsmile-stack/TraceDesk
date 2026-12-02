@@ -144,6 +144,7 @@ public sealed partial class MainWindow : Window
         session.JournalWriteFailed -= OnJournalError;
         try
         {
+            await StopMcpJournal();
             await session.DisposeAsync();
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }
