@@ -9,6 +9,7 @@ using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Editing;
 using ICSharpCode.AvalonEdit.Rendering;
+using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
 
@@ -16,13 +17,11 @@ internal readonly record struct DiffSearchHit(int RowIndex, bool RightSide, int 
 
 public sealed class DiffText : TextEditor
 {
-    private const int ColorLimit = 4 * 1024 * 1024;
-    private const int LineColorLimit = 16 * 1024;
     internal IReadOnlyList<ComparedLine> Rows { get; private set; } = [];
     internal event Action<ComparedLine>? ToggleFold;
     public bool RightSide { get; set; }
-    private IReadOnlyDictionary<ComparedLine, JsonTextView.TokenSpan[]> syntax =
-        new Dictionary<ComparedLine, JsonTextView.TokenSpan[]>();
+    private IReadOnlyDictionary<ComparedLine, ComparisonSyntax.Token[]> syntax =
+        new Dictionary<ComparedLine, ComparisonSyntax.Token[]>();
     private (int Row, int Start, int Length)? search;
 
     public DiffText()
@@ -78,7 +77,7 @@ public sealed class DiffText : TextEditor
 
     private string? Content(ComparedLine row) => RightSide ? row.RightText : row.LeftText;
 
-    internal void SetRows(IReadOnlyList<ComparedLine> rows, IReadOnlyDictionary<ComparedLine, JsonTextView.TokenSpan[]> tokens)
+    internal void SetRows(IReadOnlyList<ComparedLine> rows, IReadOnlyDictionary<ComparedLine, ComparisonSyntax.Token[]> tokens)
     {
         Rows = rows;
         syntax = tokens;
@@ -141,61 +140,7 @@ public sealed class DiffText : TextEditor
         if (RowAt(row) != null) ScrollTo(row + 1, column);
     }
 
-    internal sealed record Structure(Dictionary<ComparedLine, JsonTextView.TokenSpan[]> Tokens, Dictionary<int, string> FoldPaths);
-
-    internal static Structure ScanRows(IReadOnlyList<ComparedLine> rows, bool right, bool enabled,
-        IReadOnlyList<ComparisonFold> folds, CancellationToken cancellation)
-    {
-        var result = new Dictionary<ComparedLine, JsonTextView.TokenSpan[]>(ReferenceEqualityComparer.Instance);
-        if (!enabled) return new(result, []);
-        var source = new StringBuilder();
-        var offsets = new List<(ComparedLine Row, int Start, int Length)>();
-        var resumePoints = new List<(int Row, int Offset)>(folds.Count);
-        for (int i = 0, foldIndex = 0; i < rows.Count; i++)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            var row = rows[i];
-            string? text = right ? row.RightText : row.LeftText;
-            if (foldIndex < folds.Count && folds[foldIndex].End == i)
-            {
-                if (text != null) resumePoints.Add((i, source.Length));
-                foldIndex++;
-            }
-            if (text == null) continue;
-            if (text.Length + 1 > ColorLimit - source.Length) return new(result, []);
-            if (text.Length <= LineColorLimit) offsets.Add((row, source.Length, text.Length));
-            source.Append(text).Append('\n');
-        }
-
-        string json = source.ToString();
-        var tokens = JsonTextView.Scan(json, multipleValues: true, allowTrailingCommas: true, colorLimit: ColorLimit);
-        int index = 0;
-        foreach (var (row, start, length) in offsets)
-        {
-            while (index < tokens.Length && tokens[index].Start < start) index++;
-            int first = index;
-            while (index < tokens.Length && tokens[index].Start < start + length)
-            {
-                var token = tokens[index];
-                tokens[index++] = token with { Start = token.Start - start, End = token.End - start };
-            }
-            if (first < index) result.Add(row, tokens[first..index]);
-        }
-        return new(result, JsonComparison.FoldBreadcrumbs(json, resumePoints, cancellation));
-    }
-
-    internal static (int Start, int End) ChangeSpan(string text, string? other)
-    {
-        if (other == null || text == other) return (0, 0);
-        int prefix = 0, suffix = 0, common = Math.Min(text.Length, other.Length);
-        while (prefix < common && text[prefix] == other[prefix]) prefix++;
-        while (suffix < common - prefix && text[^(suffix + 1)] == other[^(suffix + 1)]) suffix++;
-        if (prefix > 0 && prefix < text.Length && char.IsLowSurrogate(text[prefix])) prefix--;
-        if (suffix > 0 && char.IsLowSurrogate(text[^suffix])) suffix--;
-        return (prefix, text.Length - suffix);
-    }
-
-    private static bool Touches(JsonTextView.TokenSpan token, int start, int end) =>
+    private static bool Touches(ComparisonSyntax.Token token, int start, int end) =>
         start == end ? token.Start <= start && start <= token.End : token.Start < end && start < token.End;
 
     private Brush BrushFor(string key) => (Brush)FindResource(key);
@@ -229,7 +174,7 @@ public sealed class DiffText : TextEditor
 
             string? text = owner.Content(row);
             string? other = owner.RightSide ? row.LeftText : row.RightText;
-            var (from, until) = row.Changed && text != null ? ChangeSpan(text, other) : (0, 0);
+            var (from, until) = row.Changed && text != null ? ComparisonSyntax.ChangeSpan(text, other) : (0, 0);
             if (owner.syntax.TryGetValue(row, out var tokens))
             {
                 foreach (var token in tokens)

@@ -1,17 +1,10 @@
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
-
-internal enum ComparisonMode { FullText, Context, Differences }
-
-internal sealed record ComparisonViewOptions(int Side = 1, int Section = 2,
-    ComparisonMode Mode = ComparisonMode.Context, bool FormatJson = true, bool? IgnoreJsonOrder = null);
 
 public sealed class SameExchangeConverter : IMultiValueConverter
 {
@@ -31,8 +24,7 @@ public partial class ExchangeComparison : UserControl
     private CancellationTokenSource? pending;
     private readonly List<object> retainedDetails = [];
     private readonly MainWindow owner;
-    private sealed record ArrayKeySource(string Left, string Right, IReadOnlyList<JsonArrayLocation> Locations);
-    private ArrayKeySource? arrayKeySource;
+    private ComparisonArrays? arrayKeySource;
     private bool? showCandidates;
     private GridLength candidateHeight = new(110);
 
@@ -213,85 +205,41 @@ public partial class ExchangeComparison : UserControl
         }
         JsonOptions.Content = IgnoreJsonOrder.IsChecked == true ? "JSON · без учёта порядка" : "Настройки JSON";
         if (left == null || right == null) { Summary.Text = "В журнале выберите два запроса → ПКМ → «Сравнить запросы»."; return; }
-        bool response = Side.SelectedIndex == 1;
-        bool format = section == 2 && FormatJson.IsChecked == true;
         bool ignoreOrder = section == 2 && IgnoreJsonOrder.IsChecked == true;
         FormatJson.IsEnabled = !(ignoreOrder && keyRules is { Count: > 0 });
         FormatJson.ToolTip = FormatJson.IsEnabled ? null : "Сравнение по ключам использует форматированный JSON";
-        bool truncated = section == 2 && (response ? left.ResponseTruncated || right.ResponseTruncated : left.RequestTruncated || right.RequestTruncated);
         using var work = new CancellationTokenSource();
         pending = work;
         Summary.Text = "Сравнение…";
         try
         {
-            var (result, orderIgnored, warning, detectedArrays, reordered, folds, aStructure, bStructure) = await Task.Run(() =>
+            var options = new ComparisonViewOptions(Side.SelectedIndex, section, Mode, FormatJson.IsChecked == true, ignoreOrder);
+            var (result, aStructure, bStructure) = await Task.Run(() =>
             {
-                var a = ContentOf(left, response, section);
-                var b = ContentOf(right, response, section);
-                var originalA = a;
-                var originalB = b;
-                ArrayKeySource? detected = null;
-                if (section == 2)
-                {
-                    try
-                    {
-                        var locations = JsonComparison.FindArrays(a, b, work.Token);
-                        if (locations.Count > 0) detected = new(a, b, locations);
-                    }
-                    catch (InvalidOperationException) { }
-                }
-                bool normalized = false;
-                if (ignoreOrder && !truncated)
-                {
-                    try
-                    {
-                        if (keyRules is { Count: > 0 })
-                        {
-                            var (keyedRows, keyWarning) = JsonComparison.AlignByKeys(a, b, keyRules, work.Token);
-                            return Complete(keyedRows, true, keyWarning);
-                        }
-                        var normalizedA = JsonComparison.Normalize(a, work.Token);
-                        var normalizedB = JsonComparison.Normalize(b, work.Token);
-                        (a, b) = (normalizedA, normalizedB);
-                        normalized = true;
-                    }
-                    catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
-                }
-                if (format) (a, b) = (FormatBody(a), FormatBody(b));
-                return Complete(LineComparison.Align(a, b, work.Token), normalized, null);
-
-                (IReadOnlyList<ComparedLine>, bool, string?, ArrayKeySource?, bool,
-                    List<ComparisonFold>, DiffText.Structure, DiffText.Structure) Complete(
-                    IReadOnlyList<ComparedLine> lines, bool ignoredOrder, string? hint)
-                {
-                    bool reordered = ignoredOrder && lines.All(line => !line.Changed) &&
-                        !JsonComparison.MatchesInOrder(originalA, originalB, work.Token);
-                    var folds = LineComparison.ContextFolds(lines);
-                    return (lines, ignoredOrder, hint, detected, reordered, folds,
-                        DiffText.ScanRows(lines, false, section == 2, folds, work.Token),
-                        DiffText.ScanRows(lines, true, section == 2, folds, work.Token));
-                }
+                var document = ExchangeDiff.Build(left, right, options, keyRules, work.Token);
+                return (document, section == 2 ? ComparisonSyntax.Scan(document.Rows, false, document.Folds, work.Token) : ComparisonSyntax.Empty,
+                    section == 2 ? ComparisonSyntax.Scan(document.Rows, true, document.Folds, work.Token) : ComparisonSyntax.Empty);
             }, work.Token);
             work.Token.ThrowIfCancellationRequested();
-            rows = result;
-            contextFolds = folds;
+            rows = result.Rows;
+            contextFolds = result.Folds;
             leftSyntax = aStructure.Tokens;
             rightSyntax = bStructure.Tokens;
             leftFoldPaths = aStructure.FoldPaths;
             rightFoldPaths = bStructure.FoldPaths;
-            arrayKeySource = detectedArrays;
-            ArrayKeys.Visibility = detectedArrays != null ? Visibility.Visible : Visibility.Collapsed;
+            arrayKeySource = result.Arrays;
+            ArrayKeys.Visibility = arrayKeySource != null ? Visibility.Visible : Visibility.Collapsed;
             int changed = rows.Count(row => row.Changed);
             if (changed == 0)
             {
-                Summary.Text = reordered ? "Совпадает без учёта порядка" : "Совпадает";
-                Summary.SetResourceReference(TextBlock.ForegroundProperty, reordered ? "SocketIncoming" : "SocketOutgoing");
+                Summary.Text = result.Reordered ? "Совпадает без учёта порядка" : "Совпадает";
+                Summary.SetResourceReference(TextBlock.ForegroundProperty, result.Reordered ? "SocketIncoming" : "SocketOutgoing");
             }
             else Summary.Text = $"Строк с различиями: {changed}";
-            if (truncated) Summary.Text += " · тело усечено при захвате";
-            if (ignoreOrder && !orderIgnored)
+            if (result.Truncated) Summary.Text += " · тело усечено при захвате";
+            if (ignoreOrder && !result.IgnoreOrderApplied)
                 Summary.Text += " · для сравнения без порядка нужны два полных тела JSON";
-            if (warning != null) Summary.Text += " · " + warning;
+            if (result.KeyWarning != null) Summary.Text += " · " + result.KeyWarning;
             DisplayRows();
             ScheduleSearch();
         }
@@ -320,31 +268,5 @@ public partial class ExchangeComparison : UserControl
             label.Text = url ?? "";
             label.Visibility = string.IsNullOrEmpty(url) ? Visibility.Collapsed : Visibility.Visible;
         }
-    }
-
-    private static string ContentOf(Exchange entry, bool response, int section)
-    {
-        var packet = response ? entry.Response : entry.Request;
-        if (section == 0) return response ? $"{packet.HttpVersion} {packet.Status} {packet.StatusText}".TrimEnd()
-            : $"{packet.Method} {packet.Url} {packet.HttpVersion}";
-        if (section == 1) return MainWindow.HeaderText(packet);
-        string text;
-        try
-        {
-            text = new UTF8Encoding(false, true).GetString(packet.Body);
-            if (text.Contains('\0')) return Convert.ToBase64String(packet.Body, Base64FormattingOptions.InsertLineBreaks);
-        }
-        catch (DecoderFallbackException) { return Convert.ToBase64String(packet.Body, Base64FormattingOptions.InsertLineBreaks); }
-        return text;
-    }
-
-    private static string FormatBody(string text)
-    {
-        if (text.TrimStart().FirstOrDefault() is '{' or '[')
-        {
-            try { return Ui.FormatJson(text); }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
-        }
-        return text;
     }
 }

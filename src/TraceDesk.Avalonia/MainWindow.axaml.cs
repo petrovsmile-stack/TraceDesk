@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -60,6 +61,7 @@ public sealed partial class MainWindow : Window
                 File.WriteAllText(Path.Combine(directory, "theme.txt"), theme.Key);
                 UpdateCaptureStatus();
                 ApplyFilters();
+                comparisonPage?.UpdatePalette();
             });
             return item;
         }).ToArray();
@@ -67,6 +69,7 @@ public sealed partial class MainWindow : Window
         RequestInspector.Configure(false);
         ResponseInspector.Configure(true);
         Journal.ContextMenu = CreateJournalMenu();
+        Journal.AddHandler(KeyDownEvent, CompareJournalKeyDown, RoutingStrategies.Tunnel);
         MethodFilter.ItemsSource = new[] { "Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT" };
         StatusFilter.ItemsSource = new[] { "Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx" };
         MethodFilter.SelectedIndex = StatusFilter.SelectedIndex = 0;
@@ -133,6 +136,7 @@ public sealed partial class MainWindow : Window
             }
         }
         timer.Stop();
+        CloseComparison(null, new RoutedEventArgs());
         Journal.ItemsSource = null;
         selectedDetails = null;
         session.JournalWriteFailed -= OnJournalError;
@@ -467,11 +471,24 @@ public sealed partial class MainWindow : Window
             session.Remove(Journal.SelectedItems.OfType<Exchange>().Select(entry => entry.Id).ToArray());
             RefreshJournal();
         });
-        var menu = new ContextMenu { ItemsSource = new[] { copy, delete } };
+        var compare = new MenuItem { Header = "Добавить в сравнение", InputGesture = new KeyGesture(Key.D) };
+        compare.Click += (_, _) => CompareJournalSelection(fromShortcut: false);
+        var comparePair = new MenuItem { IsVisible = false };
+        comparePair.Click += (_, _) =>
+        {
+            if (comparisonPage?.Left is { } first && Journal.SelectedItem is Exchange second && first.Id != second.Id)
+                ComparePair(first, second);
+        };
+        var menu = new ContextMenu { ItemsSource = new[] { copy, compare, comparePair, delete } };
         menu.Opening += (_, _) =>
         {
-            copy.IsEnabled = Journal.SelectedItems.Count == 1;
-            delete.IsEnabled = Journal.SelectedItems.Count > 0;
+            int count = Journal.SelectedItems.Count;
+            copy.IsEnabled = count == 1;
+            delete.IsEnabled = compare.IsEnabled = count > 0;
+            compare.Header = count > 1 ? "Сравнить запросы" : "Добавить в сравнение";
+            var first = comparisonPage?.Left;
+            comparePair.IsVisible = count == 1 && first != null && Journal.SelectedItem is Exchange entry && entry.Id != first.Id;
+            comparePair.Header = first == null ? "" : $"Сравнить с #{first.Id}";
         };
         return menu;
     }

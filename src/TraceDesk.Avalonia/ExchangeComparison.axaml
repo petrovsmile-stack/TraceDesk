@@ -1,0 +1,166 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:TraceDesk.Avalonia"
+             x:Class="TraceDesk.Avalonia.ExchangeComparison">
+  <UserControl.Resources>
+    <local:JournalFormat x:Key="JournalFormat" />
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="RadioButton.view">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="Segment" MinHeight="26" Padding="{TemplateBinding Padding}" CornerRadius="4"
+                  BorderThickness="1" BorderBrush="Transparent" Background="Transparent">
+            <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                              VerticalContentAlignment="Center" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.view:pointerover /template/ Border#Segment">
+      <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    </Style>
+    <Style Selector="RadioButton.view:checked">
+      <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+    </Style>
+    <Style Selector="RadioButton.view:checked /template/ Border#Segment">
+      <Setter Property="Background" Value="{DynamicResource Selection}" />
+    </Style>
+    <Style Selector="RadioButton.view:focus-visible /template/ Border#Segment">
+      <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+    </Style>
+    <Style Selector="Button.diffAction">
+      <Setter Property="Padding" Value="5,2" />
+      <Setter Property="MinWidth" Value="24" />
+      <Setter Property="MinHeight" Value="26" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="0,Auto,*" Margin="8">
+    <DataGrid x:Name="Candidates" IsVisible="False" AutoGenerateColumns="False" HeadersVisibility="Column"
+              SelectionMode="Single" IsReadOnly="True" RowHeight="31" CanUserReorderColumns="False"
+              Background="{DynamicResource Surface}" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource Line}">
+      <DataGrid.Columns>
+        <DataGridTemplateColumn Header="Слева" Width="69">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="local:ComparisonCandidate">
+              <RadioButton IsChecked="{Binding Left, Mode=OneWay}" GroupName="compare-left" Click="ChooseLeft"
+                           HorizontalAlignment="Center" AutomationProperties.Name="Сравнить слева" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Справа" Width="77">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="local:ComparisonCandidate">
+              <RadioButton IsChecked="{Binding Right, Mode=OneWay}" GroupName="compare-right" Click="ChooseRight"
+                           HorizontalAlignment="Center" AutomationProperties.Name="Сравнить справа" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn Header="№" Binding="{ReflectionBinding Exchange.Id}" Width="55" />
+        <DataGridTextColumn Header="Метод" Binding="{ReflectionBinding Exchange.Request.Method}" Width="84" />
+        <DataGridTextColumn Header="URL" Binding="{ReflectionBinding Exchange.Request.Url}" Width="*" MinWidth="90" />
+        <DataGridTextColumn Header="Статус" Binding="{ReflectionBinding Exchange.Response.Status}" Width="87" />
+        <DataGridTextColumn Header="Время" Binding="{ReflectionBinding Exchange.Started, Converter={StaticResource JournalFormat}, ConverterParameter=Time}" Width="112" />
+        <DataGridTemplateColumn Header="Длительность" SortMemberPath="Exchange.DurationMs" Width="130">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="local:ComparisonCandidate">
+              <StackPanel Orientation="Horizontal" Margin="7,0">
+                <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                         Fill="{Binding Exchange.DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}" />
+                <TextBlock Text="{Binding Exchange.DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}" />
+              </StackPanel>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+      </DataGrid.Columns>
+    </DataGrid>
+    <GridSplitter x:Name="CandidateSplitter" Grid.Row="1" Height="5" IsVisible="False"
+                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{DynamicResource Line}"
+                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Высота списка запросов" />
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto,*" MinHeight="110">
+    <WrapPanel Margin="0,5" ItemSpacing="5">
+      <Button x:Name="ChooseRequests" Classes="tool" Click="ToggleCandidates">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Path x:Name="ChooseIcon" Width="11" Height="11" VerticalAlignment="Center" Stretch="Uniform"
+                Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M5,9 L12,16 19,9" />
+          <TextBlock x:Name="ChooseCaption" Text="Выбрать запросы" />
+        </StackPanel>
+      </Button>
+      <ComboBox x:Name="Side" SelectedIndex="1" SelectionChanged="OptionsChanged" AutomationProperties.Name="Часть обмена">
+        <ComboBoxItem>Запрос</ComboBoxItem><ComboBoxItem>Ответ</ComboBoxItem>
+      </ComboBox>
+      <ComboBox x:Name="Section" SelectedIndex="2" SelectionChanged="OptionsChanged" AutomationProperties.Name="Что сравнить">
+        <ComboBoxItem>Сводка</ComboBoxItem><ComboBoxItem>Заголовки</ComboBoxItem><ComboBoxItem>Тело</ComboBoxItem>
+      </ComboBox>
+      <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+              CornerRadius="6" Padding="2" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" AutomationProperties.Name="Режим просмотра">
+          <RadioButton x:Name="FullText" Classes="view" Content="Весь текст" GroupName="comparison-view" Click="ViewModeChanged" />
+          <RadioButton x:Name="WithContext" Classes="view" Content="С контекстом" GroupName="comparison-view" Click="ViewModeChanged" />
+          <RadioButton x:Name="ChangesOnly" Classes="view" Content="Только различия" GroupName="comparison-view" Click="ViewModeChanged" />
+        </StackPanel>
+      </Border>
+      <Button x:Name="JsonOptions" Classes="tool">
+        <Button.Flyout>
+          <MenuFlyout Placement="BottomEdgeAlignedLeft">
+            <MenuItem x:Name="FormatJson" Header="Форматировать JSON" ToggleType="CheckBox" IsChecked="True" Click="FormatChanged" />
+            <MenuItem x:Name="IgnoreJsonOrder" Header="Игнорировать порядок в JSON" ToggleType="CheckBox" Click="FormatChanged"
+                      ToolTip.Tip="Вложенность, значения и повторы учитываются." />
+            <MenuItem x:Name="ArrayKeys" IsVisible="False" Header="Ключи массивов…" Click="EditArrayKeys" />
+          </MenuFlyout>
+        </Button.Flyout>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
+                Data="M3,6 H9 M13,6 H21 M3,12 H15 M19,12 H21 M3,18 H6 M10,18 H21 M9,4 V8 H13 V4 Z M15,10 V14 H19 V10 Z M6,16 V20 H10 V16 Z" />
+          <TextBlock x:Name="JsonOptionsCaption" Text="Настройки JSON" />
+        </StackPanel>
+      </Button>
+      <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+      <Button x:Name="PreviousDifference" Classes="tool diffAction" Content="↑" Click="MoveDifference"
+              AutomationProperties.Name="Предыдущая группа изменений" ToolTip.Tip="Предыдущая группа изменений (S)" />
+      <Button x:Name="NextDifference" Classes="tool diffAction" Content="↓" Click="MoveDifference"
+              AutomationProperties.Name="Следующая группа изменений" ToolTip.Tip="Следующая группа изменений (J)" />
+    </WrapPanel>
+    <TextBlock x:Name="SharedUrl" Grid.Row="1" Margin="7,0,7,5" IsVisible="False" Classes="muted" TextTrimming="CharacterEllipsis" />
+    <Grid Grid.Row="2" ColumnDefinitions="*,1,*,18" Background="{DynamicResource SurfaceAlt}">
+      <StackPanel x:Name="LeftPane">
+        <DockPanel Margin="6,2">
+          <Button x:Name="LeftSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
+                  AutomationProperties.Name="Поиск слева">
+            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
+                  Data="M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 M14.8,14.8 L21,21" />
+          </Button>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="LeftDetails" Text="Слева" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="LeftUrl" IsVisible="False" Classes="muted" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </DockPanel>
+      </StackPanel>
+      <Border Grid.Column="1" Background="{DynamicResource Line}" />
+      <StackPanel Grid.Column="2" x:Name="RightPane">
+        <DockPanel Margin="6,2">
+          <Button x:Name="RightSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
+                  AutomationProperties.Name="Поиск справа">
+            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
+                  Data="M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 M14.8,14.8 L21,21" />
+          </Button>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="RightDetails" Text="Справа" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="RightUrl" IsVisible="False" Classes="muted" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </DockPanel>
+      </StackPanel>
+    </Grid>
+    <Grid Grid.Row="3" ColumnDefinitions="*,1,*,18">
+      <local:DiffText x:Name="LeftEditor" AutomationProperties.Name="Текст слева" VerticalScrollBarVisibility="Hidden" />
+      <Border Grid.Column="1" Background="{DynamicResource Line}" />
+      <local:DiffText x:Name="RightEditor" Grid.Column="2" RightSide="True" AutomationProperties.Name="Текст справа"
+                      VerticalScrollBarVisibility="Visible" />
+      <local:DiffOverview x:Name="Overview" Grid.Column="3" Margin="3,0,0,0" Cursor="Hand" Focusable="True"
+                          AutomationProperties.Name="Карта изменений" ToolTip.Tip="Нажмите на отметку, чтобы перейти к отличию." />
+    </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

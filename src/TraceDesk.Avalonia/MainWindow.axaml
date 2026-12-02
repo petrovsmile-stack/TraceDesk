@@ -7,7 +7,7 @@
   <Window.Resources>
     <local:JournalFormat x:Key="JournalFormat" />
   </Window.Resources>
-  <Grid RowDefinitions="Auto,*,Auto">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
     <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
       <Menu MinHeight="31" Background="Transparent" Foreground="{DynamicResource Ink}">
         <MenuItem Header="_Файл">
@@ -23,6 +23,7 @@
         </MenuItem>
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Скопировать URL выбранного запроса" Click="CopySelectedUrl" />
+          <MenuItem Header="Сравнение запросов" Click="OpenComparison" />
         </MenuItem>
         <MenuItem Header="_Настройки">
           <MenuItem Header="Порт прослушивания…" Click="EditPort" />
@@ -36,7 +37,16 @@
       </Menu>
     </Border>
 
-    <Grid Grid.Row="1" ColumnDefinitions="190,4,*">
+    <Border Grid.Row="1" x:Name="WorkspaceTabs" IsVisible="False" Background="{DynamicResource Canvas}"
+            BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="5,3">
+      <StackPanel Orientation="Horizontal" Spacing="4">
+        <Button x:Name="JournalTab" Classes="tool workspaceTab" Content="TraceDesk" Click="ShowJournalWorkspace" />
+        <Button x:Name="ComparisonTab" Classes="tool workspaceTab" Content="Сравнение запросов" Click="OpenComparison" />
+        <Button Classes="tool workspaceTab" Content="×" Click="CloseComparison"
+                ToolTip.Tip="Закрыть сравнение" AutomationProperties.Name="Закрыть сравнение" />
+      </StackPanel>
+    </Border>
+    <Grid Grid.Row="2" x:Name="JournalWorkspace" ColumnDefinitions="190,4,*">
       <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Side}">
         <Grid Margin="10,8,7,5" ColumnDefinitions="*,Auto">
           <TextBlock x:Name="HostHeading" Text="Хосты" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
@@ -185,7 +195,8 @@
       </Grid>
     </Grid>
 
-    <Border Grid.Row="2" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+    <ContentControl Grid.Row="2" x:Name="ComparisonWorkspace" IsVisible="False" />
+    <Border Grid.Row="3" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
             BorderThickness="0,1,0,0" Padding="9,2">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="6">

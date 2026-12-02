@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
-namespace TraceDesk.Desktop;
+namespace TraceDesk.Core;
 
 internal static partial class JsonComparison
 {

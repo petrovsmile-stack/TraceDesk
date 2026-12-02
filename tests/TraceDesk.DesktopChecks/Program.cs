@@ -727,7 +727,7 @@ internal static partial class Program
         var copyEditor = new DiffText();
         copyEditor.SetRows([new(1, "old", 1, "new"), new(null, null, 2, "inserted"),
             new(null, null, null, null) { FoldStart = 2, FoldCount = 3 }, new(5, "", 6, ""),
-            new(6, "tail", 7, "tail")], new Dictionary<ComparedLine, JsonTextView.TokenSpan[]>());
+            new(6, "tail", 7, "tail")], new Dictionary<ComparedLine, ComparisonSyntax.Token[]>());
         copyEditor.Select(1, copyEditor.Document.TextLength - 3);
         CheckThat(copyEditor.SelectedComparedText() == string.Join(Environment.NewLine, "ld", "", "ta"),
             "при копировании зазоры и подписи свёртки пропускаются, исходные пустые строки остаются");

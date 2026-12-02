@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace TraceDesk.Desktop;
+namespace TraceDesk.Core;
 
 internal sealed record JsonArrayLocation(string Path, int? LeftCount, int? RightCount);
 internal sealed record JsonKeyCheck(int Missing, int Duplicates, int Common)

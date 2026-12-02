@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace TraceDesk.Desktop;
+namespace TraceDesk.Core;
 
 internal static partial class JsonComparison
 {
@@ -131,7 +131,7 @@ internal static partial class JsonComparison
         }
 
         private static string DisplayKeyPart(string part) => part.StartsWith('"')
-            ? JsonSerializer.Serialize(JsonSerializer.Deserialize<string>(part), Ui.Pretty)
+            ? JsonSerializer.Serialize(JsonSerializer.Deserialize<string>(part), ExchangeDiff.Pretty)
             : part;
 
         private Dictionary<string, JsonElement>? Index(JsonElement array, string[][] fields)
@@ -168,7 +168,7 @@ internal static partial class JsonComparison
             string Render(JsonElement? value)
             {
                 if (value == null) return "";
-                var json = Ui.FormatJson(Serialize(value.Value, token));
+                var json = ExchangeDiff.FormatJson(Serialize(value.Value, token));
                 return prefix + json.ReplaceLineEndings("\n").Replace("\n", "\n" + indent, StringComparison.Ordinal);
             }
             rows.AddRange(LineComparison.Align(Render(left), Render(right), token));

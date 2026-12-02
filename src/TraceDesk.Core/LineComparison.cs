@@ -1,4 +1,4 @@
-namespace TraceDesk.Desktop;
+namespace TraceDesk.Core;
 
 internal sealed record ComparedLine(int? LeftNumber, string? LeftText, int? RightNumber, string? RightText, bool? Difference = null)
 {

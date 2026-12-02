@@ -68,7 +68,7 @@ public sealed class JournalFormat : IValueConverter
         _ => (bytes / 1_000_000m).ToString("0.##", Russian) + " МБ"
     };
 
-    private static string FormatDuration(long duration)
+    internal static string FormatDuration(long duration)
     {
         if (duration < 0) return "—";
         if (duration < 1000) return $"{duration} мс";
