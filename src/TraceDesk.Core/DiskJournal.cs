@@ -19,10 +19,10 @@ internal sealed class DiskJournal : IDisposable
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
         string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null);
     private sealed record Payload(JournalPacketData Request, JournalPacketData Response, string? Head,
-        long RawLength, string? RawType, byte[]? SeparateRawBody)
+        long RawLength, string? RawType, byte[]? SeparateRawBody, bool RawKeepAlive = false)
     {
         public IncomingHttpRequest? Incoming() => Head == null ? null :
-            new(Head, SeparateRawBody ?? Request.Body, RawLength, RawType ?? "");
+            new(Head, SeparateRawBody ?? Request.Body, RawLength, RawType ?? "", RawKeepAlive);
     }
     private sealed record Annotations(string Comment, string Color);
     private readonly JournalDatabase db;
@@ -139,7 +139,7 @@ internal sealed class DiskJournal : IDisposable
             row.RequestBytes > 0 && row.Query.Length == 0 ? Exchange.PreviewBody(row.Request.Body) : null);
         var payload = new Payload(new(row.Request.Headers,row.Request.Body), new(row.Response.Headers,row.Response.Body),
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
-            raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null);
+            raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);
         var snapshot = row.Socket?.ReadSince(-1);
         db.Execute("INSERT INTO entries(id,meta,total,socket_bytes) VALUES (?,?,?,?)", row.Id,
             JsonSerializer.SerializeToUtf8Bytes(meta), snapshot?.Total ?? 0, row.Socket?.Bytes ?? 0);

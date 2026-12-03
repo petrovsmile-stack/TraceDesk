@@ -171,8 +171,9 @@ internal static class TransportChecks
                 var plainReply = await new StreamReader(stream).ReadToEndAsync(token);
                 Check(plainReply.Contains("200 OK") && plainReply.EndsWith("abc"), "chunked HTTP body");
             }
-            var inspected = await ViaConnect(proxy.Port, originPort, clientCA.Root, token);
-            Check(inspected.EndsWith("local-origin") && captured == 2, "selected-host inspected HTTPS reaches trusted local TLS origin");
+            var inspected = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, reuseConnection: true);
+            Check(inspected.EndsWith("local-origin") && captured == 3, "two inspected HTTPS requests reach the origin through the same tunnel");
+            Console.WriteLine("PASS inspected HTTPS reuses one TLS connection and honors Connection: close");
             var seen=new System.Collections.Concurrent.ConcurrentQueue<string>();
             int opened = 0;
             proxy.SocketOpened += (request, response, _) =>
@@ -212,7 +213,7 @@ internal static class TransportChecks
             Console.WriteLine("PASS proxy WSS: both live JSON directions on an external hostname without a preview header");
             inspect = false;
             var opaque = await ViaConnect(proxy.Port, originPort, originCA.Root, token);
-            Check(opaque.EndsWith("local-origin") && captured == 2, "opaque CONNECT keeps origin identity and body private");
+            Check(opaque.EndsWith("local-origin") && captured == 3, "opaque CONNECT keeps origin identity and body private");
             var tunnel = await tunneled.Task.WaitAsync(token);
             Check(tunnel.Host == "localhost" && tunnel.Port == originPort, "opaque tunnel metadata");
 
@@ -315,7 +316,8 @@ internal static class TransportChecks
         return policy;
     }
 
-    private static async Task<string> ViaConnect(int proxyPort, int originPort, X509Certificate2 root, CancellationToken token,bool webSocket=false, string host="localhost", string path="/socket", string message="ok")
+    private static async Task<string> ViaConnect(int proxyPort, int originPort, X509Certificate2 root, CancellationToken token,
+        bool webSocket = false, string host = "localhost", string path = "/socket", string message = "ok", bool reuseConnection = false)
     {
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, proxyPort, token);
@@ -342,8 +344,27 @@ internal static class TransportChecks
             await wire.ReadExactlyAsync(reply, token);
             return Encoding.UTF8.GetString([reply[2], .. reply.AsSpan(5)]);
         }
-        await tls.WriteAsync(Encoding.ASCII.GetBytes($"GET / HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"), token);
-        return await new StreamReader(tls, leaveOpen: true).ReadToEndAsync(token);
+        string closeRequest = $"GET / HTTP/1.1\r\nHost: {authority}\r\nConnection: keep-alive, CLOSE\r\n\r\n";
+        if (!reuseConnection)
+        {
+            await tls.WriteAsync(Encoding.ASCII.GetBytes(closeRequest), token);
+            return await new StreamReader(tls, leaveOpen: true).ReadToEndAsync(token);
+        }
+
+        string firstRequest = $"GET / HTTP/1.1\r\nHost: {authority}\r\n\r\n";
+        await tls.WriteAsync(Encoding.ASCII.GetBytes(firstRequest + closeRequest), token);
+        var responseWire = new TransportWire(tls);
+        Check((await responseWire.Line(token)).Contains("200 OK"), "first response on the inspected TLS connection");
+        var firstHeaders = await responseWire.Headers(token);
+        Check(TransportWire.Values(firstHeaders, "Connection").Length == 0 &&
+            TransportWire.Values(firstHeaders, "Content-Length").SequenceEqual(["12"]), "first response allows reuse and has a framed body");
+        var firstBody = new byte[12];
+        await responseWire.ReadExactlyAsync(firstBody, token);
+        Check(Encoding.ASCII.GetString(firstBody) == "local-origin", "first response body ends before the next response");
+        Check((await responseWire.Line(token)).Contains("200 OK"), "second response on the same inspected TLS connection");
+        var lastHeaders = await responseWire.Headers(token);
+        Check(TransportWire.Values(lastHeaders, "Connection").SequenceEqual(["close"]), "explicit close is honored");
+        return await new StreamReader(responseWire, leaveOpen: true).ReadToEndAsync(token);
     }
 
     private static void Check(bool ok, string feature)

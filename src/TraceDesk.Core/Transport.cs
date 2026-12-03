@@ -21,7 +21,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private readonly HttpClient upstream;
     private readonly TimeSpan responseTimeout;
     private readonly ConcurrentDictionary<long, Task> clients = new();
-    private readonly Dictionary<TcpClient, string> opaqueTunnels = new();
+    private readonly Dictionary<TcpClient, (string Host, bool Inspected)> tunnels = new();
     private readonly object tunnelGate = new();
     private long sequence;
     private CancellationTokenSource? lifetime;
@@ -107,7 +107,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 await ServeMessage(client, wire, null, null, stop).ConfigureAwait(false);
             }
             catch (Exception) { /* Client sockets can close at any point, including during TLS negotiation. */ }
-            finally { lock (tunnelGate) opaqueTunnels.Remove(client); }
+            finally { lock (tunnelGate) tunnels.Remove(client); }
         }
     }
 
@@ -115,31 +115,36 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     {
         lock (tunnelGate)
         {
-            if (inspectHost(host)) return true;
-            opaqueTunnels.Add(client, host);
-            return false;
+            bool inspected = inspectHost(host);
+            tunnels.Add(client, (host, inspected));
+            return inspected;
         }
     }
 
     internal void RefreshHostPolicy()
     {
-        // An opaque CONNECT may carry many browser requests on the same TLS connection.
-        // It must be registered atomically with the decision to pass it through.
+        // A CONNECT can serve several requests. Reopen it if the host's inspection mode changes.
         TcpClient[] stale;
         lock (tunnelGate)
-            stale = opaqueTunnels.Where(tunnel => inspectHost(tunnel.Value)).Select(tunnel => tunnel.Key).ToArray();
+            stale = tunnels.Where(tunnel => inspectHost(tunnel.Value.Host) != tunnel.Value.Inspected)
+                .Select(tunnel => tunnel.Key).ToArray();
 
         foreach (var client in stale) client.Dispose();
     }
 
-    private async Task ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer, string? application, CancellationToken token)
+    private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer, string? application, CancellationToken token)
     {
         bool committed = false;
         try
         {
             using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             readDeadline.CancelAfter(TimeSpan.FromSeconds(30));
-            var requestLine = await wire.Line(readDeadline.Token);
+            string requestLine;
+            try { requestLine = await wire.Line(readDeadline.Token); }
+            catch (OperationCanceledException) when (tlsPeer is not null && readDeadline.IsCancellationRequested)
+            {
+                return false;
+            }
             var words = requestLine.Split(' ');
             if (words.Length != 3 || !TransportWire.IsToken(words[0]) || words[2] is not ("HTTP/1.0" or "HTTP/1.1"))
                 throw new InvalidDataException("Требуется запрос HTTP/1.1.");
@@ -165,8 +170,9 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                         ApplicationProtocols = [SslApplicationProtocol.Http11],
                         EnabledSslProtocols = SslProtocols.None
                     }, readDeadline.Token);
-                    await ServeMessage(client, new TransportWire(secured), peer, application, token);
-                    return;
+                    var tlsWire = new TransportWire(secured);
+                    while (await ServeMessage(client, tlsWire, peer, application, token)) { }
+                    return false;
                 }
                 using var remote = new TcpClient();
                 await remote.ConnectAsync(peer.IdnHost.Trim('[', ']'), peer.Port, readDeadline.Token);
@@ -176,31 +182,37 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 var finish = beginTunnel(peer.IdnHost, peer.Port, application);
                 try { await Tunnel(wire, remote, token); }
                 finally { finish(elapsed.ElapsedMilliseconds); }
-                return;
+                return false;
             }
 
             var url = ResolveUrl(words[1], headers, tlsPeer);
             RejectListener(url);
             if(tlsPeer != null && words[0]=="GET" && TransportWire.Values(headers,"Upgrade").Any(v=>v.Equals("websocket",StringComparison.OrdinalIgnoreCase)))
             {
-                await WebSocketUpgrade(wire,url,headers,application,()=>committed=true,token);return;
+                await WebSocketUpgrade(wire,url,headers,application,()=>committed=true,token);
+                return false;
             }
             if (TransportWire.Values(headers, "Expect").Any(v => v.Equals("100-continue", StringComparison.OrdinalIgnoreCase)))
                 await wire.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), token);
             readDeadline.CancelAfter(TimeSpan.FromMinutes(5));
             var body = await wire.ReadBody(headers, readDeadline.Token);
             var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = application };
+            bool keepAlive = tlsPeer is not null && words[2] == "HTTP/1.1" &&
+                !TransportWire.Values(headers, "Connection").Any(value => value.Split(',')
+                    .Any(option => option.Trim().Equals("close", StringComparison.OrdinalIgnoreCase)));
             request.Incoming = new IncomingHttpRequest(originalHead.ToString(), body, body.LongLength,
-                TransportWire.Values(headers, "Content-Type").FirstOrDefault() ?? "");
+                TransportWire.Values(headers, "Content-Type").FirstOrDefault() ?? "", keepAlive);
             var response = await handle(request, token);
             committed = true;
-            await SendResponse(wire, response, request.Method, token);
+            await SendResponse(wire, response, request.Method, token, keepAlive);
+            return keepAlive;
         }
         catch (Exception e) when (!committed && !token.IsCancellationRequested && e is not EndOfStreamException)
         {
             int status = e is InvalidDataException or UriFormatException ? 400 : 502;
             var error = new Packet { Status = status, Body = Encoding.UTF8.GetBytes(e.Message), Headers = [new("Content-Type", "text/plain; charset=utf-8")] };
             await SendResponse(wire, error, "GET", token);
+            return false;
         }
     }
 
@@ -328,7 +340,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     public static bool ResponseHasBody(string method, int status) => method != "HEAD" && status is not (204 or 205 or 304);
 
-    public static string ClientResponseHead(Packet response, string method, long bodyLength)
+    public static string ClientResponseHead(Packet response, string method, long bodyLength, bool keepAlive = false)
     {
         int status = response.Status;
         var text = new StringBuilder($"HTTP/1.1 {status} {(HttpStatusCode)status}\r\n");
@@ -346,15 +358,16 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             if (long.TryParse(originalLength, NumberStyles.None, CultureInfo.InvariantCulture, out long length))
                 text.Append("Content-Length: ").Append(length).Append("\r\n");
         }
-        text.Append("Connection: close\r\n\r\n");
+        if (!keepAlive) text.Append("Connection: close\r\n");
+        text.Append("\r\n");
         return text.ToString();
     }
 
-    private static async Task SendResponse(Stream stream, Packet response, string method, CancellationToken token)
+    private static async Task SendResponse(Stream stream, Packet response, string method, CancellationToken token, bool keepAlive = false)
     {
         if (response.Status is < 200 or > 599) throw new InvalidDataException("Недопустимый статус ответа.");
         foreach (var h in response.Headers) TransportWire.ValidateHeader(h);
-        var head = ClientResponseHead(response, method, response.Body.LongLength);
+        var head = ClientResponseHead(response, method, response.Body.LongLength, keepAlive);
         await stream.WriteAsync(Encoding.Latin1.GetBytes(head), token);
         if (ResponseHasBody(method, response.Status)) await stream.WriteAsync(response.Body, token);
         await stream.FlushAsync(token);
