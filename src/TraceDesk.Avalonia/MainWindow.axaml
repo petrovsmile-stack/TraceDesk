@@ -19,9 +19,12 @@
         <MenuItem Header="_Вид">
           <MenuItem x:Name="ThemeMenu" Header="Тема оформления" />
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" Click="ToggleLayout" />
+        <MenuItem Header="Настроить столбцы…" Click="EditJournalColumns" />
+        <MenuItem Header="Фильтры журнала…" Click="EditAdvancedFilters" />
           <MenuItem x:Name="WrapMenu" Header="Перенос строк" ToggleType="CheckBox" Click="ToggleWrap" />
         </MenuItem>
         <MenuItem Header="_Инструменты">
+        <MenuItem Header="Новый запрос" Click="NewRequest" />
           <MenuItem Header="Скопировать URL выбранного запроса" Click="CopySelectedUrl" />
           <MenuItem Header="Сравнение запросов" Click="OpenComparison" />
           <Separator />
@@ -29,9 +32,15 @@
           <MenuItem Header="Локальная подмена" Click="OpenMaps" />
           <MenuItem Header="Скрипты" Click="OpenScripts" />
           <MenuItem Header="Очередь пауз" Click="OpenPauseQueue" />
+        <Separator />
+        <MenuItem Header="Заданные алиасы" Click="ShowSavedAliases" />
+        <MenuItem Header="Правила алиасов…" Click="EditAliasRules" />
         </MenuItem>
         <MenuItem Header="_Настройки">
-          <MenuItem Header="Порт прослушивания…" Click="EditPort" />
+        <MenuItem Header="Общие…" Click="EditGeneralSettings" />
+        <MenuItem Header="Цвета длительности…" Click="EditDurationSettings" />
+        <MenuItem Header="Горячие клавиши…" Click="EditShortcuts" />
+        <MenuItem Header="Хосты для журнала…" Click="EditJournalHosts" />
           <Separator />
           <MenuItem Header="Список HTTPS-хостов…" Click="EditHttpsHosts" />
           <MenuItem Header="Сертификат HTTPS…" Click="OpenHttpsCertificates" />
@@ -40,6 +49,8 @@
         </MenuItem>
         <MenuItem Header="_Справка">
           <MenuItem Header="Как начать захват" Click="ShowCaptureHelp" />
+        <MenuItem Header="Справка TraceDesk" Click="ShowFullHelp" InputGesture="F1" />
+        <MenuItem Header="Знакомство с TraceDesk…" Click="OpenTour" />
         </MenuItem>
       </Menu>
     </Border>
@@ -78,7 +89,7 @@
 
       <Grid Grid.Column="2" RowDefinitions="44,*">
         <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-          <Grid Margin="8,4" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="7" VerticalAlignment="Center">
+          <Grid Margin="8,4" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="7" VerticalAlignment="Center">
             <Button x:Name="CaptureButton" Classes="tool primary" Click="ToggleCapture">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <Path x:Name="CaptureIcon" Width="12" Height="12" Stretch="Uniform" StrokeThickness="1.5"
@@ -95,8 +106,12 @@
             </Button>
             <TextBox Grid.Column="3" x:Name="UrlSearch" Classes="input" Watermark="Поиск по URL"
                      TextChanged="UrlSearchChanged" />
-            <Button Grid.Column="4" Classes="tool" Content="×" Click="ClearUrlSearch" ToolTip.Tip="Очистить поиск по URL"
-                    AutomationProperties.Name="Очистить поиск по URL" />
+            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="3">
+              <Button Classes="tool" Content="×" Click="ClearUrlSearch" ToolTip.Tip="Очистить поиск по URL"
+                      AutomationProperties.Name="Очистить поиск по URL" />
+              <Button x:Name="UrlHistoryButton" Classes="tool" Content="⌄" Click="OpenUrlHistory"
+                      ToolTip.Tip="История поиска по URL" AutomationProperties.Name="История поиска по URL" />
+            </StackPanel>
             <Button Grid.Column="5" x:Name="FilterButton" Classes="tool" Content="Фильтры…" AutomationProperties.Name="Фильтры журнала">
               <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedRight">
@@ -105,12 +120,17 @@
                     <ComboBox x:Name="MethodFilter" SelectionChanged="SimpleFilterChanged" HorizontalAlignment="Stretch" />
                     <TextBlock Text="Статус" Classes="muted" />
                     <ComboBox x:Name="StatusFilter" SelectionChanged="SimpleFilterChanged" HorizontalAlignment="Stretch" />
+                    <Button Content="Условия и наборы…" Classes="tool" Click="EditAdvancedFilters" />
                     <Button Content="Сбросить" Classes="tool" Click="ClearSimpleFilters" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <Button Grid.Column="6" x:Name="LayoutButton" Classes="tool" Click="ToggleLayout">
+            <Button Grid.Column="6" x:Name="FilterSetsButton" Classes="tool" Content="⌄" Click="OpenFilterSets"
+                    AutomationProperties.Name="Наборы фильтров" ToolTip.Tip="Наборы фильтров" />
+            <Button Grid.Column="7" Classes="tool" Content="⊘" Click="ClearSimpleFilters"
+                    AutomationProperties.Name="Очистить фильтры" ToolTip.Tip="Очистить фильтры" />
+            <Button Grid.Column="8" x:Name="LayoutButton" Classes="tool" Click="ToggleLayout">
               <Path x:Name="LayoutIcon" Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource Ink}" />
             </Button>
           </Grid>
@@ -123,7 +143,7 @@
                       HorizontalGridLinesBrush="{DynamicResource Line}" BorderThickness="0"
                       HorizontalScrollBarVisibility="Auto"
                       SelectionChanged="JournalSelectionChanged" SelectionMode="Extended"
-                      CanUserResizeColumns="True" CanUserSortColumns="True">
+                      CanUserResizeColumns="True" CanUserReorderColumns="True" CanUserSortColumns="True">
               <DataGrid.Columns>
                 <DataGridTextColumn Header="Время" Binding="{ReflectionBinding Started, Converter={StaticResource JournalFormat}, ConverterParameter=Time}"
                                     SortMemberPath="Started" Width="112" MinWidth="98" />
@@ -150,8 +170,15 @@
                 <DataGridTemplateColumn Header="Алиас" SortMemberPath="Alias" Width="175" MinWidth="102">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
-                      <TextBlock Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Alias}"
-                                 ToolTip.Tip="{Binding Path}" />
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                        <Path Width="11" Height="11" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource Ink}"
+                              Data="M8,3 H16 M9,3 V10 L6,13 V15 H18 V13 L15,10 V3 M12,15 V22"
+                              VerticalAlignment="Center" IsVisible="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Pinned}"
+                              ToolTip.Tip="Запрос закреплён" />
+                        <TextBlock Grid.Column="1" Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Alias}"
+                                   Foreground="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=EndpointColor}"
+                                   ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                      </Grid>
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -162,7 +189,7 @@
                     <DataTemplate x:DataType="core:Exchange">
                       <StackPanel Orientation="Horizontal" Margin="6,0" ToolTip.Tip="{Binding DurationMs, StringFormat='{}{0} мс'}">
                         <Ellipse Width="8" Height="8" VerticalAlignment="Center"
-                                 Fill="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}" />
+                                 Fill="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}" />
                         <TextBlock Text="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}" />
                       </StackPanel>
                     </DataTemplate>
@@ -173,6 +200,34 @@
                     <DataTemplate x:DataType="core:Exchange">
                       <TextBlock Text="{Binding ResponseBytes, Converter={StaticResource JournalFormat}, ConverterParameter=Size}"
                                  ToolTip.Tip="{Binding ResponseBytes, StringFormat='{}{0:N0} Б'}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="№" IsVisible="False" Binding="{ReflectionBinding Id}" Width="65" />
+                <DataGridTemplateColumn Header="URL" IsVisible="False" SortMemberPath="Request.Url" Width="250">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding Request.Url}" Foreground="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=EndpointColor}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Путь" IsVisible="False" SortMemberPath="Path" Width="160">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding Path}" Foreground="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=EndpointColor}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="TLS" IsVisible="False" Binding="{ReflectionBinding Encrypted, Converter={StaticResource JournalFormat}, ConverterParameter=Tls}"
+                                    SortMemberPath="Encrypted" Width="66" />
+                <DataGridTextColumn Header="Приложение" IsVisible="False" Binding="{ReflectionBinding ClientApplication}" Width="140" />
+                <DataGridTextColumn Header="Примечание" IsVisible="False" Binding="{ReflectionBinding Note}" Width="160" />
+                <DataGridTextColumn Header="Комментарий" IsVisible="False" Binding="{ReflectionBinding Comment}" Width="150" />
+                <DataGridTemplateColumn Header="Размер запроса" IsVisible="False" SortMemberPath="RequestBytes" Width="118" MinWidth="70">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding RequestBytes, Converter={StaticResource JournalFormat}, ConverterParameter=Size}"
+                                 ToolTip.Tip="{Binding RequestBytes, StringFormat='{}{0:N0} Б'}" />
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

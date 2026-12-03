@@ -9,8 +9,10 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class App : Application
 {
-    internal static string DataDirectory { get; } = Path.Combine(
+    internal static string ProfileDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk.Avalonia");
+    internal static string DataDirectory { get; private set; } = ProfileDirectory;
+    internal static string? ResourceWarning { get; private set; }
 
     internal static readonly (string Key, string Label, bool Dark)[] Themes =
     [
@@ -26,6 +28,8 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
+            ResourceWarning = warning;
             string themePath = Path.Combine(DataDirectory, "theme.txt");
             string theme = File.Exists(themePath)
                 ? File.ReadAllText(themePath).Trim()

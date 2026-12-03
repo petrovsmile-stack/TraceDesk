@@ -63,6 +63,8 @@ public sealed partial class PacketInspector : UserControl
         if (response)
         {
             Tabs.Items.Remove(ParametersTab);
+            QueryTab.IsVisible = true;
+            SetupJsonQueries();
             Tabs.SelectedIndex = 1;
         }
     }
@@ -81,6 +83,7 @@ public sealed partial class PacketInspector : UserControl
         TreeStatus.Text = "";
         treeNeedsRefresh = true;
         UpdatePreviews(exchange);
+        ResetJsonQueries(exchange);
         UpdateHeading();
         if (exchange is null)
         {
@@ -188,7 +191,7 @@ public sealed partial class PacketInspector : UserControl
 
     private void UpdateHeading()
     {
-        int extra = (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
+        int extra = (QueryTab.IsVisible ? 60 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
         Caption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
         TransformButton.IsVisible = jsonBody.HasValue && Bounds.Width >= (response ? 206 : 278) + extra;
     }

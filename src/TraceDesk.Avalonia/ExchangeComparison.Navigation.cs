@@ -280,9 +280,9 @@ public sealed partial class ExchangeComparison
             CloseSearch(search);
         else if (search.Strip.IsVisible && (e.Key == Key.F3 || (e.Key == Key.Enter && search.Input.IsFocused)))
             MoveSearch(search, e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
-        else if ((e.Key is Key.S or Key.J) && e.KeyModifiers == KeyModifiers.None &&
+        else if ((owner?.Shortcut(e, "previous") == true || owner?.Shortcut(e, "next") == true) &&
                  Overview.HasChanges && !Side.IsDropDownOpen && !Section.IsDropDownOpen && !visuals.Any(item => item is TextBox))
-            Overview.MoveGroup(e.Key == Key.S ? -1 : 1);
+            Overview.MoveGroup(owner?.Shortcut(e, "previous") == true ? -1 : 1);
         else return;
         e.Handled = true;
     }

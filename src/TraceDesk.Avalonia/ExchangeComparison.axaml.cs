@@ -95,8 +95,15 @@ public sealed partial class ExchangeComparison : UserControl
         retainedDetails.Clear();
     }
 
-    internal void UpdatePalette()
+    internal void UpdatePalette(bool refreshCandidates = false)
     {
+        if (refreshCandidates)
+        {
+            var selection = Candidates.SelectedItem;
+            Candidates.ItemsSource = null;
+            Candidates.ItemsSource = candidates;
+            if (selection != null) Candidates.SelectedItem = selection;
+        }
         LeftEditor.UpdatePalette();
         RightEditor.UpdatePalette();
         Overview.InvalidateVisual();

@@ -14,6 +14,7 @@
           <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
         </Panel>
       </TabItem>
+      <TabItem x:Name="QueryTab" Header="Поиск" IsVisible="False" />
       <TabItem x:Name="SocketTab" Header="WebSocket" IsVisible="False">
         <Grid RowDefinitions="Auto,2*,4,*" Background="{DynamicResource Surface}">
           <DockPanel Margin="7,4">

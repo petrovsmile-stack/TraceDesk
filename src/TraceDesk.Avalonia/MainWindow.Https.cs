@@ -62,9 +62,17 @@ public sealed partial class MainWindow
     private ContextMenu CreateHttpsHostMenu(string host)
     {
         var command = new MenuItem();
-        var menu = new ContextMenu { ItemsSource = new[] { command } };
+        var pin = Command("Закрепить хост", () => { TogglePinnedHost(host); return Task.CompletedTask; });
+        var include = Command("Включить хост в журнал", () => { MarkJournalHost(host, true); return Task.CompletedTask; });
+        var exclude = Command("Исключить хост из журнала", () => { MarkJournalHost(host, false); return Task.CompletedTask; });
+        var menu = new ContextMenu { ItemsSource = new[] { pin, include, exclude, command } };
         menu.Opening += (_, _) =>
         {
+            pin.Header = journalConfig.PinnedHosts.Contains(host, StringComparer.OrdinalIgnoreCase) ? "Открепить хост" : "Закрепить хост";
+            include.Header = journalConfig.IncludeHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
+                ? "Убрать хост из списка включения" : "Включить хост в журнал";
+            exclude.Header = journalConfig.ExcludeHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
+                ? "Убрать хост из списка исключения" : "Исключить хост из журнала";
             command.Header = session.InspectHosts.Contains(host)
                 ? "Выключить просмотр HTTPS для хоста"
                 : "Включить просмотр HTTPS для хоста";

@@ -10,13 +10,7 @@ namespace TraceDesk.Avalonia;
 public sealed class JournalFormat : IValueConverter
 {
     private static readonly CultureInfo Russian = CultureInfo.GetCultureInfo("ru-RU");
-    private static readonly IBrush blue = Brush.Parse("#58BFF3");
-    private static readonly IBrush paleGreen = Brush.Parse("#A8DF81");
-    private static readonly IBrush green = Brush.Parse("#39A766");
-    private static readonly IBrush orange = Brush.Parse("#F59A35");
-    private static readonly IBrush red = Brush.Parse("#EA5056");
-    private static readonly IBrush maroon = Brush.Parse("#901D46");
-    private static readonly IBrush gray = Brush.Parse("#9099A4");
+    internal static JournalDurationPalette DurationPalette { get; set; } = new(JournalDurationPalette.Defaults);
     private static readonly IBrush successBackground = Brush.Parse("#2839A766");
     private static readonly IBrush redirectBackground = Brush.Parse("#2858BFF3");
     private static readonly IBrush failureBackground = Brush.Parse("#28EA5056");
@@ -34,6 +28,7 @@ public sealed class JournalFormat : IValueConverter
         ("Time", DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
         ("Duration", long duration) => FormatDuration(duration),
         ("Size", long bytes) => FormatBytes(bytes),
+        ("Tls", bool encrypted) => encrypted ? "TLS" : "—",
         ("Alias", Exchange entry) => string.IsNullOrEmpty(entry.Alias) ? entry.Path : entry.Alias,
         ("MethodBrush", "GET") => IsDark ? successDark : successLight,
         ("MethodBrush", "POST") => IsDark ? blueDark : blueLight,
@@ -52,11 +47,10 @@ public sealed class JournalFormat : IValueConverter
             4 or 5 => failureBackground,
             _ => Brushes.Transparent
         },
-        ("DurationBrush", long duration) => duration switch
-        {
-            < 0 => gray, < 80 => blue, < 150 => paleGreen, < 300 => green,
-            < 1000 => orange, < 2000 => red, _ => maroon
-        },
+        ("DurationBrush", Exchange entry) => DurationPalette.Indicator(entry),
+        ("EndpointColor", Exchange entry) => entry.EndpointColor.Length == 7 && Color.TryParse(entry.EndpointColor, out var color)
+            ? new SolidColorBrush(color) : Ink,
+        ("Pinned", Exchange entry) => entry.Pinned,
         _ => null
     };
 

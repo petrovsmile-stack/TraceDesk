@@ -64,7 +64,7 @@ public sealed class WindowsProxy
         }
     }
 
-    private sealed class WinInetSettings : IUserProxySettings
+    internal sealed class WinInetSettings : IUserProxySettings
     {
         [StructLayout(LayoutKind.Sequential)]
         private struct Option { public int Id; public OptionValue Value; }

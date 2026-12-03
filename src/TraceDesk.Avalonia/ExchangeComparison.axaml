@@ -68,7 +68,7 @@
             <DataTemplate x:DataType="local:ComparisonCandidate">
               <StackPanel Orientation="Horizontal" Margin="7,0">
                 <Ellipse Width="8" Height="8" VerticalAlignment="Center"
-                         Fill="{Binding Exchange.DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}" />
+                         Fill="{Binding Exchange, Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}" />
                 <TextBlock Text="{Binding Exchange.DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}" />
               </StackPanel>
             </DataTemplate>

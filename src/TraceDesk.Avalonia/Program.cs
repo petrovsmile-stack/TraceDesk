@@ -10,7 +10,8 @@ internal static class Program
     {
         if (args.Contains("--mcp", StringComparer.Ordinal))
         {
-            JournalMcp.RunStdio(JournalMcp.AvaloniaPipeName(App.DataDirectory)).GetAwaiter().GetResult();
+            var directory = AvaloniaResourceLocation.Resolve(App.ProfileDirectory, apply: false, out _);
+            JournalMcp.RunStdio(JournalMcp.AvaloniaPipeName(directory)).GetAwaiter().GetResult();
             return;
         }
         AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);

@@ -58,6 +58,7 @@ internal static class SystemProxyChecks
                 Require(connection.Restore() == ProxyRestoreResult.Restored, "finish a partial restore");
                 Require(SystemProxyConnection.Equal(platform.Read(Target.Id), initial), "finish with the original settings");
             }
+            CheckWindows(directory.FullName);
             Console.WriteLine("PASS system proxy: apply, disconnect, concurrent instance, crash recovery, external edits and partial writes.");
         }
         finally
@@ -65,6 +66,31 @@ internal static class SystemProxyChecks
             foreach (var file in directory.EnumerateFiles()) file.Delete();
             directory.Delete();
         }
+    }
+
+    private static void CheckWindows(string directory)
+    {
+        var original = new ProxyProfile(5, "old.example.test:3128", "<local>");
+        var settings = new WindowsSettings(original);
+        var backend = new WindowsSystemProxy(settings);
+        using var connection = new SystemProxyConnection(directory, backend);
+        var target = connection.Targets().Single();
+        connection.Enable(target, 9090);
+        Require(settings.Read() == new ProxyProfile(3, "127.0.0.1:9090", ""), "Windows adapter applies the current-user listener");
+        Require(connection.Restore() == ProxyRestoreResult.Restored && settings.Read() == original,
+            "Windows adapter restores flags, server and bypass");
+        connection.Enable(target, 9090);
+        var edited = new ProxyProfile(3, "edited.example.test:8888", "");
+        settings.Write(edited);
+        Require(connection.Restore() == ProxyRestoreResult.ChangedExternally && settings.Read() == edited,
+            "Windows adapter preserves a new proxy set outside TraceDesk");
+    }
+
+    private sealed class WindowsSettings(ProxyProfile initial) : IUserProxySettings
+    {
+        private ProxyProfile current = initial;
+        public ProxyProfile Read() => current;
+        public void Write(ProxyProfile state) => current = state;
     }
 
     private static void Fails<T>(Action action, string message) where T : Exception

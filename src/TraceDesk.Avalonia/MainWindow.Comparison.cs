@@ -13,13 +13,6 @@ public sealed partial class MainWindow
     internal ComparisonViewOptions ComparisonOptions { get; set; } = new();
     private string ArrayKeysFile => Path.Combine(directory, "comparison-array-keys.json");
 
-    private void CompareJournalKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.D || e.KeyModifiers != KeyModifiers.None || Journal.SelectedItems.Count == 0) return;
-        e.Handled = true;
-        CompareJournalSelection(fromShortcut: true);
-    }
-
     private void CompareJournalSelection(bool fromShortcut)
     {
         var selected = Journal.SelectedItems.OfType<Exchange>().ToHashSet();
@@ -36,7 +29,7 @@ public sealed partial class MainWindow
         }
         SetComparisonPage(page);
         ShowComparisonWorkspace(activate);
-        if (!activate) Feedback.Text = "Запрос добавлен в сравнение. Выберите ещё один запрос и нажмите D.";
+        if (!activate) Feedback.Text = $"Запрос добавлен в сравнение. Выберите ещё один запрос и нажмите {gestures["compare"]}.";
     }
 
     private void ComparePair(Exchange first, Exchange second)

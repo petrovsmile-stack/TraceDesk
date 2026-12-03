@@ -38,8 +38,13 @@ public sealed partial class MainWindow : Window
     private bool ready;
     private bool closing;
     private bool disposed;
+    private readonly bool productionProfile;
 
-    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.DataDirectory)) { }
+    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.ProfileDirectory))
+    {
+        productionProfile = true;
+        if (App.ResourceWarning is { } warning) Feedback.Text = warning;
+    }
 
     internal MainWindow(string dataDirectory, SystemProxyConnection? systemProxy)
     {
@@ -48,7 +53,15 @@ public sealed partial class MainWindow : Window
         this.systemProxy = systemProxy;
         using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon");
         if (icon != null && !OperatingSystem.IsMacOS()) Icon = new WindowIcon(icon);
+        bool newJournal = !File.Exists(Path.Combine(directory, "journal.sqlite"));
         session = new TraceSession(directory);
+        if (newJournal)
+            Run(() =>
+            {
+                string path = Path.Combine(directory, "journal-limits.json");
+                if (File.Exists(path) && JsonSerializer.Deserialize<JournalLimits>(File.ReadAllText(path)) is { } limits)
+                    session.ConfigureJournal(limits);
+            });
         session.JournalWriteFailed += OnJournalError;
         LoadPreferences();
 
@@ -69,11 +82,12 @@ public sealed partial class MainWindow : Window
         RequestInspector.Configure(false);
         ResponseInspector.Configure(true);
         Journal.ContextMenu = CreateJournalMenu();
+        StartJournalActions();
         StartRuleTools();
-        Journal.AddHandler(KeyDownEvent, CompareJournalKeyDown, RoutingStrategies.Tunnel);
-        MethodFilter.ItemsSource = new[] { "Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT" };
+        Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
+        MethodFilter.ItemsSource = new[] { "Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS" };
         StatusFilter.ItemsSource = new[] { "Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx" };
-        MethodFilter.SelectedIndex = StatusFilter.SelectedIndex = 0;
+        StartJournalConfiguration();
         AutoScroll.IsChecked = settings.AutoScroll;
         AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
         UpdateWrap();
@@ -141,6 +155,7 @@ public sealed partial class MainWindow : Window
             }
         }
         timer.Stop();
+        urlDebounce.Stop();
         StopRuleTools();
         foreach (var tab in workTabs.ToArray()) CloseWorkspace(tab.Page);
         Journal.ItemsSource = null;
@@ -237,6 +252,7 @@ public sealed partial class MainWindow : Window
         {
             if (entries.TryGetValue(item.Id, out var previous)) sourcesChanged |= TrackSource(previous, -1);
             entries[item.Id] = item;
+            ApplyAlias(item);
             sourcesChanged |= TrackSource(item, 1);
         }
 
@@ -254,7 +270,7 @@ public sealed partial class MainWindow : Window
                 InsertByTime(item);
             UpdateCounts();
         }
-        if (sourcesChanged) RefreshSources();
+        if (sourcesChanged || openedPaths.Count > 0) RefreshSources();
         if (AutoScroll.IsChecked == true && changes.Added.Length > 0 && visibleEntries.FirstOrDefault() is { } latest)
             Journal.ScrollIntoView(latest, null);
     }
@@ -286,12 +302,20 @@ public sealed partial class MainWindow : Window
         return previous == 0 || next == 0;
     }
 
-    private bool Matches(Exchange item) =>
-        (hosts.Count == 0 || hosts.Contains(item.Host)) &&
-        (applications.Count == 0 || applications.Contains(item.ClientApplication ?? UnknownApplication)) &&
-        (MethodFilter.SelectedIndex <= 0 || Equals(MethodFilter.SelectedItem, item.Request.Method)) &&
-        (StatusFilter.SelectedIndex <= 0 || StatusFilter.SelectedIndex == item.StatusClass) &&
-        (string.IsNullOrWhiteSpace(UrlSearch.Text) || item.UrlContains(UrlSearch.Text.Trim()));
+    private bool Matches(Exchange item)
+    {
+        try
+        {
+            return MatchesHost(item) &&
+                (applications.Count == 0 || applications.Contains(item.ClientApplication ?? UnknownApplication)) &&
+                (MethodFilter.SelectedIndex <= 0 || Equals(MethodFilter.SelectedItem, item.Request.Method) ||
+                    Equals(MethodFilter.SelectedItem, "WSS") && item.Socket != null) &&
+                (StatusFilter.SelectedIndex <= 0 || StatusFilter.SelectedIndex == item.StatusClass) &&
+                (string.IsNullOrWhiteSpace(UrlSearch.Text) || item.UrlContains(UrlSearch.Text.Trim())) &&
+                filterGroups.All(group => group.Matches(item));
+        }
+        catch (JournalEntryExpiredException) { return false; }
+    }
 
     private void ApplyFilters()
     {
@@ -323,16 +347,17 @@ public sealed partial class MainWindow : Window
     private void RefreshSources()
     {
         if (!ready) return;
-        PopulateSources(HostChoices, hostCounts.Keys, hosts, HostSearch.Text?.Trim() ?? "");
-        PopulateSources(ApplicationChoices, appCounts.Keys, applications, "");
+        PopulateHosts();
+        PopulateApplications();
         Applications.IsVisible = appCounts.Count != 0 || applications.Count != 0;
     }
 
-    private void PopulateSources(StackPanel panel, IEnumerable<string> values, HashSet<string> selection, string search)
+    private void PopulateApplications()
     {
+        var panel = ApplicationChoices;
+        var selection = applications;
         panel.Children.Clear();
-        var all = values.Concat(selection).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(item => item.Contains(search, StringComparison.OrdinalIgnoreCase))
+        var all = appCounts.Keys.Concat(selection).Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
         if (selection.Count > 0) AddGroup("Выбранные", all.Where(selection.Contains));
         AddGroup("В журнале", all.Where(item => !selection.Contains(item)));
@@ -346,7 +371,6 @@ public sealed partial class MainWindow : Window
             {
                 var name = new TextBlock { Text = source, TextTrimming = TextTrimming.CharacterEllipsis };
                 var choice = new CheckBox { Content = name, IsChecked = selection.Contains(source), MinHeight = 29 };
-                if (ReferenceEquals(panel, HostChoices)) choice.ContextMenu = CreateHttpsHostMenu(source);
                 ToolTip.SetTip(choice, source);
                 choice.IsCheckedChanged += (_, _) =>
                 {
@@ -361,25 +385,26 @@ public sealed partial class MainWindow : Window
     }
 
     private void HostSearchChanged(object? sender, TextChangedEventArgs e) => RefreshSources();
-    private void UrlSearchChanged(object? sender, TextChangedEventArgs e) => ApplyFilters();
+    private void UrlSearchChanged(object? sender, TextChangedEventArgs e) => ScheduleUrlSearch();
     private void ClearUrlSearch(object? sender, RoutedEventArgs e) => UrlSearch.Clear();
     private void SimpleFilterChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!ready) return;
-        int count = (MethodFilter.SelectedIndex > 0 ? 1 : 0) + (StatusFilter.SelectedIndex > 0 ? 1 : 0);
-        FilterButton.Content = count == 0 ? "Фильтры…" : $"Фильтры · {count}";
-        ApplyFilters();
+        if (!ready || loadingFilters) return;
+        FinishFilterChange();
     }
 
     private void ClearSimpleFilters(object? sender, RoutedEventArgs e)
     {
         MethodFilter.SelectedIndex = StatusFilter.SelectedIndex = 0;
-        FilterButton.Flyout?.Hide();
+        filterGroups = [];
+        UrlSearch.Clear();
+        FinishFilterChange();
     }
 
     private void ClearHosts(object? sender, RoutedEventArgs e)
     {
         hosts.Clear();
+        selectedPaths.Clear();
         ApplyFilters();
         RefreshSources();
     }
@@ -489,26 +514,32 @@ public sealed partial class MainWindow : Window
                 ComparePair(first, second);
         };
         var tools = CreateJournalRuleMenu();
-        var menu = new ContextMenu { ItemsSource = new[] { copy, compare, comparePair, tools, delete } };
+        var commands = new List<MenuItem> { copy, compare, comparePair, tools };
+        var extra = RequestCommands();
+        commands.AddRange(extra.Select(command => command.Item));
+        commands.Add(delete);
+        var menu = new ContextMenu { ItemsSource = commands };
         menu.Opening += (_, _) =>
         {
             int count = Journal.SelectedItems.Count;
             tools.IsVisible = count == 1 && Journal.SelectedItem is Exchange toolEntry && CanSeedRule(toolEntry);
-            copy.IsEnabled = count == 1;
+            copy.IsVisible = count > 0;
+            copy.Header = count > 1 ? "Копировать URL выбранных запросов" : "Копировать URL";
             delete.IsEnabled = compare.IsEnabled = count > 0;
+            delete.InputGesture = gestures.GetValueOrDefault("delete");
+            compare.InputGesture = gestures.GetValueOrDefault("compare");
             compare.Header = count > 1 ? "Сравнить запросы" : "Добавить в сравнение";
             var first = comparisonPage?.Left;
             comparePair.IsVisible = count == 1 && first != null && Journal.SelectedItem is Exchange entry && entry.Id != first.Id;
             comparePair.Header = first == null ? "" : $"Сравнить с #{first.Id}";
+            foreach (var command in extra) command.Item.IsVisible = command.Visible(count, Journal.SelectedItem as Exchange);
         };
         return menu;
     }
 
     private async void CopySelectedUrl(object? sender, RoutedEventArgs e)
     {
-        if (Journal.SelectedItem is Exchange entry && Clipboard is { } clipboard)
-            try { await clipboard.SetTextAsync(entry.Request.Url); }
-            catch (Exception ex) { Feedback.Text = ex.Message; }
+        await CopyText(string.Join(Environment.NewLine, Journal.SelectedItems.OfType<Exchange>().Select(entry => entry.Request.Url)));
     }
 
     private async void CopyAddress(object? sender, RoutedEventArgs e)
@@ -541,7 +572,9 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
-    private async void ExportHar(object? sender, RoutedEventArgs e)
+    private async void ExportHar(object? sender, RoutedEventArgs e) => await ExportHarRows(null);
+
+    private async Task ExportHarRows(Exchange[]? selected)
     {
         try
         {
@@ -557,23 +590,13 @@ public sealed partial class MainWindow : Window
                 await Task.Run(() =>
                 {
                     using var archive = File.Create(temp);
-                    CaptureTools.WriteHar(archive, session.Snapshot());
+                    CaptureTools.WriteHar(archive, selected ?? session.Snapshot());
                 });
                 File.Move(temp, path, true);
             }
             finally { File.Delete(temp); }
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }
-    }
-
-    private async void EditPort(object? sender, RoutedEventArgs e)
-    {
-        var input = new NumericUpDown { Minimum = 1, Maximum = 65535, Increment = 1, Value = settings.Port, FormatString = "0" };
-        if (!await Dialog("Порт прослушивания", input, "Сохранить") || input.Value is not decimal port) return;
-        settings = settings with { Port = (int)port };
-        SavePreferences();
-        UpdateCaptureStatus();
-        if (session.Running) Feedback.Text = "Новый порт будет использован при следующем запуске захвата.";
     }
 
     private async void ShowCaptureHelp(object? sender, RoutedEventArgs e) =>

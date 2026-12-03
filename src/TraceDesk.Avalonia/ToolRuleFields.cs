@@ -90,10 +90,15 @@ internal sealed class HeaderEditor : Grid
     }
 
     private readonly ObservableCollection<Entry> rows;
+    private readonly string fieldKind;
+    private readonly bool preserveNames;
     private readonly DataGrid table = new() { AutoGenerateColumns = false, SelectionMode = DataGridSelectionMode.Single };
+    internal event Action? Changed;
 
-    internal HeaderEditor(IEnumerable<Header> headers)
+    internal HeaderEditor(IEnumerable<Header> headers, string fieldKind = "заголовка", bool preserveNames = false)
     {
+        this.fieldKind = fieldKind;
+        this.preserveNames = preserveNames;
         RowDefinitions = new RowDefinitions("*,Auto");
         RowSpacing = 6;
         rows = new(headers.Select(header => new Entry(header.Name, header.Value)));
@@ -109,7 +114,13 @@ internal sealed class HeaderEditor : Grid
             Width = new DataGridLength(2, DataGridLengthUnitType.Star)
         });
         Add(this, table, 0);
-        var remove = Button("Удалить строку", () => { if (table.SelectedItem is Entry row) rows.Remove(row); });
+        table.CellEditEnded += (_, _) => Changed?.Invoke();
+        var remove = Button("Удалить строку", () =>
+        {
+            if (table.SelectedItem is not Entry row) return;
+            rows.Remove(row);
+            Changed?.Invoke();
+        });
         remove.IsEnabled = false;
         table.SelectionChanged += (_, _) => remove.IsEnabled = table.SelectedItem is Entry;
         Add(this, Row(Button("+ Строка", () =>
@@ -128,9 +139,15 @@ internal sealed class HeaderEditor : Grid
     internal List<Header> Read()
     {
         table.CommitEdit();
+        return Values();
+    }
+
+    internal List<Header> Values()
+    {
         if (rows.Any(row => string.IsNullOrWhiteSpace(row.Name) && !string.IsNullOrWhiteSpace(row.Value)))
-            throw new ArgumentException("Укажите имя каждого заголовка.");
-        return rows.Where(row => !string.IsNullOrWhiteSpace(row.Name)).Select(row => new Header(row.Name.Trim(), row.Value)).ToList();
+            throw new ArgumentException($"Укажите имя каждого {fieldKind}.");
+        return rows.Where(row => !string.IsNullOrWhiteSpace(row.Name))
+            .Select(row => new Header(preserveNames ? row.Name : row.Name.Trim(), row.Value)).ToList();
     }
 
     internal void Reset(IEnumerable<Header> headers)

@@ -36,6 +36,7 @@ public sealed class SystemProxyConnection : IDisposable
 
     public static SystemProxyConnection? Create(string directory)
     {
+        if (OperatingSystem.IsWindows()) return new(directory, new WindowsSystemProxy(new WindowsProxy.WinInetSettings()));
         if (OperatingSystem.IsMacOS()) return new(directory, new MacSystemProxy());
         if (OperatingSystem.IsLinux() && GnomeSystemProxy.InSupportedDesktop())
             return new(directory, new GnomeSystemProxy());

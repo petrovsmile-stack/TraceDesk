@@ -145,7 +145,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 throw new InvalidDataException("Требуется запрос HTTP/1.1.");
             var originalHead = new StringBuilder(requestLine).Append("\r\n");
             var headers = await wire.Headers(readDeadline.Token, originalHead);
-            if (tlsPeer == null) application = WindowsClientApplication.Resolve(client.Client);
+            if (tlsPeer == null) application = await ClientApplication.Resolve(client.Client, readDeadline.Token);
             if (words[0] == "CONNECT")
             {
                 if (tlsPeer is not null) throw new InvalidDataException("Вложенный CONNECT недопустим.");
