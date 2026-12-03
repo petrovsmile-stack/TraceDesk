@@ -14,8 +14,33 @@
           <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
         </Panel>
       </TabItem>
-      <TabItem Header="Raw">
-        <TextBox x:Name="Raw" Classes="packet" />
+      <TabItem x:Name="SocketTab" Header="WebSocket" IsVisible="False">
+        <Grid RowDefinitions="Auto,2*,4,*" Background="{DynamicResource Surface}">
+          <DockPanel Margin="7,4">
+            <TextBlock x:Name="SocketCount" DockPanel.Dock="Left" Classes="muted" />
+            <TextBlock x:Name="SocketDetail" Classes="muted" Margin="8,0,0,0"
+                       TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+          <DataGrid x:Name="SocketTable" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False"
+                    CanUserSortColumns="False" SelectionMode="Single" HeadersVisibility="Column"
+                    AutomationProperties.Name="События WebSocket" />
+          <GridSplitter Grid.Row="2" Background="{DynamicResource Line}" HorizontalAlignment="Stretch"
+                        ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" />
+          <ContentControl x:Name="SocketBodyHost" Grid.Row="3" />
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="RawTab" Header="Raw">
+        <Grid RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
+          <TextBlock x:Name="RawNote" Classes="muted" TextWrapping="Wrap" Margin="9,5,9,0" IsVisible="False" />
+          <TextBox x:Name="Raw" Grid.Row="1" Classes="packet" />
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="ImageTab" Header="Изображение" IsVisible="False">
+        <Grid RowDefinitions="*,Auto" Background="{DynamicResource Surface}">
+          <Image x:Name="PreviewImage" Stretch="Uniform" StretchDirection="DownOnly"
+                 AutomationProperties.Name="Изображение из ответа" />
+          <TextBlock x:Name="ImageInfo" Grid.Row="1" Classes="muted" TextWrapping="Wrap" Margin="8" />
+        </Grid>
       </TabItem>
     </TabControl>
     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"

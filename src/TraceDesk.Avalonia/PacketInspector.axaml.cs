@@ -33,12 +33,21 @@ public sealed partial class PacketInspector : UserControl
         InitializeComponent();
         AttachEditor(HeadersTab, headers, json: false);
         AttachEditor(BodyTab, body, json: true);
-        Tabs.SelectionChanged += (_, e) => { if (e.Source == Tabs) RefreshTree(); };
+        SetupPreviews();
+        Tabs.SelectionChanged += (_, e) =>
+        {
+            if (e.Source != Tabs) return;
+            RefreshTree();
+            RefreshRaw();
+            RefreshSocket();
+            RenderImage();
+        };
         SizeChanged += (_, _) => UpdateHeading();
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.F || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
-            if ((Tabs.SelectedItem as TabItem)?.Content is not ToolTextEditor editor || editor.IsKeyboardFocusWithin) return;
+            var editor = Tabs.SelectedItem == SocketTab ? socketBody : (Tabs.SelectedItem as TabItem)?.Content as ToolTextEditor;
+            if (editor is null || editor.IsKeyboardFocusWithin) return;
             editor.Find();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
@@ -71,12 +80,14 @@ public sealed partial class PacketInspector : UserControl
         BodyTree.Items.Clear();
         TreeStatus.Text = "";
         treeNeedsRefresh = true;
+        UpdatePreviews(exchange);
         UpdateHeading();
         if (exchange is null)
         {
             headers.LoadInspectorText("");
             body.LoadInspectorText("");
-            Parameters.Text = Raw.Text = "";
+            Parameters.Text = "";
+            RefreshTree();
             return;
         }
 
@@ -93,7 +104,6 @@ public sealed partial class PacketInspector : UserControl
         {
             bodyIssue = "Содержимое скрыто TLS-туннелем.";
             body.LoadInspectorText(bodyIssue);
-            Raw.Text = bodyIssue;
             RefreshTree();
             return;
         }
@@ -116,9 +126,6 @@ public sealed partial class PacketInspector : UserControl
 
         string warning = truncated ? bodyIssue + newline : "";
         body.LoadInspectorText(warning + displayedBody, jsonBody.HasValue);
-        string firstLine = response ? $"{packet.HttpVersion} {packet.Status} {packet.StatusText}".TrimEnd()
-            : $"{packet.Method} {packet.Url} {packet.HttpVersion}";
-        Raw.Text = firstLine + newline + headerText + newline + newline + warning + text;
         UpdateHeading();
         RefreshTree();
     }
@@ -181,8 +188,9 @@ public sealed partial class PacketInspector : UserControl
 
     private void UpdateHeading()
     {
-        Caption.IsVisible = Bounds.Width >= (response ? 286 : 361);
-        TransformButton.IsVisible = jsonBody.HasValue && Bounds.Width >= (response ? 206 : 278);
+        int extra = (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
+        Caption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
+        TransformButton.IsVisible = jsonBody.HasValue && Bounds.Width >= (response ? 206 : 278) + extra;
     }
 
     private void RefreshTree()

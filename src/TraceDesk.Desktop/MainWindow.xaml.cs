@@ -617,7 +617,7 @@ public partial class MainWindow : Window
         reqHeaders.Text=x==null?"":HeaderText(x.Request);resHeaders.Text=x==null?"":HeaderText(x.Response);
         reqQuery.Text=x!=null && Uri.TryCreate(x.Request.Url,UriKind.Absolute,out var u)?string.Join(Environment.NewLine,ParseQuery(u).Select(pair=>$"{pair.Key} = {pair.Value}")):"";
         reqBody.Text=x==null?"":Body(x.Request,x.RequestTruncated,x.IsTunnel);
-        bool image = x != null && !x.IsTunnel && x.Socket == null && IsImageResponse(x);
+        bool image = x != null && !x.IsTunnel && x.Socket == null && HttpInspectorData.IsImageResponse(x);
         resBody.Text=x==null?"":image?"Изображение доступно на вкладке «Изображение».":Body(x.Response,x.ResponseTruncated,x.IsTunnel);
         SelectSocket(x?.Socket);
         SelectImage(image ? x : null);

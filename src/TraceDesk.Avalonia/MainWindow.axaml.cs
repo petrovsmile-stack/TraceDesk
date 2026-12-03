@@ -79,7 +79,11 @@ public sealed partial class MainWindow : Window
         UpdateWrap();
         UpdateCaptureStatus();
 
-        timer.Tick += (_, _) => RefreshJournal();
+        timer.Tick += (_, _) =>
+        {
+            RefreshJournal();
+            ResponseInspector.RefreshSocket();
+        };
         ready = true;
         RefreshJournal();
         ArrangeInspector();
