@@ -3,20 +3,30 @@
              x:Class="TraceDesk.Avalonia.PacketInspector">
   <Panel>
     <TabControl x:Name="Tabs">
-      <TabItem Header="Заголовки">
-        <TextBox x:Name="Headers" Classes="packet" />
-      </TabItem>
+      <TabItem x:Name="HeadersTab" Header="Заголовки" />
       <TabItem x:Name="ParametersTab" Header="Параметры">
         <TextBox x:Name="Parameters" Classes="packet" />
       </TabItem>
-      <TabItem Header="Тело">
-        <TextBox x:Name="Body" Classes="packet" />
+      <TabItem x:Name="BodyTab" Header="Тело" />
+      <TabItem x:Name="TreeTab" Header="Дерево">
+        <Panel Background="{DynamicResource Surface}">
+          <TreeView x:Name="BodyTree" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+          <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
+        </Panel>
       </TabItem>
       <TabItem Header="Raw">
         <TextBox x:Name="Raw" Classes="packet" />
       </TabItem>
     </TabControl>
-    <TextBlock x:Name="Caption" Classes="muted" Margin="0,9,7,0" FontSize="12"
-               HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False" />
+    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"
+                HorizontalAlignment="Right" VerticalAlignment="Top">
+      <Button x:Name="TransformButton" Classes="tool inspectorAction"
+              ToolTip.Tip="Преобразовать JSON" AutomationProperties.Name="Преобразовать JSON"
+              Click="OpenTransform" IsVisible="False">
+        <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
+              Data="M3,3 H9 V9 H3 Z M15,15 H21 V21 H15 Z M12,4 H20 V11 M19,8 L22,11 19,14 M12,20 H4 V13 M5,16 L2,13 5,10" />
+      </Button>
+      <TextBlock x:Name="Caption" Classes="muted" FontSize="12" Margin="0,5,0,0" IsHitTestVisible="False" />
+    </StackPanel>
   </Panel>
 </UserControl>

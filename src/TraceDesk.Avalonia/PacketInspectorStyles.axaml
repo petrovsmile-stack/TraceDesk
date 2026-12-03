@@ -1,0 +1,67 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:search="using:AvaloniaEdit.Search"
+        xmlns:local="using:TraceDesk.Avalonia">
+  <Styles.Resources>
+    <local:InspectorSearchStatus x:Key="InspectorSearchStatus" />
+  </Styles.Resources>
+  <Style Selector="Button.inspectorAction">
+    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="MinHeight" Value="23" />
+  </Style>
+  <Style Selector=":is(Button).inspectorSearchAction">
+    <Setter Property="Padding" Value="3,0" />
+    <Setter Property="MinWidth" Value="22" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="ToggleButton.inspectorSearchAction:checked">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="search|SearchPanel.inspectorSearch">
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="Width" Value="351" />
+    <Setter Property="Margin" Value="3,5,7,0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="PART_Border" Padding="4,3" CornerRadius="5" BorderThickness="1"
+                Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto,76,Auto,Auto,Auto" ColumnSpacing="2">
+            <TextBox x:Name="PART_searchTextBox" Classes="input" Watermark="Найти" FontSize="12"
+                     MinHeight="24" MinWidth="25" Padding="4,2" AutomationProperties.Name="Искомый текст"
+                     Text="{Binding SearchPattern, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <TextBox x:Name="PART_replaceTextBox" IsVisible="False" />
+            <ToggleButton Grid.Column="1" Content="Aa" Classes="inspectorSearchAction" ToolTip.Tip="Учитывать регистр"
+                          AutomationProperties.Name="Учитывать регистр"
+                          IsChecked="{Binding MatchCase, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <ToggleButton Grid.Column="2" Content="ab" Classes="inspectorSearchAction" ToolTip.Tip="Слова целиком"
+                          AutomationProperties.Name="Слова целиком"
+                          IsChecked="{Binding WholeWords, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <ToggleButton Grid.Column="3" Content=".*" Classes="inspectorSearchAction" ToolTip.Tip="Регулярное выражение"
+                          AutomationProperties.Name="Регулярное выражение"
+                          IsChecked="{Binding UseRegex, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
+            <Panel Grid.Column="4" x:Name="PART_MessageView" IsVisible="False" Margin="2,0">
+              <TextBlock x:Name="PART_MessageContent" IsVisible="False" />
+              <TextBlock x:Name="SearchStatus" Classes="muted" FontSize="11" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis"
+                         Text="{Binding #PART_MessageContent.Text, Converter={StaticResource InspectorSearchStatus}}"
+                         ToolTip.Tip="{Binding #SearchStatus.Text}" />
+            </Panel>
+            <Button x:Name="PreviousMatch" Grid.Column="5" Content="↑" Classes="inspectorSearchAction"
+                    ToolTip.Tip="Предыдущее совпадение" AutomationProperties.Name="Предыдущее совпадение" />
+            <Button x:Name="NextMatch" Grid.Column="6" Content="↓" Classes="inspectorSearchAction"
+                    ToolTip.Tip="Следующее совпадение" AutomationProperties.Name="Следующее совпадение" />
+            <Button x:Name="CloseSearch" Grid.Column="7" Content="×" Classes="inspectorSearchAction"
+                    ToolTip.Tip="Закрыть поиск" AutomationProperties.Name="Закрыть поиск" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</Styles>

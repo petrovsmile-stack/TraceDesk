@@ -1,6 +1,12 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using System.Net;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using TraceDesk.Core;
 
@@ -8,16 +14,43 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class PacketInspector : UserControl
 {
-    private static readonly JsonSerializerOptions prettyJson = new() { WriteIndented = true };
+    private static readonly JsonDocumentOptions jsonOptions = new() { AllowTrailingCommas = true, MaxDepth = 256 };
+    private static readonly JsonSerializerOptions prettyJson = new()
+    {
+        WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = 256
+    };
     private static readonly string newline = Environment.NewLine;
+    private readonly ToolTextEditor headers = new("Заголовки", editable: false, language: "");
+    private readonly ToolTextEditor body = new("Тело", editable: false);
     private bool response;
+    private JsonElement? jsonBody;
+    private string? bodyIssue;
+    private string transformCaption = "";
+    private bool treeNeedsRefresh;
 
-    public PacketInspector() => InitializeComponent();
+    public PacketInspector()
+    {
+        InitializeComponent();
+        AttachEditor(HeadersTab, headers, json: false);
+        AttachEditor(BodyTab, body, json: true);
+        Tabs.SelectionChanged += (_, e) => { if (e.Source == Tabs) RefreshTree(); };
+        SizeChanged += (_, _) => UpdateHeading();
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.F || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
+            if ((Tabs.SelectedItem as TabItem)?.Content is not ToolTextEditor editor || editor.IsKeyboardFocusWithin) return;
+            editor.Find();
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+    }
 
     internal void Configure(bool isResponse)
     {
         response = isResponse;
         Caption.Text = response ? "Ответ" : "Запрос";
+        AutomationProperties.SetName(headers, $"{Caption.Text} · Заголовки");
+        AutomationProperties.SetName(body, $"{Caption.Text} · Тело");
+        AutomationProperties.SetName(BodyTree, $"{Caption.Text} · Дерево JSON");
         if (response)
         {
             Tabs.Items.Remove(ParametersTab);
@@ -27,20 +60,29 @@ public sealed partial class PacketInspector : UserControl
 
     internal void SetWrap(bool wrap)
     {
-        foreach (var editor in new[] { Headers, Parameters, Body, Raw })
+        foreach (var editor in new[] { Parameters, Raw })
             editor.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
     }
 
     internal void Show(Exchange? exchange)
     {
+        jsonBody = null;
+        bodyIssue = null;
+        BodyTree.Items.Clear();
+        TreeStatus.Text = "";
+        treeNeedsRefresh = true;
+        UpdateHeading();
         if (exchange is null)
         {
-            Headers.Text = Parameters.Text = Body.Text = Raw.Text = "";
+            headers.LoadInspectorText("");
+            body.LoadInspectorText("");
+            Parameters.Text = Raw.Text = "";
             return;
         }
 
         var packet = response ? exchange.Response : exchange.Request;
-        Headers.Text = string.Join(newline, packet.Headers.Select(h => $"{h.Name}: {h.Value}"));
+        string headerText = string.Join(newline, packet.Headers.Select(h => $"{h.Name}: {h.Value}"));
+        headers.LoadInspectorText(headerText);
         if (!response && Uri.TryCreate(packet.Url, UriKind.Absolute, out var url))
             Parameters.Text = string.Join(newline, url.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(pair => pair.Split('=', 2))
@@ -49,28 +91,114 @@ public sealed partial class PacketInspector : UserControl
 
         if (exchange.IsTunnel)
         {
-            Body.Text = Raw.Text = "Содержимое скрыто TLS-туннелем.";
+            bodyIssue = "Содержимое скрыто TLS-туннелем.";
+            body.LoadInspectorText(bodyIssue);
+            Raw.Text = bodyIssue;
+            RefreshTree();
             return;
         }
 
         byte[] bytes = packet.Body;
         bool truncated = (response ? exchange.ResponseBytes : exchange.RequestBytes) > bytes.Length;
-        string text = System.Text.Unicode.Utf8.IsValid(bytes) ? packet.Text : "Base64: " + Convert.ToBase64String(bytes);
-        string warning = truncated ? "Тело усечено лимитом журнала." + newline : "";
-        Body.Text = warning + PrettyBody(text);
+        bool utf8 = System.Text.Unicode.Utf8.IsValid(bytes);
+        string text = utf8 ? Encoding.UTF8.GetString(bytes) : "Base64: " + Convert.ToBase64String(bytes);
+        string displayedBody = text;
+        if (truncated) bodyIssue = "Тело усечено лимитом журнала.";
+        else if (bytes.Length == 0) bodyIssue = "Тело пусто.";
+        else if (utf8 && TryReadJson(text.TrimStart('\uFEFF'), out var parsed))
+        {
+            jsonBody = parsed;
+            displayedBody = parsed.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+                ? JsonSerializer.Serialize(parsed, prettyJson) : text;
+            transformCaption = $"{Caption.Text}  #{exchange.Id}  ·  {exchange.Request.Method}  {exchange.Request.Url}";
+        }
+        else bodyIssue = "Тело не содержит полного JSON.";
+
+        string warning = truncated ? bodyIssue + newline : "";
+        body.LoadInspectorText(warning + displayedBody, jsonBody.HasValue);
         string firstLine = response ? $"{packet.HttpVersion} {packet.Status} {packet.StatusText}".TrimEnd()
             : $"{packet.Method} {packet.Url} {packet.HttpVersion}";
-        Raw.Text = firstLine + newline + Headers.Text + newline + newline + warning + text;
+        Raw.Text = firstLine + newline + headerText + newline + newline + warning + text;
+        UpdateHeading();
+        RefreshTree();
     }
 
-    private static string PrettyBody(string text)
+    private static bool TryReadJson(string text, out JsonElement value)
     {
-        if (text.AsSpan().TrimStart() is not ['{' or '[', ..]) return text;
+        value = default;
+        if (text.AsSpan().TrimStart() is not ['{' or '[' or '"' or '-' or >= '0' and <= '9' or 't' or 'f' or 'n', ..])
+            return false;
         try
         {
-            using var document = JsonDocument.Parse(text);
-            return JsonSerializer.Serialize(document.RootElement, prettyJson);
+            using var document = JsonDocument.Parse(text, jsonOptions);
+            value = document.RootElement.Clone();
+            return true;
         }
-        catch (JsonException) { return text; }
+        catch (JsonException) { return false; }
+    }
+
+    private void AttachEditor(TabItem tab, ToolTextEditor editor, bool json)
+    {
+        editor.Padding = new Thickness(9, 7);
+        editor.UseInspectorSearch();
+        tab.Content = editor;
+        var find = MenuItem("Найти", editor.Find);
+        var copy = new MenuItem { Header = "Копировать" };
+        copy.Click += async (_, _) =>
+        {
+            if (editor.SelectionLength > 0 && TopLevel.GetTopLevel(editor)?.Clipboard is { } clipboard)
+                await clipboard.SetTextAsync(editor.SelectedText);
+        };
+        var menu = new ContextMenu();
+        menu.Items.Add(find);
+        menu.Items.Add(copy);
+        MenuItem? collapse = null, expand = null, transform = null;
+        if (json)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(collapse = MenuItem("Свернуть всё", () => editor.FoldAll(true)));
+            menu.Items.Add(expand = MenuItem("Развернуть всё", () => editor.FoldAll(false)));
+            menu.Items.Add(transform = MenuItem("Преобразовать JSON", () => OpenTransform(null, new RoutedEventArgs())));
+        }
+        menu.Opening += (_, _) =>
+        {
+            copy.IsEnabled = editor.SelectionLength > 0;
+            if (collapse is not null && expand is not null && transform is not null)
+            {
+                collapse.IsEnabled = expand.IsEnabled = editor.HasFoldings;
+                transform.IsEnabled = jsonBody.HasValue;
+            }
+        };
+        editor.ContextMenu = menu;
+
+        static MenuItem MenuItem(string title, Action run)
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) => run();
+            return item;
+        }
+    }
+
+    private void UpdateHeading()
+    {
+        Caption.IsVisible = Bounds.Width >= (response ? 286 : 361);
+        TransformButton.IsVisible = jsonBody.HasValue && Bounds.Width >= (response ? 206 : 278);
+    }
+
+    private void RefreshTree()
+    {
+        if (!treeNeedsRefresh || Tabs.SelectedItem != TreeTab) return;
+        treeNeedsRefresh = false;
+        TreeStatus.Text = bodyIssue ?? "";
+        if (jsonBody is not { } json) return;
+        var root = PacketJsonTree.Create("$", json);
+        BodyTree.Items.Add(root);
+        root.IsExpanded = true;
+    }
+
+    private void OpenTransform(object? sender, RoutedEventArgs e)
+    {
+        if (jsonBody is not { } json || TopLevel.GetTopLevel(this) is not Window owner) return;
+        _ = JsonToolTransform.Show(owner, JsonSerializer.Serialize(json, prettyJson), allowApply: false, caption: transformCaption);
     }
 }

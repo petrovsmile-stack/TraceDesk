@@ -13,7 +13,7 @@ internal static class JsonToolTransform
 {
     private static readonly string[] Operators = ["==", "!=", "<", "<=", ">", ">=", "contains", "starts_with", "ends_with"];
 
-    internal static Task<string?> Show(Window owner, string source)
+    internal static Task<string?> Show(Window owner, string source, bool allowApply = true, string? caption = null)
     {
         var dialog = new Window
         {
@@ -34,6 +34,7 @@ internal static class JsonToolTransform
         var status = Note();
         string completeResult = "";
         var apply = Button("Применить к телу", () => dialog.Close(completeResult), primary: true);
+        apply.IsVisible = allowApply;
         var copyResult = Button("Копировать результат", async () =>
         {
             if (TopLevel.GetTopLevel(result)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(completeResult);
@@ -113,11 +114,23 @@ internal static class JsonToolTransform
         Add(right, top, 0);
         Add(right, resultBar, 1);
         Add(right, result, 2);
-        Add(right, Footer(status, Button("Отмена", () => dialog.Close(null)), apply), 3);
+        Add(right, Footer(status, Button(allowApply ? "Отмена" : "Закрыть", () => dialog.Close(null)), apply), 3);
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("245,*"), ColumnSpacing = 12, Margin = new Thickness(12) };
         Add(root, new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 0);
         Add(root, right, 0, 1);
-        dialog.Content = root;
+        if (caption is null) dialog.Content = root;
+        else
+        {
+            var title = Note(caption);
+            title.Margin = new Thickness(12, 8, 12, 0);
+            title.TextWrapping = TextWrapping.NoWrap;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(title, caption);
+            var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+            Add(layout, title, 0);
+            Add(layout, root, 1);
+            dialog.Content = layout;
+        }
 
         timer.Tick += async (_, _) => { timer.Stop(); await Evaluate(); };
         dialog.Closed += (_, _) => { closed = true; timer.Stop(); activeQuery?.Cancel(); };
@@ -332,6 +345,8 @@ internal static class JsonToolTransform
             }
             await LoadFields();
         };
-        return dialog.ShowDialog<string?>(owner);
+        if (allowApply) return dialog.ShowDialog<string?>(owner);
+        dialog.Show(owner);
+        return Task.FromResult<string?>(null);
     }
 }

@@ -128,6 +128,7 @@ internal sealed class ToolTextEditor : TextEditor
 {
     private readonly SearchPanel search;
     private readonly FoldingManager? folding;
+    private readonly JsonColors? jsonColors;
     private readonly global::Avalonia.Threading.DispatcherTimer foldTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     protected override Type StyleKeyOverride => typeof(TextEditor);
 
@@ -161,7 +162,8 @@ internal sealed class ToolTextEditor : TextEditor
                 TextArea.TextView.LineTransformers.Add(new ScriptColors(definition));
             if (language == "JSON")
             {
-                TextArea.TextView.LineTransformers.Add(new JsonColors());
+                jsonColors = new JsonColors();
+                TextArea.TextView.LineTransformers.Add(jsonColors);
                 folding = FoldingManager.Install(TextArea);
                 foldTimer.Tick += (_, _) => { foldTimer.Stop(); RefreshFolds(); };
                 TextChanged += (_, _) =>
@@ -181,6 +183,51 @@ internal sealed class ToolTextEditor : TextEditor
     {
         search.Open();
         search.Reactivate();
+        global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (!search.IsClosed && search.IsVisible && !search.IsKeyboardFocusWithin) search.Reactivate();
+        }, global::Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    internal void UseInspectorSearch()
+    {
+        search.Classes.Add("inspectorSearch");
+        SizeChanged += (_, e) => search.Width = Math.Clamp(e.NewSize.Width - 16, 0, 351);
+        search.SearchOptionsChanged += (_, _) =>
+            global::Avalonia.Threading.Dispatcher.UIThread.Post(UpdateInspectorMatch, global::Avalonia.Threading.DispatcherPriority.Background);
+        search.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<Button>("PreviousMatch") is { } previous) previous.Click += (_, _) => search.FindPrevious();
+            if (e.NameScope.Find<Button>("NextMatch") is { } next) next.Click += (_, _) => search.FindNext();
+            if (e.NameScope.Find<Button>("CloseSearch") is { } close) close.Click += (_, _) => search.Close();
+        };
+    }
+
+    internal void LoadInspectorText(string value, bool json = false)
+    {
+        foldTimer.Stop();
+        folding?.Clear();
+        if (jsonColors != null) jsonColors.Enabled = json;
+        Text = value;
+        Select(0, 0);
+        ScrollToHome();
+        TextArea.TextView.Redraw();
+        UpdateInspectorMatch();
+    }
+
+    private void UpdateInspectorMatch()
+    {
+        if (!search.IsClosed && !string.IsNullOrEmpty(search.SearchPattern))
+            search.FindNext(SelectionLength == 0 ? 0 : SelectionStart);
+    }
+
+    internal bool HasFoldings
+    {
+        get
+        {
+            RefreshFolds();
+            return folding?.AllFoldings.Any() == true;
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -204,7 +251,7 @@ internal sealed class ToolTextEditor : TextEditor
     private void RefreshFolds()
     {
         if (folding == null) return;
-        if (Document.TextLength > 4 * 1024 * 1024) { folding.Clear(); return; }
+        if (jsonColors?.Enabled == false || Document.TextLength > 4 * 1024 * 1024) { folding.Clear(); return; }
         var spans = new List<NewFolding>();
         var containers = new Stack<(int Offset, int Line)>();
         foreach (var line in Document.Lines)
@@ -248,17 +295,18 @@ internal sealed class ToolTextEditor : TextEditor
 
     private sealed class JsonColors : DocumentColorizingTransformer
     {
+        internal bool Enabled { get; set; } = true;
         private static readonly Regex JsonTokens = new(
             """(?<key>"(?:[^"\\]|\\.)*"(?=\s*:))|(?<string>"(?:[^"\\]|\\.)*")|(?<number>-?\b[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)|(?<literal>\b(?:true|false|null)\b)""",
             RegexOptions.Compiled);
 
         protected override void ColorizeLine(DocumentLine line)
         {
-            if (line.Length > 90_000) return;
+            if (!Enabled || line.Length > 90_000) return;
             foreach (Match token in JsonTokens.Matches(CurrentContext.Document.GetText(line)))
             {
                 var name = token.Groups["key"].Success ? "JsonKey" : token.Groups["string"].Success ? "JsonString" :
-                    token.Groups["number"].Success ? "JsonNumber" : "JsonLiteral";
+                    token.Groups["number"].Success ? "JsonNumber" : token.Value == "null" ? "JsonNull" : "JsonLiteral";
                 ChangeLinePart(line.Offset + token.Index, line.Offset + token.Index + token.Length,
                     element => element.TextRunProperties.SetForegroundBrush(DiffText.BrushFor(name)));
             }
