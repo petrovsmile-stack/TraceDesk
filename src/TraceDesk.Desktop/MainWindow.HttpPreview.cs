@@ -78,7 +78,7 @@ public partial class MainWindow
         }
         else if (response && incoming != null)
         {
-            head = ProxyTransport.ClientResponseHead(packet, row.Request.Method, length);
+            head = ProxyTransport.ClientResponseHead(packet, row.Request.Method, length, incoming.KeepAlive);
             if (!ProxyTransport.ResponseHasBody(row.Request.Method, packet.Status)) { body = []; length = 0; }
         }
         else

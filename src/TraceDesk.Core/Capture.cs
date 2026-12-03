@@ -3,7 +3,7 @@ using System.Text;
 namespace TraceDesk.Core;
 
 public sealed record Header(string Name, string Value);
-public sealed record IncomingHttpRequest(string Head, byte[] Body, long Length, string ContentType);
+public sealed record IncomingHttpRequest(string Head, byte[] Body, long Length, string ContentType, bool KeepAlive = false);
 
 public sealed class Packet
 {
