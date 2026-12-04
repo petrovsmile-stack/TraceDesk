@@ -15,10 +15,19 @@ AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOp
 AvaloniaSynchronizationContext.InstallIfNeeded();
 
 var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
+File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
 var owner = new MainWindow(directory.FullName, null);
 owner.Show();
 try
 {
+    Call(owner, "OpenTour", null, new RoutedEventArgs());
+    var tour = owner.OwnedWindows.Single(w => w.Title == "Знакомство с TraceDesk");
+    if (!OperatingSystem.IsMacOS())
+        Check(owner.Icon != null && ReferenceEquals(tour.Icon, owner.Icon), "tour uses the TraceDesk window icon");
+    Check(tour.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+        t.Text?.Contains("127.0.0.1:18123") == true && t.Text.Contains("Порт прослушивания")),
+        "guide shows the configured port and where to change it");
+    tour.Close();
     CheckHostUpdates(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);

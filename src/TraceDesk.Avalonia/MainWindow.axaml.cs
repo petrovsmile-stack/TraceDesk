@@ -52,18 +52,13 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         directory = dataDirectory;
         this.systemProxy = systemProxy;
-        using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon");
-        if (icon != null && !OperatingSystem.IsMacOS()) Icon = new WindowIcon(icon);
         if (OperatingSystem.IsWindows())
         {
             ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
             ExtendClientAreaTitleBarHeightHint = 32;
             ExtendClientAreaToDecorationsHint = true;
-            if (icon != null)
-            {
-                icon.Position = 0;
-                CaptionIcon.Source = new Bitmap(icon);
-            }
+            using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon")!;
+            CaptionIcon.Source = new Bitmap(icon);
             Opened += (_, _) =>
             {
                 CaptionBrand.IsVisible = CaptionDragArea.IsVisible = CaptionButtons.IsVisible = IsExtendedIntoWindowDecorations;

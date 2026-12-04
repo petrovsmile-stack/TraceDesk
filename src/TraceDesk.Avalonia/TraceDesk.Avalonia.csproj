@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>../TraceDesk.Desktop/TraceDesk.ico</ApplicationIcon>
     <AvaloniaVersion>11.3.13</AvaloniaVersion>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
@@ -12,7 +13,7 @@
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.AvaloniaEdit" Version="11.4.1" />
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
-    <EmbeddedResource Include="../TraceDesk.Desktop/TraceDesk.ico" LogicalName="TraceDesk.WindowIcon" />
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="TraceDesk.WindowIcon" />
     <EmbeddedResource Include="../TraceDesk.Desktop/Themes/*.xaml" LogicalName="TraceDesk.Palette.%(Filename)" />
   </ItemGroup>
 </Project>

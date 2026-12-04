@@ -29,6 +29,14 @@ public sealed partial class App : Application
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
+        if (!OperatingSystem.IsMacOS())
+        {
+            using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon")!;
+            Styles.Add(new Style(selector => selector.Is<Window>())
+            {
+                Setters = { new Setter(Window.IconProperty, new WindowIcon(icon)) }
+            });
+        }
         ApplyAppearance(new());
         Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => ScaleContent(window));
     }
