@@ -70,7 +70,8 @@ public sealed partial class MainWindow
             AutomationProperties.SetHelpText(item, detail);
             item.Header = new StackPanel
             {
-                Children = { new TextBlock { Text = title }, ToolEditorUi.Note(detail) }
+                MaxWidth = 300,
+                Children = { new TextBlock { Text = title, TextWrapping = global::Avalonia.Media.TextWrapping.Wrap }, ToolEditorUi.Note(detail) }
             };
         }
     }

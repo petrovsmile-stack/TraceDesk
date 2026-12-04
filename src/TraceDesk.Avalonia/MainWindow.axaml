@@ -367,8 +367,9 @@
           <Ellipse x:Name="CaptureLight" Width="8" Height="8" VerticalAlignment="Center" />
           <TextBlock x:Name="CaptureState" VerticalAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}" />
         </StackPanel>
-        <Button Grid.Column="1" x:Name="Listener" Background="Transparent" Padding="4,2" MinHeight="22"
-                FontFamily="{DynamicResource CodeFont}" FontSize="{DynamicResource SecondaryFontSize}" Click="CopyAddress" ToolTip.Tip="Скопировать адрес прокси" />
+        <Button Grid.Column="1" x:Name="Listener" Background="Transparent" Padding="4,0" MinHeight="22"
+                VerticalAlignment="Center" VerticalContentAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}"
+                Click="CopyAddress" ToolTip.Tip="Скопировать адрес прокси" />
         <TextBlock Grid.Column="2" x:Name="Feedback" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         <StackPanel Grid.Column="3" x:Name="JournalStatistics" Orientation="Horizontal" Spacing="10">

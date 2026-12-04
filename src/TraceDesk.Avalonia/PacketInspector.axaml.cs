@@ -22,6 +22,7 @@ public sealed partial class PacketInspector : UserControl
     private static readonly string newline = Environment.NewLine;
     private readonly ToolTextEditor headers = new("Заголовки", editable: false, language: "");
     private readonly ToolTextEditor body = new("Тело", editable: false);
+    private readonly ToolTextEditor raw = new("Raw", editable: false, language: "");
     private bool response;
     private bool journalLayout;
     private JsonElement? jsonBody;
@@ -36,6 +37,9 @@ public sealed partial class PacketInspector : UserControl
     {
         InitializeComponent();
         AttachEditor(BodyTab, body, json: true);
+        AttachEditor(RawHost, raw, json: false);
+        raw.Options.EnableHyperlinks = false;
+        raw.Options.EnableEmailHyperlinks = false;
         SetupPreviews();
         Tabs.SelectionChanged += (_, e) =>
         {
@@ -63,7 +67,8 @@ public sealed partial class PacketInspector : UserControl
                 e.Handled = true;
                 return;
             }
-            var editor = Tabs.SelectedItem == SocketTab ? socketBody : (Tabs.SelectedItem as TabItem)?.Content as ToolTextEditor;
+            var editor = Tabs.SelectedItem == RawTab ? raw :
+                Tabs.SelectedItem == SocketTab ? socketBody : (Tabs.SelectedItem as TabItem)?.Content as ToolTextEditor;
             if (editor is null || editor.IsKeyboardFocusWithin) return;
             editor.Find();
             e.Handled = true;
@@ -73,6 +78,7 @@ public sealed partial class PacketInspector : UserControl
     private void CloseHeaderSearch(object? sender, RoutedEventArgs e)
     {
         if (!HeaderSearchView.IsVisible) return;
+        headers.CloseFind();
         HeaderSearchView.IsVisible = false;
         HeaderScroll.IsVisible = true;
         headers.LoadInspectorText("");
@@ -110,8 +116,8 @@ public sealed partial class PacketInspector : UserControl
 
     internal void SetWrap(bool wrap)
     {
-        foreach (var editor in new[] { Parameters, Raw })
-            editor.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        Parameters.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        raw.SetCurrentValue(AvaloniaEdit.TextEditor.WordWrapProperty, wrap);
     }
 
     internal void Show(Exchange? exchange)
@@ -219,11 +225,11 @@ public sealed partial class PacketInspector : UserControl
         catch (JsonException) { return false; }
     }
 
-    private void AttachEditor(TabItem tab, ToolTextEditor editor, bool json)
+    private void AttachEditor(ContentControl host, ToolTextEditor editor, bool json)
     {
         editor.Padding = new Thickness(9, 7);
         editor.UseInspectorSearch();
-        tab.Content = editor;
+        host.Content = editor;
         var find = MenuItem("Найти", editor.Find);
         var copy = new MenuItem { Header = "Копировать" };
         copy.Click += async (_, _) =>

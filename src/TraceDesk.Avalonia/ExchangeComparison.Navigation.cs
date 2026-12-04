@@ -59,9 +59,20 @@ public sealed partial class ExchangeComparison
         editor.AddHandler(PointerPressedEvent, (_, _) => keepDifferenceAfterSearch = false, RoutingStrategies.Tunnel);
         editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
         {
-            double offset = editor.TextArea.TextView.VerticalOffset;
+            if (syncingEditors) return;
+            var source = editor.TextArea.TextView;
+            double offset = source.VerticalOffset;
             var view = other.TextArea.TextView;
-            if (syncingEditors || Math.Abs(offset - view.VerticalOffset) < .5) return;
+            if (editor.WordWrap && editor.Document is { } document && other.Document?.LineCount == document.LineCount)
+            {
+                var line = source.GetDocumentLineByVisualTop(offset);
+                var targetTop = view.GetVisualTopByDocumentLine(line.LineNumber);
+                var withinLine = Math.Max(0, offset - source.GetVisualTopByDocumentLine(line.LineNumber));
+                if (line.NextLine is { } next)
+                    withinLine = Math.Min(withinLine, Math.Max(0, view.GetVisualTopByDocumentLine(next.LineNumber) - targetTop - 1));
+                offset = targetTop + withinLine;
+            }
+            if (Math.Abs(offset - view.VerticalOffset) < .5) return;
             syncingEditors = true;
             try { ((ILogicalScrollable)view).Offset = new Vector(view.HorizontalOffset, offset); }
             finally { syncingEditors = false; }

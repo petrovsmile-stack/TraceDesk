@@ -61,7 +61,9 @@
       <TabItem x:Name="RawTab" Header="Raw">
         <Grid RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
           <TextBlock x:Name="RawNote" Classes="muted" TextWrapping="Wrap" Margin="9,5,9,0" IsVisible="False" />
-          <TextBox x:Name="Raw" Grid.Row="1" Classes="packet" />
+          <Border x:Name="RawFrame" Grid.Row="1" Classes="rawFrame" BorderThickness="1" Background="{DynamicResource Surface}">
+            <ContentControl x:Name="RawHost" />
+          </Border>
         </Grid>
       </TabItem>
       <TabItem x:Name="ImageTab" Header="Изображение" IsVisible="False">

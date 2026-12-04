@@ -48,6 +48,13 @@ try
         && !Field<TraceSession>(owner, "session").Running && modesOffered.Contains("Начать ручной захват")
         && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}")),
         "start capture opens the applicable modes without starting the listener");
+    if (modes.Items.OfType<MenuItem>().Last().Header is StackPanel descriptions)
+    {
+        var detail = (TextBlock)descriptions.Children[1];
+        Wait(() => detail.Bounds.Width > 0);
+        Check(detail.TextLayout.TextLines.Count > 1 && detail.Bounds.Height + 1 >= detail.TextLayout.Height,
+            "capture mode explains the full action across multiple lines");
+    }
     modes.Hide();
     CheckCertificatePrompt(owner);
     var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
@@ -74,7 +81,15 @@ try
         Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
     }
     CheckAppearanceMenu(owner);
+    CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
+    var statusLabel = owner.FindControl<TextBlock>("CaptureState")!;
+    var address = owner.FindControl<Button>("Listener")!.GetVisualDescendants().OfType<TextBlock>().Single();
+    var indicator = owner.FindControl<Avalonia.Controls.Shapes.Ellipse>("CaptureLight")!;
+    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value.Y;
+    Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
+        && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
+        "capture indicator, status and proxy address align on the same line");
     CheckRawInspectors(owner);
     CheckJournalInspector(owner);
     CheckDurationEditor(owner);
@@ -245,7 +260,47 @@ static void CheckAppearanceMenu(MainWindow owner)
     var fonts = dialog.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Items.Contains("Системный")).ToArray();
     Check(fonts.Length == 2 && fonts.All(c => c.Items.Contains("DejaVu Sans Mono") && c.Items.Contains("Monaco")),
         "both font selectors offer DejaVu Sans Mono and Monaco");
+    var picker = fonts[1];
+    picker.SelectedIndex = 2;
+    picker.IsDropDownOpen = true;
+    Wait(() => picker.ContainerFromIndex(1) is ComboBoxItem { Bounds.Width: > 0 });
+    var listPopup = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
+    var listBorder = (Border)listPopup.Child!;
+    var hovered = (ComboBoxItem)picker.ContainerFromIndex(1)!;
+    var selected = (ComboBoxItem)picker.ContainerFromIndex(2)!;
+    ((IPseudoClasses)hovered.Classes).Add(":pointerover");
+    var hoverContent = hovered.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+    var selectedContent = selected.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        Check(Equals(listBorder.Background, app.Resources["SurfaceAlt"]) && Equals(listBorder.BorderBrush, app.Resources["Line"])
+            && Equals(hoverContent.Background, app.Resources["Hover"]) && Equals(selectedContent.Background, app.Resources["Selection"]),
+            $"open font dropdown uses theme for surface, border, hover and selection ({theme})");
+    }
+    picker.IsDropDownOpen = false;
     dialog.Close();
+}
+
+static void CheckShortcutRecording(MainWindow owner)
+{
+    Call(owner, "EditShortcuts", null, new RoutedEventArgs());
+    var window = owner.OwnedWindows.Single(w => w.Title == "Горячие клавиши");
+    var recorder = window.GetVisualDescendants().OfType<ShortcutRecorder>().First();
+    var original = recorder.Gesture;
+    recorder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var modifiers = Avalonia.Input.RawInputModifiers.Control | Avalonia.Input.RawInputModifiers.Shift;
+    window.KeyPress(Avalonia.Input.Key.K, modifiers, Avalonia.Input.PhysicalKey.K, "k");
+    window.KeyRelease(Avalonia.Input.Key.K, modifiers, Avalonia.Input.PhysicalKey.K, "k");
+    var gesture = Avalonia.Input.KeyGesture.Parse(recorder.Gesture);
+    Check(gesture.Key == Avalonia.Input.Key.K && gesture.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift),
+        "shortcut recorder captures the pressed chord");
+    recorder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+    Check(window.IsVisible && recorder.Content?.ToString() == recorder.Gesture, "Escape cancels recording and keeps the dialog open");
+    window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "По умолчанию")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(recorder.Gesture == original, "shortcut recorder restores the default");
+    window.Close(false);
 }
 
 static void CheckHostUpdates(MainWindow owner)
@@ -290,7 +345,7 @@ static void CheckComparison(MainWindow owner)
     var entries = Enumerable.Range(0, loads.Length).Select(i => new Exchange
     {
         Id = i + 1, Request = new Packet { Url = "https://example.test/items" },
-        Response = new Packet { Status = 200, Text = $"first{i}\n" + string.Join('\n', Enumerable.Range(1, 200).Select(n => $"same {n}")) + $"\nlast{i}" },
+        Response = new Packet { Status = 200, Text = $"first{i} https://example.test/{new string('x', 240)}\n" + string.Join('\n', Enumerable.Range(1, 200).Select(n => $"same {n}")) + $"\nlast{i}" },
         LoadDetails = () =>
         {
             if (Dispatcher.UIThread.CheckAccess()) throw new Exception("Journal detail loading ran on the UI thread");
@@ -307,6 +362,17 @@ static void CheckComparison(MainWindow owner)
         var next = compare.FindControl<Button>("NextDifference")!;
         var position = compare.FindControl<TextBlock>("DifferencePosition")!;
         Wait(() => compare.FindControl<StackPanel>("DifferenceNavigation")!.IsVisible);
+        var editors = new[] { compare.FindControl<DiffText>("LeftEditor")!, compare.FindControl<DiffText>("RightEditor")! };
+        var resources = Application.Current!.Resources;
+        var originalWrap = resources["ToolWordWrap"];
+        foreach (bool wrap in new[] { true, false })
+        {
+            resources["ToolWordWrap"] = wrap;
+            Wait(() => editors.All(e => e.WordWrap == wrap && e.TextArea.TextView.VisualLinesValid
+                && e.TextArea.TextView.VisualLines.Any(l => l.FirstDocumentLine.LineNumber == 1 && (l.TextLines.Count > 1) == wrap)));
+        }
+        resources["ToolWordWrap"] = originalWrap;
+        Check(true, "long URLs reflow in both open comparison panes when wrap changes");
         Check(loads.Take(2).All(n => n == 1) && loads.Skip(2).All(n => n == 0), "150 candidates load only the active pair");
         void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Click(next);
@@ -365,6 +431,8 @@ static void CheckJournalInspector(MainWindow owner)
     var inspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var tabs = inspector.FindControl<TabControl>("Tabs")!;
     Check(!tabs.Items.OfType<TabItem>().Any(item => Equals(item.Header, "Поиск")), "journal response omits query tab");
+    CheckInspectorFind(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Host");
+    CheckInspectorFind(owner, inspector, "Set-Cookie");
     tabs.SelectedItem = inspector.FindControl<TabItem>("HeadersTab");
     var rows = inspector.FindControl<ItemsControl>("HeaderRows")!;
     Wait(() => rows.GetVisualDescendants().OfType<HeaderValue>().Count() == 2);
@@ -407,6 +475,33 @@ static void CheckJournalInspector(MainWindow owner)
     grid.SelectedItem = null;
 }
 
+static void CheckInspectorFind(MainWindow owner, PacketInspector inspector, string needle)
+{
+    var tabs = inspector.FindControl<TabControl>("Tabs")!;
+    var modifier = OperatingSystem.IsMacOS() ? Avalonia.Input.RawInputModifiers.Meta : Avalonia.Input.RawInputModifiers.Control;
+    foreach (string name in new[] { "HeadersTab", "RawTab" })
+    {
+        var tab = inspector.FindControl<TabItem>(name)!;
+        tabs.SelectedItem = tab;
+        Wait(() => tab.IsLoaded && tab.Bounds.Width > 0);
+        Check(tab.Focus(), $"{needle}: focus {name}");
+        owner.KeyPress(Avalonia.Input.Key.F, modifier, Avalonia.Input.PhysicalKey.F, "f");
+        owner.KeyRelease(Avalonia.Input.Key.F, modifier, Avalonia.Input.PhysicalKey.F, "f");
+        var host = inspector.FindControl<ContentControl>(name == "RawTab" ? "RawHost" : "HeaderSearchHost")!;
+        var editor = (ToolTextEditor)host.Content!;
+        Wait(() => editor.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsFocused));
+        owner.KeyTextInput(needle);
+        Wait(() => editor.SelectedText == needle);
+        Check(editor.IsReadOnly && editor.SelectionLength == needle.Length, $"{needle}: keyboard search selects a match in {name}");
+        owner.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+        owner.KeyRelease(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+        Wait(() => Field<AvaloniaEdit.Search.SearchPanel>(editor, "search").IsClosed);
+        if (name == "HeadersTab")
+            inspector.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "К таблице заголовков"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+}
+
 static void CheckRawInspectors(MainWindow owner)
 {
     var journal = owner.FindControl<DataGrid>("Journal")!;
@@ -422,7 +517,14 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     var app = (App)Application.Current!;
     app.ApplyTheme(theme);
     inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("RawTab");
-    CheckFieldSurface(inspector.FindControl<TextBox>("Raw")!);
+    var rawFrame = inspector.FindControl<Border>("RawFrame")!;
+    var rawEditor = (ToolTextEditor)inspector.FindControl<ContentControl>("RawHost")!.Content!;
+    Wait(() => rawEditor.IsLoaded && rawEditor.Bounds.Width > 0);
+    owner.MouseMove(rawEditor.TranslatePoint(new Rect(rawEditor.Bounds.Size).Center, owner)!.Value);
+    Wait(() => rawEditor.IsPointerOver);
+    rawEditor.TextArea.Focus();
+    Check(rawFrame.IsKeyboardFocusWithin && Equals(rawEditor.Background, app.Resources["Surface"])
+        && Equals(rawFrame.BorderBrush, app.Resources["Focus"]), $"Raw keeps theme surface and focus border ({theme})");
     CheckFieldSurface(owner.FindControl<TextBox>("UrlSearch")!);
     inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
     var editor = (ToolTextEditor)inspector.FindControl<TabItem>("BodyTab")!.Content!;

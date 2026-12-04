@@ -196,12 +196,22 @@ internal sealed class ToolTextEditor : TextEditor
 
     internal void Find()
     {
-        search.Open();
-        search.Reactivate();
         global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            if (!search.IsClosed && search.IsVisible && !search.IsKeyboardFocusWithin) search.Reactivate();
+            if (!IsEffectivelyVisible || TopLevel.GetTopLevel(this) is null) return;
+            UpdateLayout();
+            search.Open();
+            search.ApplyTemplate();
+            global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!search.IsClosed && search.IsEffectivelyVisible) search.Reactivate();
+            }, global::Avalonia.Threading.DispatcherPriority.Input);
         }, global::Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    internal void CloseFind()
+    {
+        if (!search.IsClosed) search.Close();
     }
 
     internal void UseInspectorSearch()

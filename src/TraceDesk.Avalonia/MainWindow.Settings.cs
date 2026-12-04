@@ -130,11 +130,11 @@ public sealed partial class MainWindow
     private async void EditShortcuts(object? sender, RoutedEventArgs e)
     {
         var drafts = ShortcutOptions.Select(option => (option.Key, option.Label, option.Default,
-            Input(journalConfig.Shortcuts.GetValueOrDefault(option.Key, option.Default)))).ToArray();
-        var note = Note("Укажите клавишу или сочетание, например R, F2, Ctrl+Shift+F или Meta+R.");
+            Recorder: new ShortcutRecorder(option.Label, journalConfig.Shortcuts.GetValueOrDefault(option.Key, option.Default)))).ToArray();
+        var note = Note("Выберите команду и нажмите новое сочетание. Esc отменяет ввод.");
         var pane = new StackPanel { Width = 420, Spacing = 5, Children = { note } };
-        foreach (var item in drafts) pane.Children.Add(Field(item.Label, item.Item4));
-        pane.Children.Add(Button("По умолчанию", () => { foreach (var item in drafts) item.Item4.Text = item.Default; }));
+        foreach (var item in drafts) pane.Children.Add(Field(item.Label, item.Recorder));
+        pane.Children.Add(Button("По умолчанию", () => { foreach (var item in drafts) item.Recorder.SetGesture(item.Default); }));
         var next = new Dictionary<string, string>();
         if (!await Dialog("Горячие клавиши", pane, "Сохранить", validate: () =>
         {
@@ -144,7 +144,7 @@ public sealed partial class MainWindow
                 var used = new HashSet<(Key, KeyModifiers)>();
                 foreach (var item in drafts)
                 {
-                    var value = (item.Item4.Text ?? "").Trim();
+                    var value = item.Recorder.Gesture;
                     var gesture = KeyGesture.Parse(value);
                     if (gesture.Key == Key.None || !used.Add((gesture.Key, gesture.KeyModifiers)) ||
                         (gesture.KeyModifiers == KeyModifiers.None && gesture.Key is Key.F1 or Key.F3) ||

@@ -130,6 +130,14 @@ public sealed partial class App : Application
         Resources["MenuFlyoutItemForegroundPointerOver"] = Resources["Ink"];
         Resources["MenuFlyoutItemKeyboardAcceleratorTextForeground"] = Resources["Muted"];
         Resources["MenuFlyoutSubItemChevron"] = Resources["Muted"];
+        Resources["ComboBoxDropDownBackground"] = Resources["SurfaceAlt"];
+        Resources["ComboBoxDropDownBorderBrush"] = Resources["Line"];
+        Resources["ComboBoxItemBackgroundPointerOver"] = Resources["Hover"];
+        Resources["ComboBoxItemForegroundPointerOver"] = Resources["Ink"];
+        Resources["ComboBoxItemBackgroundSelected"] = Resources["Selection"];
+        Resources["ComboBoxItemForegroundSelected"] = Resources["SelectionInk"];
+        Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Selection"];
+        Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
         Resources["SearchField"] = theme.Key == "Harbor" ? Brush.Parse("#303342") : Resources["Surface"];
         if (theme.Key == "Harbor")
         {

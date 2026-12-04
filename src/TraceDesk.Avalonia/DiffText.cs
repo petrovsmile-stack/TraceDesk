@@ -40,7 +40,7 @@ public sealed class DiffText : TextEditor
         Options.EnableRectangularSelection = false;
         Bind(FontFamilyProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFont"));
         Bind(FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFontSize"));
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Visible;
+        Bind(WordWrapProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ToolWordWrap"));
         var view = TextArea.TextView;
         view.LineTransformers.Add(new LineColors(this));
         view.BackgroundRenderers.Add(new RowTint(this));

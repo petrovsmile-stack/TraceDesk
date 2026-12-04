@@ -5,6 +5,9 @@
   <Styles.Resources>
     <local:InspectorSearchStatus x:Key="InspectorSearchStatus" />
   </Styles.Resources>
+  <Style Selector="Border.rawFrame:focus-within">
+    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+  </Style>
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="55,2,34,2" />
   </Style>

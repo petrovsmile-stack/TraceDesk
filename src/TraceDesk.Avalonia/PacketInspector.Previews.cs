@@ -78,7 +78,8 @@ public sealed partial class PacketInspector
     {
         previewExchange = exchange;
         rawPending = true;
-        Raw.Text = RawNote.Text = "";
+        if (raw.Document.TextLength > 0) raw.LoadInspectorText("");
+        RawNote.Text = "";
         RawNote.IsVisible = false;
         if (response)
         {
@@ -95,10 +96,14 @@ public sealed partial class PacketInspector
         if (!rawPending || Tabs.SelectedItem != RawTab) return;
         rawPending = false;
         if (previewExchange is not { } entry) return;
-        try { (Raw.Text, RawNote.Text) = HttpInspectorData.RawMessage(entry, response); }
+        try
+        {
+            var (text, note) = HttpInspectorData.RawMessage(entry, response);
+            raw.LoadInspectorText(text);
+            RawNote.Text = note;
+        }
         catch (JournalEntryExpiredException) { RawNote.Text = "Запись удалена из журнала."; }
         RawNote.IsVisible = RawNote.Text.Length > 0;
-        Raw.CaretIndex = Raw.SelectionStart = Raw.SelectionEnd = 0;
     }
 
     private void SelectSocket(SocketHistory? history)
