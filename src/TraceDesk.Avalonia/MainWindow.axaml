@@ -102,7 +102,7 @@
           </Button>
         </Grid>
         <Grid Grid.Row="1" x:Name="HostSearchRegion" Margin="8,3,7,7">
-          <TextBox x:Name="HostSearch" Classes="input" Watermark="Найти хост" Padding="27,4,5,4"
+          <TextBox x:Name="HostSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Найти хост" Padding="27,4,5,4"
                    AutomationProperties.Name="Поиск хостов" TextChanged="HostSearchChanged" />
           <local:IconGlyph Kind="Search" Width="13" Height="13" Margin="8,0,0,0" HorizontalAlignment="Left"
                            Foreground="{DynamicResource Muted}" />
@@ -155,7 +155,7 @@
                 </Button>
               </StackPanel>
               <Grid Grid.Column="1">
-                <TextBox x:Name="UrlSearch" Classes="input urlSearch" Watermark="Поиск по URL" Padding="28,0,53,0"
+                <TextBox x:Name="UrlSearch" Classes="input journalSearch urlSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL" Padding="28,0,53,0"
                          VerticalContentAlignment="Center"
                          AutomationProperties.Name="Поиск по URL" TextChanged="UrlSearchChanged" />
                 <local:IconGlyph Kind="Search" Width="14" Height="14" Margin="8,0,0,0" HorizontalAlignment="Left"
@@ -202,9 +202,7 @@
         <Grid Grid.Row="1" x:Name="Workspace">
           <Grid x:Name="JournalRegion">
             <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
-                      RowHeight="{DynamicResource JournalRowHeight}" ColumnHeaderHeight="{DynamicResource JournalHeaderHeight}" FontSize="{DynamicResource GridFontSize}"
-                      Margin="5,0" Background="{DynamicResource Surface}" GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{DynamicResource JournalDivider}" BorderThickness="0"
+                      Margin="5,0"
                       HorizontalScrollBarVisibility="Auto"
                       SelectionChanged="JournalSelectionChanged" SelectionMode="Extended"
                       CanUserResizeColumns="True" CanUserReorderColumns="True" CanUserSortColumns="True">
@@ -345,7 +343,7 @@
                 <Border Grid.Column="2" CornerRadius="5" Background="{DynamicResource Surface}" Padding="5,2" VerticalAlignment="Center">
                   <local:UrlPreview x:Name="ExchangeUrl" FontFamily="{DynamicResource CodeFont}" Foreground="{DynamicResource JournalText}" />
                 </Border>
-                <Button Grid.Column="3" x:Name="SelectedMapButton" Classes="tool" Click="EditSelectedMap" ToolTip.Tip="Подмена…" AutomationProperties.Name="Подмена…">
+                <Button Grid.Column="3" x:Name="SelectedMapButton" Classes="inspectorAction" Click="EditSelectedMap" ToolTip.Tip="Подмена…" AutomationProperties.Name="Подмена…">
                   <local:IconGlyph Kind="Map" Width="14" Height="14" />
                 </Button>
               </Grid>

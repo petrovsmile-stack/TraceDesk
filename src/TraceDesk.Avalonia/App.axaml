@@ -64,6 +64,9 @@
     <Style Selector="Button.pauseIndicator.pulse">
       <Setter Property="Opacity" Value="0.5" />
     </Style>
+    <Style Selector="TextBox[AcceptsReturn=False]">
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
     <Style Selector="TextBox.input">
       <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />

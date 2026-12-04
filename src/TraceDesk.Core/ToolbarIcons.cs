@@ -55,6 +55,7 @@ internal static class ToolbarIcons
         ["Unlock"] = "M5,10 H19 V20 H5 Z M8,10 V7 A4,4 0 0 1 16,6 M12,14 V16",
         ["Lock"] = "M5,10 H19 V20 H5 Z M8,10 V7 A4,4 0 0 1 16,7 V10 M12,14 V16",
         ["Transform"] = "M5,5 H10 V10 H5 Z M14,14 H19 V19 H14 Z M14,6 H18 V10 M10,18 H6 V14",
+        ["JsonBraces"] = "M9,3 H8 Q6,3 6,5 V9 Q6,12 3,12 Q6,12 6,15 V19 Q6,21 8,21 H9 M15,3 H16 Q18,3 18,5 V9 Q18,12 21,12 Q18,12 18,15 V19 Q18,21 16,21 H15",
         ["Folder"] = "M3,7 V5 H10 L12,7 H21 V19 H3 Z",
         ["Add"] = "M12,4 V20 M4,12 H20",
         ["More"] = "M4.5,12 h1 M11.5,12 h1 M18.5,12 h1",

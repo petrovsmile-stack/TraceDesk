@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
 using TraceDesk.Core;
@@ -46,21 +45,10 @@ public sealed partial class MainWindow
 
     private static TextBlock SourceGroup(string label) => new() { Text = label, Classes = { "sourceGroup" } };
 
-    private static CheckBox SourceChoice(string name, bool selected, string? icon = null)
+    private static CheckBox SourceChoice(string name, bool selected)
     {
         var caption = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
-        caption.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("SideInk"));
-        Control content = caption;
-        if (icon != null)
-        {
-            var glyph = new IconGlyph { Kind = icon, Width = 13, Height = 13 };
-            glyph.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("SideMuted"));
-            var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 4 };
-            Add(row, glyph, 0);
-            Add(row, caption, 0, 1);
-            content = row;
-        }
-        var choice = new CheckBox { Content = content, IsChecked = selected, Classes = { "sourceChoice" } };
+        var choice = new CheckBox { Content = caption, IsChecked = selected, Classes = { "sourceChoice" } };
         AutomationProperties.SetName(choice, name);
         ToolTip.SetTip(choice, name);
         return choice;
@@ -68,7 +56,9 @@ public sealed partial class MainWindow
 
     private static Grid SourceBranch(CheckBox choice, bool expanded, Action toggle, string title)
     {
-        var button = new Button { Content = new IconGlyph { Kind = expanded ? "ChevronDown" : "Expand", Width = 12, Height = 12 },
+        var chevron = new IconGlyph { Kind = "ChevronDown", Width = 14, Height = 14,
+            RenderTransform = expanded ? null : new RotateTransform(-90) };
+        var button = new Button { Content = chevron,
             Classes = { "sourceAction" }, MinWidth = 19, Padding = new Thickness(2) };
         button.Click += (_, _) => toggle();
         AutomationProperties.SetName(button, title);
@@ -120,7 +110,8 @@ public sealed partial class MainWindow
             foreach (string host in group)
             {
                 if (hostRows.TryGetValue(host, out var existing)) { desired.Add(existing); continue; }
-                var choice = SourceChoice(host, hosts.Contains(host), pinned.Contains(host) ? "Pin" : null);
+                var choice = SourceChoice(host, hosts.Contains(host));
+                choice.Classes.Add("hostChoice");
                 choice.ContextMenu = CreateHttpsHostMenu(host);
                 choice.IsCheckedChanged += (_, _) =>
                 {

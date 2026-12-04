@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Platform.Storage;
@@ -20,7 +21,7 @@ public sealed partial class App : Application
 
     internal static readonly (string Key, string Label, bool Dark)[] Themes =
     [
-        ("Paper", "Фарфор", false), ("Midnight", "Графит", true),
+        ("Paper", "Фарфор", false), ("Midnight", "Графит", true), ("Harbor", "Ночная гавань", true),
         ("Meadow", "Шалфей", false), ("Plum", "Слива", true),
         ("GrayLight", "Светло-серая", false), ("GrayMedium", "Серая", true),
         ("GrayDark", "Тёмно-серая", true)
@@ -92,6 +93,11 @@ public sealed partial class App : Application
     internal static readonly IReadOnlyDictionary<string, Dictionary<string, Color>> Palettes =
         Themes.ToDictionary(theme => theme.Key, theme => ReadPalette(theme.Key));
 
+    private readonly StyleInclude harborStyles = new(new Uri("avares://TraceDesk.Avalonia/"))
+    {
+        Source = new Uri("avares://TraceDesk.Avalonia/HarborStyles.axaml")
+    };
+
     private static Dictionary<string, Color> ReadPalette(string key)
     {
         using var stream = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.Palette." + key)
@@ -111,6 +117,25 @@ public sealed partial class App : Application
             if (name == "Accent") Resources["SystemAccentColor"] = color;
         }
         RequestedThemeVariant = theme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        Resources["TextControlBackground"] = Resources["Surface"];
+        Resources["TextControlBackgroundPointerOver"] = Resources["Surface"];
+        Resources["TextControlBackgroundFocused"] = Resources["Surface"];
+        Resources["TextControlForeground"] = Resources["Ink"];
+        Resources["TextControlForegroundPointerOver"] = Resources["Ink"];
+        Resources["TextControlForegroundFocused"] = Resources["Ink"];
+        Resources["MenuFlyoutPresenterBackground"] = Resources["SurfaceAlt"];
+        Resources["MenuFlyoutPresenterBorderBrush"] = Resources["Line"];
+        Resources["MenuFlyoutItemForeground"] = Resources["Ink"];
+        Resources["MenuFlyoutItemBackgroundPointerOver"] = Resources["Hover"];
+        Resources["MenuFlyoutItemForegroundPointerOver"] = Resources["Ink"];
+        Resources["MenuFlyoutItemKeyboardAcceleratorTextForeground"] = Resources["Muted"];
+        Resources["MenuFlyoutSubItemChevron"] = Resources["Muted"];
+        Resources["SearchField"] = theme.Key == "Harbor" ? Brush.Parse("#303342") : Resources["Surface"];
+        if (theme.Key == "Harbor")
+        {
+            if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);
+        }
+        else Styles.Remove(harborStyles);
         var secondary = theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
         Resources["JournalText"] = new SolidColorBrush(secondary);
         Resources["JournalDivider"] = Brush.Parse(theme.Dark ? "#13FFFFFF" : "#18000000");

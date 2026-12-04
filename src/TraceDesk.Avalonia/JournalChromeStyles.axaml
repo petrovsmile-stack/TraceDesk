@@ -1,6 +1,39 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:TraceDesk.Avalonia">
+  <Styles.Resources>
+    <ControlTheme x:Key="JournalCellTheme" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}">
+            <Grid Name="PART_CellRoot" ColumnDefinitions="*,Auto">
+              <ContentPresenter Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              <Rectangle Name="PART_RightGridLine" Grid.Column="1" Width="1" IsHitTestVisible="False"
+                         Fill="{DynamicResource JournalDivider}" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:current">
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="BorderBrush" Value="{DynamicResource JournalOutline}" />
+      </Style>
+    </ControlTheme>
+  </Styles.Resources>
+  <Style Selector="DataGrid.compactJournal">
+    <Setter Property="CellTheme" Value="{StaticResource JournalCellTheme}" />
+    <Setter Property="RowHeight" Value="{DynamicResource JournalRowHeight}" />
+    <Setter Property="ColumnHeaderHeight" Value="{DynamicResource JournalHeaderHeight}" />
+    <Setter Property="FontSize" Value="{DynamicResource GridFontSize}" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="GridLinesVisibility" Value="Horizontal" />
+    <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource JournalDivider}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
   <Style Selector="DataGrid.compactJournal DataGridRow">
     <Setter Property="MinHeight" Value="0" />
   </Style>
@@ -187,6 +220,9 @@
   </Style>
   <Style Selector="CheckBox.sourceChoice:pointerover /template/ Border#SourceBackground">
     <Setter Property="Background" Value="{DynamicResource SideHover}" />
+  </Style>
+  <Style Selector="CheckBox.hostChoice TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SideMuted}" />
   </Style>
   <Style Selector="CheckBox.sourceChoice:checked /template/ Border#SourceBackground">
     <Setter Property="Background" Value="{DynamicResource SideActive}" />

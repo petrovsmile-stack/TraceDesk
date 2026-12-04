@@ -5,9 +5,6 @@
   <Styles.Resources>
     <local:InspectorSearchStatus x:Key="InspectorSearchStatus" />
   </Styles.Resources>
-  <Style Selector="TextBox.packet#Raw:pointerover /template/ Border#PART_BorderElement, TextBox.packet#Raw:focus /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="{DynamicResource Surface}" />
-  </Style>
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="55,2,34,2" />
   </Style>
@@ -36,8 +33,22 @@
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Button.inspectorAction">
-    <Setter Property="Padding" Value="5,2" />
-    <Setter Property="MinHeight" Value="23" />
+    <Setter Property="Width" Value="22" />
+    <Setter Property="Height" Value="22" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.inspectorAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
   </Style>
   <Style Selector=":is(Button).inspectorSearchAction">
     <Setter Property="Padding" Value="3,0" />

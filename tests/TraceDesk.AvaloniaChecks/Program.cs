@@ -224,6 +224,15 @@ static void CheckAppearanceMenu(MainWindow owner)
     var tick = wrap.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Name == "PART_ToggleIconPresenter");
     var label = wrap.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(c => c.Name == "PART_HeaderPresenter");
     Check(tick.IsVisible && tick.Bounds.X >= label.Bounds.Right, "wrap checkmark appears to the right of the label");
+    var popup = settings.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
+    var background = (Border)popup.Child!;
+    var app = (App)Application.Current!;
+    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        Wait(() => Equals(background.Background, app.Resources["SurfaceAlt"]));
+        Check(Equals(background.BorderBrush, app.Resources["Line"]), $"open menu uses active palette ({theme})");
+    }
     wrap.IsChecked = false;
     Check(!tick.IsVisible, "wrap checkmark disappears when unchecked");
     wrap.IsChecked = original;
@@ -250,8 +259,18 @@ static void CheckHostUpdates(MainWindow owner)
 
     Add("a.test", "/first");
     Call(owner, "TogglePinnedHost", "a.test");
-    Field<HashSet<(string, string)>>(owner, "openedPaths").Add(("a.test", ""));
-    Call(owner, "PopulateHosts", false);
+    var app = (App)Application.Current!;
+    app.ApplyTheme("Harbor");
+    var hostRows = Field<Dictionary<string, Control>>(owner, "hostRows");
+    var root = (Grid)hostRows["a.test"];
+    var choice = root.Children.OfType<CheckBox>().Single();
+    var expand = root.Children.OfType<Button>().Single(b => b.Classes.Contains("sourceAction"));
+    Wait(() => choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "Track"));
+    Check(choice.Content is TextBlock { Text: "a.test" } && expand.Content is IconGlyph { Kind: "ChevronDown" },
+        "pinned host has a plain caption and disclosure chevron");
+    app.ApplyTheme("Midnight");
+    Wait(() => !choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "Track"));
+    expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     var panels = Field<Dictionary<string, StackPanel>>(owner, "pathPanels");
     var original = panels["a.test"].Children.Single();
     Add("b.test", "/one");
@@ -339,7 +358,7 @@ static void CheckJournalInspector(MainWindow owner)
     string longValue = "a=" + new string('x', 450);
     string url = "https://a.test/inspect?value=" + new string('a', 450);
     session.Import([new(new Packet { Url = url, Headers = [new("Host", "a.test")] },
-        new Packet { Status = 200, Headers = [new("Set-Cookie", longValue), new("Set-Cookie", "b=2")] }, DateTimeOffset.Now, 42)]);
+        new Packet { Status = 200, Text = "{}", Headers = [new("Set-Cookie", longValue), new("Set-Cookie", "b=2")] }, DateTimeOffset.Now, 42)]);
     Call(owner, "RefreshJournal");
     var grid = owner.FindControl<DataGrid>("Journal")!;
     grid.SelectedItem = grid.ItemsSource.Cast<Exchange>().Single(x => x.Request.Url == url);
@@ -355,9 +374,33 @@ static void CheckJournalInspector(MainWindow owner)
     values[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
     Check(values[0].TextWrapping == Avalonia.Media.TextWrapping.Wrap, "long header value expands in place");
     Check(owner.FindControl<UrlPreview>("ExchangeUrl")!.Text == url, "inspector keeps complete selectable URL");
+    tabs.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
+    var transform = inspector.FindControl<Button>("TransformButton")!;
+    var map = owner.FindControl<Button>("SelectedMapButton")!;
+    Wait(() => transform.IsEffectivelyVisible && transform.Bounds.Width > 0 && map.Bounds.Width > 0);
+    Check(map.Bounds.Size == new Size(22, 22) && transform.Bounds.Size == map.Bounds.Size
+        && transform.Content is IconGlyph { Kind: "JsonBraces" }, "inspector actions are compact and JSON uses braces");
     var row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(r => Equals(r.DataContext, grid.SelectedItem));
     var highlight = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
     Check(grid.RowHeight == 24 && highlight.RadiusX == 6 && highlight.StrokeThickness == 1, "compact journal has rounded selected row");
+    grid.CurrentColumn = grid.Columns[1];
+    grid.Focus();
+    var activeCell = row.GetVisualDescendants().OfType<DataGridCell>().Single(cell => cell.Classes.Contains(":current"));
+    Check(activeCell.BorderThickness == new Thickness(0, 0, 0, 1)
+        && !activeCell.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "CurrencyVisual" or "FocusVisual"),
+        "current journal cell uses an underline without a white focus frame");
+    var history = new SocketHistory();
+    history.Append(new SocketMessage(DateTimeOffset.Now, "От сервера", "text", 2, "{}"u8.ToArray()));
+    inspector.Show(new Exchange { Request = new Packet { Url = "wss://a.test/feed" }, Response = new Packet { Status = 101 }, Socket = history });
+    var socket = inspector.FindControl<DataGrid>("SocketTable")!;
+    Wait(() => socket.SelectedItem is SocketMessage && socket.GetVisualDescendants().OfType<DataGridRow>().Any(r => r.IsSelected));
+    var socketRow = socket.GetVisualDescendants().OfType<DataGridRow>().Single(r => r.IsSelected);
+    var socketHighlight = socketRow.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
+    Check(socket.RowHeight == grid.RowHeight && socket.ColumnHeaderHeight == grid.ColumnHeaderHeight
+        && Equals(socketRow.Foreground, row.Foreground) && Equals(socketRow.Background, row.Background)
+        && Equals(socketHighlight.Fill, highlight.Fill) && Equals(socketHighlight.Stroke, highlight.Stroke)
+        && socketHighlight.StrokeThickness == highlight.StrokeThickness && socketHighlight.RadiusX == highlight.RadiusX,
+        "WebSocket events share journal row sizing, colors and selection outline");
     var composer = new PacketInspector();
     composer.Configure(true);
     Check(composer.FindControl<TabItem>("QueryTab")!.IsVisible, "composer retains its query tab");
@@ -369,6 +412,7 @@ static void CheckRawInspectors(MainWindow owner)
     var journal = owner.FindControl<DataGrid>("Journal")!;
     journal.SelectedItem = journal.ItemsSource.Cast<Exchange>().First();
     CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Harbor");
     CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper");
     journal.SelectedItem = null;
 }
@@ -378,23 +422,43 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     var app = (App)Application.Current!;
     app.ApplyTheme(theme);
     inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("RawTab");
-    var raw = inspector.FindControl<TextBox>("Raw")!;
-    Wait(() => raw.Bounds.Width > 0 && raw.IsEffectivelyVisible);
-    var border = raw.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
-    var surface = ((Avalonia.Media.ISolidColorBrush)app.Resources["Surface"]!).Color;
-    bool MatchesSurface() => border.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == surface;
+    CheckFieldSurface(inspector.FindControl<TextBox>("Raw")!);
+    CheckFieldSurface(owner.FindControl<TextBox>("UrlSearch")!);
+    inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
+    var editor = (ToolTextEditor)inspector.FindControl<TabItem>("BodyTab")!.Content!;
+    Wait(() => editor.IsEffectivelyVisible && editor.TextArea.TextView.Bounds.Width > 0 && editor.TextArea.IsLoaded);
+    editor.Focus();
+    editor.Find();
+    Wait(() => owner.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible));
+    var searchBox = owner.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible);
+    searchBox.Text = "Allow";
+    CheckFieldSurface(searchBox);
+    var presenter = searchBox.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().Single();
+    var center = presenter.TranslatePoint(new Rect(presenter.Bounds.Size).Center, searchBox)!.Value.Y;
+    Check(Math.Abs(center - searchBox.Bounds.Height / 2) <= 1, $"typed inspector search text is vertically centered ({theme})");
+    Field<AvaloniaEdit.Search.SearchPanel>(editor, "search").Close();
 
-    owner.MouseMove(raw.TranslatePoint(new Rect(raw.Bounds.Size).Center, owner)!.Value);
-    Wait(() => raw.IsPointerOver);
-    Check(MatchesSurface(), $"Raw hover uses inspector surface ({theme})");
-    owner.Activate();
-    Check(raw.Focus(), $"Raw receives keyboard focus ({theme})");
-    var journal = owner.FindControl<DataGrid>("Journal")!;
-    owner.MouseMove(journal.TranslatePoint(new Point(10, 10), owner)!.Value);
-    Wait(() => !raw.IsPointerOver);
-    Check(raw.IsFocused, $"Raw retains keyboard focus ({theme})");
-    Check(MatchesSurface() && border.BorderThickness.Top > 0 && border.BorderBrush != null,
-        $"Raw focus keeps inspector surface and focus border ({theme})");
+    void CheckFieldSurface(TextBox field)
+    {
+        Wait(() => field.Bounds.Width > 0 && field.IsEffectivelyVisible);
+        var border = field.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+        var surface = field.Name == "UrlSearch" && theme == "Harbor"
+            ? Avalonia.Media.Color.Parse("#303342")
+            : ((Avalonia.Media.ISolidColorBrush)app.Resources["Surface"]!).Color;
+        bool MatchesSurface() => border.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == surface;
+
+        owner.MouseMove(field.TranslatePoint(new Rect(field.Bounds.Size).Center, owner)!.Value);
+        Wait(() => field.IsPointerOver);
+        Check(MatchesSurface(), $"{field.Name} hover uses theme surface ({theme})");
+        owner.Activate();
+        Check(field.Focus(), $"{field.Name} receives keyboard focus ({theme})");
+        var journal = owner.FindControl<DataGrid>("Journal")!;
+        owner.MouseMove(journal.TranslatePoint(new Point(10, 10), owner)!.Value);
+        Wait(() => !field.IsPointerOver);
+        Check(field.IsFocused, $"{field.Name} retains keyboard focus ({theme})");
+        Check(MatchesSurface() && border.BorderThickness.Top > 0 && border.BorderBrush != null,
+            $"{field.Name} focus keeps theme surface and focus border ({theme})");
+    }
 }
 
 static void CheckSearchIndex()
