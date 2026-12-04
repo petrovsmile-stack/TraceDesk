@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -118,6 +119,7 @@ internal static class TransportChecks
         string clientDirectory = Path.Combine(directory, "client");
         string passphrase = NewTestPassphrase();
         using var clientCA = CheckPortableAuthority(clientDirectory, passphrase);
+        await CheckNetworkListener(clientCA, token);
         await CheckDelayedBody(clientCA, false);
         await CheckDelayedBody(clientCA, true);
         Console.WriteLine("PASS HTTP response body deadline and caller cancellation");
@@ -236,6 +238,57 @@ internal static class TransportChecks
             timeout.Cancel();
             origin.Stop();
             try { await originTask; } catch (Exception) when (token.IsCancellationRequested) { }
+        }
+    }
+
+    private static async Task CheckNetworkListener(Certificates certificates, CancellationToken token)
+    {
+        var address = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
+            .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
+            .Select(item => item.Address)
+            .FirstOrDefault(candidate => candidate.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(candidate));
+        if (address == null)
+        {
+            Console.WriteLine("SKIP network proxy listener: no non-loopback IPv4 address");
+            return;
+        }
+
+        using var occupied = new TcpListener(address, 0) { ExclusiveAddressUse = true };
+        occupied.Start();
+        int port = ((IPEndPoint)occupied.LocalEndpoint).Port;
+        await using var proxy = new ProxyTransport(certificates, _ => false,
+            (_, _) => Task.FromResult(new Packet { Status = 200 }), (_, _, _) => { });
+        try
+        {
+            proxy.Start(port, address);
+            throw new Exception("A proxy started on an occupied network endpoint");
+        }
+        catch (SocketException) { }
+        Check(proxy.Port == 0 && proxy.NetworkAddress == null, "failed network bind leaves capture stopped");
+        occupied.Stop();
+        proxy.Start(port, address);
+        Check(proxy.Port == port && Equals(proxy.NetworkAddress, address), "configured network endpoint");
+        await CheckRequest(IPAddress.Loopback, "http://example.test/items", "200");
+        await CheckRequest(address, "http://example.test/items", "200");
+        await CheckRequest(address, $"http://{address}:{port}/", "400");
+        await proxy.StopAsync();
+        proxy.Start(port);
+        Check(proxy.NetworkAddress == null, "restart in local-only mode");
+        await CheckRequest(IPAddress.Loopback, "http://example.test/items", "200");
+        Console.WriteLine("PASS network and loopback proxy listeners, startup rollback and local-only restart");
+
+        async Task CheckRequest(IPAddress endpoint, string target, string status)
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(endpoint, port, token);
+            using var stream = client.GetStream();
+            var request = $"GET {target} HTTP/1.1\r\nHost: {new Uri(target).Authority}\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(request), token);
+            using var reader = new StreamReader(stream);
+            Check((await reader.ReadLineAsync(token))?.StartsWith($"HTTP/1.1 {status} ", StringComparison.Ordinal) == true,
+                $"proxy reply from {endpoint}: expected HTTP {status}");
+            await reader.ReadToEndAsync(token);
         }
     }
 

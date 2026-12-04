@@ -38,6 +38,7 @@ public sealed class TraceSession : IAsyncDisposable
     private CancellationTokenSource? lifetime;
     public bool Running => lifetime is { IsCancellationRequested: false };
     public int Port => transport.Port;
+    public IPAddress? NetworkAddress => transport.NetworkAddress;
     private sealed record TimingSettings(TimingMode Mode, ConnectionDiagnostics? Diagnostics);
     private volatile TimingSettings timingSettings = new(TimingMode.Basic, null);
     public TimingMode Timings
@@ -159,10 +160,12 @@ public sealed class TraceSession : IAsyncDisposable
         transport.RefreshHostPolicy();
     }
 
-    public void Start(int port = 8888)
+    public void Start(int port = 8888) => Start(port, null);
+
+    public void Start(int port, IPAddress? networkAddress)
     {
         if (lifetime != null) throw new InvalidOperationException("Захват уже запущен.");
-        transport.Start(port);
+        transport.Start(port, networkAddress);
         lifetime = new();
     }
 

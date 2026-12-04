@@ -16,7 +16,8 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow : Window
 {
-    private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false, bool AutoScroll = true, TimingMode Timings = TimingMode.Basic);
+    private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false,
+        bool AutoScroll = true, TimingMode Timings = TimingMode.Basic, string? NetworkAddress = null);
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
     private const string UnknownApplication = "Источник неизвестен";
     private readonly string directory;
@@ -286,6 +287,9 @@ public sealed partial class MainWindow : Window
 
     private string Address => $"127.0.0.1:{(session.Running ? session.Port : settings.Port)}";
 
+    private string? NetworkProxyAddress => session.Running && session.NetworkAddress is { } address
+        ? $"{address}:{session.Port}" : null;
+
     private void UpdateCaptureStatus()
     {
         bool running = session.Running;
@@ -298,7 +302,10 @@ public sealed partial class MainWindow : Window
         CaptureButton.Classes.Set("active", running);
         CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
-        Listener.Content = Address;
+        var networkAddress = NetworkProxyAddress;
+        Listener.Content = networkAddress ?? Address;
+        ToolTip.SetTip(Listener, networkAddress == null ? "Скопировать адрес прокси" :
+            $"Скопировать адрес для устройств в сети\nЛокальный прокси: {Address}");
         UpdateSystemProxyState();
     }
 
@@ -627,7 +634,7 @@ public sealed partial class MainWindow : Window
     private async void CopyAddress(object? sender, RoutedEventArgs e)
     {
         if (Clipboard is { } clipboard)
-            try { await clipboard.SetTextAsync(Address); }
+            try { await clipboard.SetTextAsync(NetworkProxyAddress ?? Address); }
             catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 

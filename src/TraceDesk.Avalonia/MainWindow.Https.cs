@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 
 namespace TraceDesk.Avalonia;
@@ -211,7 +213,14 @@ public sealed partial class MainWindow
             }
         }
         if (closing) return false;
-        session.Start(settings.Port);
+        IPAddress? networkAddress = settings.NetworkAddress is { } address ? IPAddress.Parse(address) : null;
+        try { session.Start(settings.Port, networkAddress); }
+        catch (SocketException ex) when (networkAddress != null)
+        {
+            throw new InvalidOperationException(
+                $"Не удалось запустить прокси на порту {settings.Port} с доступом через {networkAddress}. " +
+                $"Проверьте порт и адрес в «Настройки → Общие…». {ex.Message}", ex);
+        }
         return true;
     }
 

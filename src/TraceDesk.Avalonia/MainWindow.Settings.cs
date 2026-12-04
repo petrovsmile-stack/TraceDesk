@@ -8,6 +8,9 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -425,8 +428,20 @@ public sealed partial class MainWindow
     private async void EditGeneralSettings(object? sender, RoutedEventArgs e)
     {
         var port = Number(settings.Port, 65535);
+        const string localOnly = "Только этот компьютер";
+        var addresses = new List<string> { localOnly };
+        addresses.AddRange(NetworkInterface.GetAllNetworkInterfaces()
+            .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
+            .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
+            .Select(item => item.Address)
+            .Where(address => address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address))
+            .Select(address => address.ToString()).Distinct().Order());
+        if (settings.NetworkAddress is { } savedAddress && !addresses.Contains(savedAddress)) addresses.Add(savedAddress);
+        var network = new ComboBox { Name = "NetworkProxyAddress", ItemsSource = addresses,
+            SelectedItem = settings.NetworkAddress ?? localOnly };
         var timing = new ComboBox
         {
+            Name = "CaptureTimingMode",
             ItemsSource = new[] { "Выключены", "Базовые", "Диагностика соединений (DNS, TCP, TLS)" },
             SelectedIndex = (int)session.Timings
         };
@@ -449,7 +464,9 @@ public sealed partial class MainWindow
         browse.IsVisible = productionProfile;
         var pane = new StackPanel { Width = 430, Spacing = 6, Children =
         {
-            Field("Порт прослушивания", port), Field("Лимит запросов", requests), Field("Размер журнала, МБ", megabytes),
+            Field("Порт прослушивания", port), Field("Доступ по локальной сети", network),
+            Note("Для подключения телефона выберите IPv4 компьютера в той же сети."),
+            Field("Лимит запросов", requests), Field("Размер журнала, МБ", megabytes),
             Field("Тайминги новых запросов", timing), Note("Папка ресурсов"), resource, browse
         }};
         if (!await Dialog("Общие настройки", pane, "Сохранить", validate: () =>
@@ -466,13 +483,15 @@ public sealed partial class MainWindow
             catch (Exception ex) when (IsEditableError(ex)) { Message(resource, ex.Message, "Error"); return false; }
         })) return;
         session.Timings = (TimingMode)timing.SelectedIndex;
-        settings = settings with { Port = (int)port.Value!.Value, Timings = session.Timings };
+        var networkAddress = network.SelectedIndex > 0 ? (string?)network.SelectedItem : null;
+        settings = settings with { Port = (int)port.Value!.Value, Timings = session.Timings, NetworkAddress = networkAddress };
         SavePreferences();
         RefreshJournal();
         UpdateCounts();
         UpdateCaptureStatus();
         if (pendingFolder != null) Feedback.Text = "Папка ресурсов изменится после перезапуска.";
-        else if (session.Running) Feedback.Text = "Новый порт будет использован при следующем запуске захвата.";
+        else if (session.Running && (session.Port != settings.Port || session.NetworkAddress?.ToString() != networkAddress))
+            Feedback.Text = "Настройки подключения вступят в силу при следующем запуске захвата.";
         static NumericUpDown Number(int value, int max) => new()
         {
             Classes = { "settingsNumber" }, Minimum = 1, Maximum = max, Value = value, FormatString = "0"

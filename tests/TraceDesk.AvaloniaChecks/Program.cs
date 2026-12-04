@@ -81,7 +81,10 @@ try
     {
         Call(owner, "EditGeneralSettings", null, new RoutedEventArgs());
         var dialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
-        dialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = (int)mode;
+        var choices = dialog.GetVisualDescendants().OfType<ComboBox>();
+        var network = choices.Single(box => box.Name == "NetworkProxyAddress");
+        Check(Equals(network.SelectedItem, "Только этот компьютер"), "existing preferences keep capture on loopback");
+        choices.Single(box => box.Name == "CaptureTimingMode").SelectedIndex = (int)mode;
         dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Wait(() => Field<TraceSession>(owner, "session").Timings == mode);
