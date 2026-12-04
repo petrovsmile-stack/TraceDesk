@@ -120,6 +120,16 @@ dotnet run --project tests/TraceDesk.DesktopChecks -c Release
 dotnet run --project src/TraceDesk.Avalonia
 ```
 
+Для сборки автономных ZIP под Windows x64, macOS Apple Silicon и macOS Intel используйте Python 3.11+ и .NET 10 SDK.
+
+```powershell
+python .\Publish-TraceDesk.Avalonia.py
+```
+
+Архивы появятся в `artifacts`. Аргумент `--rid win-x64`, `--rid osx-arm64` или `--rid osx-x64` позволяет собрать одну платформу. Для отдельного SDK укажите `--dotnet .\.tools\dotnet\dotnet.exe`.
+
+Скрипт добавляет тексты лицензий и уведомления из репозитория и пакетов NuGet. Список компонентов находится в `licenses/THIRD-PARTY-NOTICES.txt` в Windows-сборке и в `TraceDesk.app/Contents/Resources/licenses/` на macOS. Если для новой зависимости нет текста лицензии, скрипт останавливает упаковку.
+
 Для Linux нужна системная библиотека SQLite (`libsqlite3.so.0`, пакет `libsqlite3-0` в Ubuntu). В macOS используется системная SQLite.
 
 Доступны HTTP/HTTPS-захват с ручным подключением клиента, журнал на диске, фильтры по URL, методу, статусу, хостам и приложениям, просмотр запроса и ответа, импорт и экспорт HAR. Положение инспектора переключается между нижней и правой панелью. Приложение использует существующие палитры TraceDesk и отдельный каталог данных `TraceDesk.Avalonia` внутри каталога локальных данных пользователя.
