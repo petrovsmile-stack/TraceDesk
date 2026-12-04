@@ -236,16 +236,19 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
-    private async void ToggleCapture(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
+    private async void ToggleCapture(object? sender, RoutedEventArgs e)
     {
-        if (session.Running)
+        if (!session.Running)
+        {
+            OpenCaptureOptions(sender, e);
+            return;
+        }
+        await RunCaptureAction(async () =>
         {
             await RestoreOwnedSystemProxy();
             await session.StopAsync();
-        }
-        else if (systemProxy != null) await ChangeSystemProxy();
-        else session.Start(settings.Port);
-    });
+        });
+    }
 
     private async Task RunCaptureAction(Func<Task> action)
     {
@@ -276,13 +279,11 @@ public sealed partial class MainWindow : Window
     private void UpdateCaptureStatus()
     {
         bool running = session.Running;
-        bool needsRestore = systemProxy?.HasRecovery == true;
-        string label = running ? "Остановить захват" : systemProxy == null ? "Начать захват"
-            : needsRestore ? "Восстановить прокси" : $"Подключить {systemProxy.PlatformName}";
-        CaptureIcon.Kind = running ? "Stop" : systemProxy == null ? "Play" : needsRestore ? "Restore" : "Connect";
+        string label = running ? "Остановить захват" : "Начать захват";
+        CaptureIcon.Kind = running ? "Stop" : "Play";
+        CaptureModeChevron.IsVisible = !running;
         CaptureLabel.Text = label;
-        ToolTip.SetTip(CaptureButton, !running && systemProxy != null && !needsRestore
-            ? $"{label} и начать захват" : label);
+        ToolTip.SetTip(CaptureButton, running ? label : "Выбрать способ захвата");
         AutomationProperties.SetName(CaptureButton, label);
         CaptureButton.Classes.Set("active", running);
         CaptureState.Text = running ? "Захват включён" : "Захват остановлен";

@@ -137,6 +137,7 @@
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <local:IconGlyph x:Name="CaptureIcon" Kind="Play" />
                         <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
+                        <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
                       </StackPanel>
                     </Button>
                     <Border x:Name="CaptureOptionsDivider" Width="1" Height="17" VerticalAlignment="Center"

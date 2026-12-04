@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using TraceDesk.Core;
@@ -37,29 +38,45 @@ public sealed partial class MainWindow
 
     private void OpenCaptureOptions(object? sender, RoutedEventArgs e)
     {
-        if (systemProxy == null) return;
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
-        if (session.Running)
+        if (!session.Running)
+        {
+            var manual = Command("Начать ручной захват", () => RunCaptureAction(() =>
+            {
+                session.Start(settings.Port);
+                return Task.CompletedTask;
+            }), toggle: false, icon: "Play");
+            Describe(manual, $"Укажите {Address} в настройках прокси приложения.");
+            menu.Items.Add(manual);
+        }
+        if (systemProxy != null)
         {
             string label;
             string icon;
             if (systemProxy.ActiveTarget != null)
-                (label, icon) = ($"Отключить {systemProxy.PlatformName}", "Disconnect");
+                (label, icon) = ($"Отключить прокси {systemProxy.PlatformName}", "Disconnect");
             else if (systemProxy.HasRecovery)
                 (label, icon) = ("Восстановить прокси", "Restore");
             else
-                (label, icon) = ($"Подключить {systemProxy.PlatformName}", "Connect");
-            menu.Items.Add(Command(label, () => RunCaptureAction(ChangeSystemProxy), toggle: false, icon: icon));
+                (label, icon) = ($"Подключить прокси {systemProxy.PlatformName}", "Connect");
+            var system = Command(label, () => RunCaptureAction(ChangeSystemProxy), toggle: false, icon: icon);
+            if (icon == "Connect") Describe(system, "Направить запросы приложений с системным прокси через TraceDesk.");
+            menu.Items.Add(system);
         }
-        else
+        var anchor = session.Running ? CaptureOptionsButton : CaptureButton;
+        FlyoutBase.SetAttachedFlyout(anchor, menu);
+        FlyoutBase.ShowAttachedFlyout(anchor);
+
+        static void Describe(MenuItem item, string detail)
         {
-            menu.Items.Add(Command("Начать захват вручную", () => RunCaptureAction(() =>
+            string title = (string)item.Header!;
+            AutomationProperties.SetName(item, title);
+            AutomationProperties.SetHelpText(item, detail);
+            item.Header = new StackPanel
             {
-                session.Start(settings.Port);
-                return Task.CompletedTask;
-            }), toggle: false, icon: "Play"));
+                Children = { new TextBlock { Text = title }, ToolEditorUi.Note(detail) }
+            };
         }
-        menu.ShowAt(CaptureOptionsButton);
     }
 
     private async Task<SystemProxyTarget?> SelectProxyTarget(IReadOnlyList<SystemProxyTarget> targets)
@@ -86,7 +103,7 @@ public sealed partial class MainWindow
 
     private void UpdateSystemProxyState()
     {
-        CaptureOptionsButton.IsVisible = CaptureOptionsDivider.IsVisible = systemProxy != null;
+        CaptureOptionsButton.IsVisible = CaptureOptionsDivider.IsVisible = session.Running && systemProxy != null;
         if (session.Running && systemProxy?.ActiveTarget != null)
             CaptureState.Text = $"Захват включён · {systemProxy.PlatformName}";
     }

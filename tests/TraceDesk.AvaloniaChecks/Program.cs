@@ -16,7 +16,8 @@ AvaloniaSynchronizationContext.InstallIfNeeded();
 
 var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
 File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
-var owner = new MainWindow(directory.FullName, null);
+var proxy = SystemProxyConnection.Create(directory.FullName);
+var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
@@ -28,6 +29,15 @@ try
         t.Text?.Contains("127.0.0.1:18123") == true && t.Text.Contains("Порт прослушивания")),
         "guide shows the configured port and where to change it");
     tour.Close();
+    var capture = owner.FindControl<Button>("CaptureButton")!;
+    capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var modes = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(capture)!;
+    var modesOffered = modes.Items.OfType<MenuItem>().Select(AutomationProperties.GetName).ToArray();
+    Check(modes.IsOpen && owner.FindControl<TextBlock>("CaptureLabel")!.Text == "Начать захват"
+        && !Field<TraceSession>(owner, "session").Running && modesOffered.Contains("Начать ручной захват")
+        && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}")),
+        "start capture opens the applicable modes without starting the listener");
+    modes.Hide();
     var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var timingTab = responseInspector.FindControl<TabItem>("TimingTab")!;
     Check(timingTab.IsVisible && !owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<TabItem>("TimingTab")!.IsVisible,
