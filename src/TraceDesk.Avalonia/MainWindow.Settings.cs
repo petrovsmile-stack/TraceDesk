@@ -76,16 +76,18 @@ public sealed partial class MainWindow
         Opened += (_, _) => { if (productionProfile && !journalConfig.TourSeen) OpenTour(null, new RoutedEventArgs()); };
     }
 
-    private void SaveJournalConfiguration() => Run(() =>
+    private void SaveJournalConfiguration() => Run(() => WriteJournalConfiguration(journalConfig));
+
+    private void WriteJournalConfiguration(JournalConfiguration configuration)
     {
         string temp = JournalConfigPath + ".tmp";
         try
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(journalConfig));
+            File.WriteAllText(temp, JsonSerializer.Serialize(configuration));
             File.Move(temp, JournalConfigPath, true);
         }
         finally { File.Delete(temp); }
-    });
+    }
 
     private void ApplyShortcuts()
     {

@@ -69,6 +69,7 @@ internal static class ScriptRunner
     {
         if (rule is null) return original;
         bool proxyman = rule.Format == ScriptRule.ProxymanFormat;
+        if (proxyman && !(stage == "Request" ? rule.ProxymanRequest : rule.ProxymanResponse)) return original;
         var code = proxyman ? rule.ProxymanCode : stage == "Request" ? rule.RequestCode : rule.ResponseCode;
         if (string.IsNullOrWhiteSpace(code)) return original;
         (request ?? original).Clock?.Switch(stage == "Request" ? TimingStage.RequestScript : TimingStage.ResponseScript);

@@ -61,7 +61,9 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
         });
         var formatBar = new DockPanel();
-        var selectors = Row(Label("Формат"), format, openFile);
+        var onRequest = new CheckBox { Content = "Запрос", IsChecked = rule.ProxymanRequest };
+        var onResponse = new CheckBox { Content = "Ответ", IsChecked = rule.ProxymanResponse };
+        var selectors = Row(Label("Формат"), format, openFile, onRequest, onResponse);
         DockPanel.SetDock(selectors, Dock.Left);
         help.Margin = new Thickness(8, 0, 0, 0);
         formatBar.Children.Add(selectors);
@@ -75,6 +77,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             if (compatible && tabs.SelectedItem is TabItem selected && Array.IndexOf(nativeTabs, selected) >= 0)
                 nativeIndex = tabs.SelectedIndex;
             openFile.IsVisible = compatible;
+            onRequest.IsVisible = onResponse.IsVisible = compatible;
             help.Text = compatible ? "onRequest / onResponse · локальные HTTP-обмены" : "Обработчики запроса и ответа · TraceDesk";
             tabs.ItemsSource = compatible ? [compatibilityTab] : nativeTabs;
             tabs.SelectedIndex = compatible ? 0 : nativeIndex;
@@ -126,6 +129,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             {
                 Id = rule.Id, Pattern = fields.Url, MatchKind = fields.MatchKind,
                 Format = IsProxyman() ? ScriptRule.ProxymanFormat : ScriptRule.NativeFormat,
+                ProxymanRequest = onRequest.IsChecked == true, ProxymanResponse = onResponse.IsChecked == true,
                 RequestCode = request.Text, ResponseCode = response.Text, ProxymanCode = imported.Text
             };
             fields.Apply(updated);

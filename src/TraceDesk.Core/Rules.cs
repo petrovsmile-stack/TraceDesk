@@ -19,21 +19,23 @@ public abstract class EndpointRule : Rule
 {
     public string Host { get; set; } = "localhost";
     public string Path { get; set; } = "/";
+    public string? Pattern { get; set; }
+    public string MatchKind { get; set; } = "Exact";
     internal bool Matches(Packet packet, Uri uri) => MatchesMethod(packet.Method)
-        && (Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase)
-            || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase))
-        && Path == uri.AbsolutePath;
+        && (Pattern != null ? UrlMatcher.Matches(packet.Url, Pattern, MatchKind) :
+            (Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase) || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase))
+            && Path == uri.AbsolutePath);
 }
 
 public sealed class BreakpointRule : EndpointRule
 {
     public string Stage { get; set; } = "Both";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Address => Pattern ?? Host + Path;
 }
 
 public sealed class MapRule : EndpointRule
 {
-    public string? Pattern { get; set; }
-    public string MatchKind { get; set; } = "Exact";
     [System.Text.Json.Serialization.JsonIgnore]
     public string UrlExpression => Pattern ?? LegacyExpression();
     private string LegacyExpression()
@@ -64,6 +66,8 @@ public sealed class ScriptRule : Rule
     public string RequestCode { get; set; } = "";
     public string ResponseCode { get; set; } = "";
     public string ProxymanCode { get; set; } = "";
+    public bool ProxymanRequest { get; set; } = true;
+    public bool ProxymanResponse { get; set; } = true;
 
     internal bool Matches(string url) => UrlMatcher.Matches(url, Pattern, MatchKind);
 }
@@ -239,7 +243,7 @@ public sealed class RuleEngine
             }
             foreach (var rule in value.Breakpoints.Cast<EndpointRule>().Concat(value.Maps))
             {
-                if (rule is MapRule { Pattern: not null } map)
+                if (rule is { Pattern: not null } map)
                 {
                     if (string.IsNullOrWhiteSpace(map.Pattern) || map.MatchKind is not ("Exact" or "Mask" or "Regex"))
                         throw new ArgumentException("Укажите URL и режим сопоставления.");
@@ -289,6 +293,56 @@ public sealed class RuleEngine
         }
     }
 
+    internal int ImportRules(ProxymanProfile profile, bool breakpoints, bool scripts, bool maps, IReadOnlySet<string>? skippedMaps = null)
+    {
+        lock (_gate)
+        {
+            var set = Read();
+            var files = new List<string>();
+            int added = 0;
+            try
+            {
+                if (breakpoints) set.BreakpointsEnabled = Merge(set.Breakpoints, profile.Breakpoints, set.BreakpointsEnabled, profile.BreakpointsEnabled);
+                if (scripts) set.ScriptsEnabled = Merge(set.Scripts, profile.Scripts, set.ScriptsEnabled, profile.ScriptsEnabled);
+                if (maps)
+                {
+                    var selected = profile.Maps.Where(m => skippedMaps?.Contains(m.Rule.Id) != true).DistinctBy(m => m.Rule.Id).ToArray();
+                    var bodies = selected.ToDictionary(m => m.Rule.Id, m => m.Body);
+                    set.MapsEnabled = Merge(set.Maps, selected.Select(m => m.Rule), set.MapsEnabled, profile.MapsEnabled, map =>
+                    {
+                        map.FilePath = Path.Combine(_directory, "responses", Guid.NewGuid().ToString("N") + ".body");
+                        WriteAtomic(map.FilePath, bodies[map.Id]);
+                        files.Add(map.FilePath);
+                    });
+                }
+                if (added > 0) Save(set);
+                return added;
+            }
+            catch
+            {
+                foreach (string file in files)
+                    if (!_state.Maps.Any(map => map.FilePath == file)) File.Delete(file);
+                throw;
+            }
+
+            bool Merge<T>(List<T> current, IEnumerable<T> incoming, bool active, bool? sourceActive, Action<T>? prepare = null) where T : Rule
+            {
+                var ids = current.Select(item => item.Id).ToHashSet();
+                bool enabled = current.Count == 0 ? sourceActive ?? active : active;
+                foreach (var original in incoming)
+                {
+                    if (!ids.Add(original.Id)) continue;
+                    var copy = JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(original))!;
+                    if (enabled && sourceActive == false) copy.Enabled = false;
+                    prepare?.Invoke(copy);
+                    current.Add(copy);
+                    added++;
+                }
+                return current.Count == 0 ? active : enabled;
+            }
+        }
+    }
+
     private static void WriteAtomic(string path, byte[] bytes)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -325,8 +379,7 @@ public sealed class RuleEngine
         Packet prepared = await ScriptRunner.RunAsync(script, request, "Request", note, token,
             line => ScriptConsole?.Invoke(script!.Id, line)).ConfigureAwait(false);
         clock?.Switch(TimingStage.Proxy);
-        var breakpoint = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
-            r.Matches(prepared, new Uri(prepared.Url)) && r.Stage is "Both" or "Request") : null;
+        var breakpoint = FindBreakpoint(prepared, "Request");
         if (breakpoint != null) clock?.Switch(TimingStage.RequestPause);
         prepared = await PauseAsync(breakpoint, "Request", prepared, prepared, note, token).ConfigureAwait(false);
         clock?.Switch(TimingStage.Proxy);
@@ -334,15 +387,13 @@ public sealed class RuleEngine
         request.Url = prepared.Url;
         request.Headers = prepared.Headers;
         request.Body = prepared.Body;
-        Uri target = new(request.Url);
         MapRule? map = null;
         foreach (var candidate in rules.MapsEnabled ? rules.Maps.Where(r => r.MatchesMethod(request.Method)) : [])
         {
             try { if (candidate.MatchesUrl(request.Url)) { map = candidate; break; } }
             catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
         }
-        var responseBreak = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
-            r.Matches(request, target) && r.Stage is "Both" or "Response") : null;
+        var responseBreak = FindBreakpoint(request, "Response");
         request.StreamAllowed = script == null && responseBreak == null;
         Packet response;
         if (map is null) response = await forward(request, token).ConfigureAwait(false);
@@ -368,6 +419,18 @@ public sealed class RuleEngine
             line => ScriptConsole?.Invoke(script!.Id, line), request).ConfigureAwait(false);
         clock?.Switch(responseBreak != null ? TimingStage.ResponsePause : TimingStage.Proxy);
         return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
+
+        BreakpointRule? FindBreakpoint(Packet packet, string stage)
+        {
+            if (!rules.BreakpointsEnabled) return null;
+            var uri = new Uri(packet.Url);
+            foreach (var rule in rules.Breakpoints.Where(r => r.Stage == "Both" || r.Stage == stage))
+            {
+                try { if (rule.Matches(packet, uri)) return rule; }
+                catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + rule.Name); }
+            }
+            return null;
+        }
     }
 
     private async Task<Packet> PauseAsync(BreakpointRule? rule, string stage, Packet message, Packet request,

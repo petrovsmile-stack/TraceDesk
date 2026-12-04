@@ -259,9 +259,8 @@ internal sealed partial class McpService
     private static bool RuleLoopback(Rule rule) => rule switch
     {
         ScriptRule { MatchKind: "Exact" } script => LoopbackHost(HttpUrl(script.Pattern).IdnHost),
-        MapRule { Pattern: not null, MatchKind: "Exact" } map => LoopbackHost(HttpUrl(map.Pattern).IdnHost),
-        MapRule { Pattern: null } map => LoopbackHost(map.Host),
-        BreakpointRule point => LoopbackHost(point.Host),
+        EndpointRule { Pattern: not null, MatchKind: "Exact" } endpoint => LoopbackHost(HttpUrl(endpoint.Pattern).IdnHost),
+        EndpointRule { Pattern: null } endpoint => LoopbackHost(endpoint.Host),
         _ => false
     };
 
@@ -270,7 +269,8 @@ internal sealed partial class McpService
         ScriptRule script => new { script.Id, script.Name, script.Method, script.Enabled, pattern = Url(script.Pattern, sensitive),
             script.MatchKind, script.Format, proxymanCode = details ? script.ProxymanCode : null,
             requestCode = details ? script.RequestCode : null, responseCode = details ? script.ResponseCode : null },
-        BreakpointRule point => new { point.Id, point.Name, point.Method, point.Enabled, point.Host, point.Path, point.Stage },
+        BreakpointRule point => new { point.Id, point.Name, point.Method, point.Enabled, point.Host, point.Path, point.Stage,
+            pattern = point.Pattern == null ? null : Url(point.Pattern, sensitive), point.MatchKind },
         MapRule map => new { map.Id, map.Name, map.Method, map.Enabled, pattern = Url(map.UrlExpression, sensitive), map.MatchKind, map.Status,
             headers = details ? map.Headers.Select(header => !sensitive && SensitiveName(header.Name) ? header with { Value = Mask } : header).ToArray() : null },
         _ => throw new ArgumentException("Неизвестный тип правила.")

@@ -46,6 +46,7 @@
         </MenuItem>
         <MenuItem Header="_Настройки">
           <MenuItem Header="Общие…" local:IconGlyph.MenuIcon="Settings" Click="EditGeneralSettings" />
+          <MenuItem Header="Импорт настроек Proxyman…" local:IconGlyph.MenuIcon="Import" Click="ImportProxyman" />
           <MenuItem x:Name="WrapMenu" Header="Перенос строк" ToggleType="CheckBox" local:IconGlyph.MenuIcon="Wrap" Click="ToggleWrap">
             <MenuItem.Styles>
               <Style Selector="MenuItem#WrapMenu:checked /template/ ContentControl#PART_ToggleIconPresenter">

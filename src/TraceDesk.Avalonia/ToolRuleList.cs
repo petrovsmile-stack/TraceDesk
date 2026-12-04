@@ -80,8 +80,7 @@ internal sealed class ToolRuleList : Grid
         switch (kind)
         {
             case RuleTool.Breakpoints:
-                Column("Хост", nameof(EndpointRule.Host), new DataGridLength(170));
-                Column("Путь", nameof(EndpointRule.Path), new DataGridLength(1, DataGridLengthUnitType.Star));
+                Column("Адрес", nameof(BreakpointRule.Address), new DataGridLength(1, DataGridLengthUnitType.Star));
                 Column("Этап", nameof(BreakpointRule.Stage), new DataGridLength(85));
                 break;
             case RuleTool.Maps:
@@ -166,6 +165,7 @@ internal sealed class ToolRuleList : Grid
             {
                 Id = id, Name = source.Name + " (копия)", Enabled = source.Enabled, Method = source.Method,
                 Pattern = source.Pattern, MatchKind = source.MatchKind, Format = source.Format,
+                ProxymanRequest = source.ProxymanRequest, ProxymanResponse = source.ProxymanResponse,
                 RequestCode = source.RequestCode, ResponseCode = source.ResponseCode, ProxymanCode = source.ProxymanCode
             });
         }, id);

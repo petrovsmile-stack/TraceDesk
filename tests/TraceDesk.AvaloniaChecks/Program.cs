@@ -10,6 +10,17 @@ using Avalonia.VisualTree;
 using TraceDesk.Avalonia;
 using TraceDesk.Core;
 
+if (args is ["--inspect-proxyman", var profileDirectory])
+{
+    var profile = ProxymanProfile.Read(profileDirectory);
+    Console.WriteLine($"Breakpoints={profile.Breakpoints.Count} Scripts={profile.Scripts.Count} Maps={profile.Maps.Count} " +
+        $"Pinned={profile.Pinned.Count} Include={profile.Included.Count} Exclude={profile.Excluded.Count} " +
+        $"HTTPS={profile.Https.Count} Port={profile.Port} Warnings={profile.Warnings.Count}");
+    foreach (var group in profile.Warnings.GroupBy(w => (w.Result, w.Category)))
+        Console.WriteLine($"{group.Key.Result} {group.Key.Category}: {group.Count()}");
+    return;
+}
+
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .SetupWithoutStarting();
 AvaloniaSynchronizationContext.InstallIfNeeded();
@@ -66,12 +77,112 @@ try
     CheckComparison(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
+    CheckProxymanImport(owner, directory.FullName);
 }
 finally
 {
     owner.Close();
     Wait(() => !owner.IsVisible);
     directory.Delete(true);
+}
+
+static void CheckProxymanImport(MainWindow owner, string directory)
+{
+    string source = Path.Combine(directory, "source");
+    Check(ProxymanProfile.ReadIfPresent(source) == null, "missing default profile triggers manual selection");
+    Directory.CreateDirectory(source);
+    Check(ProxymanProfile.ReadIfPresent(source) == null, "empty default folder triggers manual selection");
+    void Write(string name, string content)
+    {
+        string path = Path.Combine(source, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+    Write("config.json", """{"PROXY_PORT":18222,"APP_CONFIG_KEY_SCRIPTING_TOOL_IS_ENABLED":false,"APP_CONFIG_KEY_ALLOW_LIST_TOOL_IS_ENABLED":false}""");
+    Write("user-data/SourceListService.json", """{"pinnedDomains":["pinned.test"]}""");
+    Write("user-data/AllowListFile", """[{"url":"allow.test"},{"url":"*.skip.test"}]""");
+    Write("user-data/BlockListFile", """[{"url":"block.test"},{"url":"https://extra.test:443/path"}]""");
+    Write("user-data/ssl-proxying-list-tool.json", """{"entries":[{"type":"DOMAIN","name":"tls.test"}]}""");
+    Write("debugging-rules/BreakpointFiles-RuleTree.json", """
+        {"nodes":[{"isEnabled":false,"children":[{"name":"bp","entry":{"id":"b","method":{"matchingMode":"exact","exactHTTPMethod":{"name":"GET"}},"matcher":{"pattern":"^http://localhost/b$"},"responseEnablded":true}}]}]}
+        """);
+    Write("debugging-rules/ScriptingFiles-RuleTree.json", """
+        {"nodes":[{"name":"js","entry":{"id":"s","method":{"matchingMode":"any"},"matcher":{"pattern":"^http://localhost/b$"},"filePath":"old/path/test.js","isEnableRequest":false,"isEnableResponse":true}}]}
+        """);
+    Write("scripts/test.js","function onResponse(context,url,request,response){return response;}");
+    Write("debugging-rules/MapLocalFiles-RuleTree.json", """
+        {"nodes":[{"name":"map","entry":{"id":"m","method":{"matchingMode":"any"},"matcher":{"pattern":"^http://localhost/b$"},"localFile":{"path":"reply.json"},"advanceSettings":{"delayMs":450}}},
+        {"name":"missing","entry":{"id":"x","method":{"matchingMode":"any"},"matcher":{"pattern":".*"},"localFile":{"path":"missing.json"}}}]}
+        """);
+    Write("map-local/reply.json","HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 42\r\n\r\n{\"ok\":true}");
+    var profile = ProxymanProfile.Read(source);
+    Check(profile.Warnings.Count(w => w.Result == ProxymanProfile.Outcome.Skipped) == 3
+        && profile.Warnings.Single(w => w.Result == ProxymanProfile.Outcome.Adjusted).Entry == "map"
+        && profile.Included.SetEquals(["allow.test"]), "report distinguishes skipped entries from imported maps without delay");
+    var session = Field<TraceSession>(owner, "session");
+    Window Open()
+    {
+        Call(owner, "PreviewProxyman", profile, source);
+        return owner.OwnedWindows.Single(w => w.Title == "Импорт настроек Proxyman");
+    }
+    var preview = Open();
+    Check(preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("Будут пропущены: 3") == true),
+        "import outcomes are visible before opening the report");
+    Check(preview.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Сменить папку…")), "profile folder can be changed after discovery");
+    Wait(() => preview.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == "*.skip.test"));
+    Check(preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("Восстановите файл") == true),
+        "details identify the original entry and how to fix it");
+    Write("map-local/missing.json", "{}");
+    preview.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Перечитать профиль"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Замечания (3)"));
+    Check(!preview.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == "missing"),
+        "rereading the profile replaces resolved notices before import");
+    preview.Close();
+    Check(!session.Rules.Read().Maps.Any(), "cancel leaves destination rules intact");
+    void Apply(int added, bool skipMap = false)
+    {
+        var dialog = Open();
+        var sourceRow = (StackPanel)dialog.GetVisualDescendants().OfType<SelectableTextBlock>()
+            .Single(t => t.Text == "https://extra.test:443/path").Parent!;
+        var hostBox = sourceRow.GetVisualDescendants().OfType<TextBox>().Single();
+        Check(hostBox.Text == "extra.test", "preview extracts the exact host from a URL");
+        void Choose(string label) => sourceRow.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Choose("Преобразовать в хост");
+        if (skipMap)
+        {
+            var mapRow = (StackPanel)dialog.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Text == "map").Parent!;
+            mapRow.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Пропустить"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Choose("Пропустить");
+        Choose("Преобразовать в хост");
+        dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content,"Импортировать"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => owner.FindControl<TextBlock>("Feedback")!.Text?.Contains($"Добавлено правил: {added}.") == true);
+    }
+    Apply(2, skipMap: true);
+    Check(session.Rules.Read().Maps.Count == 0, "skipped map is not saved");
+    Apply(1);
+    var rules = session.Rules.Read();
+    Check(rules.Breakpoints.Single() is { Enabled:false, Stage:"Response", Method:"GET" }
+        && rules.Scripts.Single() is { ProxymanRequest:false, ProxymanResponse:true } && !rules.ScriptsEnabled,
+        "group state, tool state, method and stages survive");
+    var map = rules.Maps.Single();
+    Check(map.Status == 201 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
+        && File.ReadAllText(map.FilePath) == "{\"ok\":true}" && map.Headers.Single().Name == "Content-Type",
+        "local response body, headers, status and matcher survive");
+    using var journal = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "journal-ui.json")));
+    var cfg = journal.RootElement;
+    Check(cfg.GetProperty("PinnedHosts").EnumerateArray().Any(v => v.GetString() == "pinned.test")
+        && cfg.GetProperty("ExcludeHosts").EnumerateArray().Select(v => v.GetString()).ToHashSet().SetEquals(["block.test", "extra.test"])
+        && !cfg.GetProperty("IncludeHostsEnabled").GetBoolean() && session.InspectHosts.Contains("tls.test"),
+        "journal policies, pinned hosts and HTTPS selection are applied separately");
+    using var prefs = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory,"window.json")));
+    Check(prefs.RootElement.GetProperty("Port").GetInt32() == 18222, "proxy port persists");
+    Apply(0);
+    Check(session.Rules.Read().Maps.Single().FilePath == map.FilePath, "repeat import reuses existing records and body");
 }
 
 static void CheckAppearanceMenu(MainWindow owner)

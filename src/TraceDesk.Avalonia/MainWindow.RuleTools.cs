@@ -230,6 +230,7 @@ public sealed partial class MainWindow
         var method = Method(rule.Method);
         var host = Input(rule.Host);
         var path = Input(rule.Path);
+        var pattern = Input(rule.Pattern ?? "");
         string[] stages = ["Request", "Response", "Both"];
         string[] stageNames = ["Запрос", "Ответ", "Оба"];
         var stage = Choices(stageNames, stageNames[Math.Max(0, Array.IndexOf(stages, rule.Stage))], "Этап паузы");
@@ -239,7 +240,9 @@ public sealed partial class MainWindow
         {
             Width = 530, Spacing = 6, Children =
             {
-                Field("Название правила", name), enabled, Field("Метод", method), Field("Хост", host), Field("Путь", path),
+                Field("Название правила", name), enabled, Field("Метод", method),
+                rule.Pattern == null ? Field("Хост", host) : Field($"Выражение URL ({rule.MatchKind})", pattern),
+                new StackPanel { IsVisible = rule.Pattern == null, Children = { Field("Путь", path) } },
                 Field("Этап паузы", stage), status
             }
         };
@@ -254,6 +257,7 @@ public sealed partial class MainWindow
                 {
                     Id = rule.Id, Name = name.Text?.Trim() ?? "", Method = (string)method.SelectedItem!,
                     Host = host.Text?.Trim() ?? "", Path = path.Text?.Trim() ?? "",
+                    Pattern = rule.Pattern == null ? null : pattern.Text?.Trim() ?? "", MatchKind = rule.MatchKind,
                     Stage = stages[stage.SelectedIndex], Enabled = enabled.IsChecked == true
                 };
                 if (updated.Name.Length == 0) throw new ArgumentException("Укажите название.");

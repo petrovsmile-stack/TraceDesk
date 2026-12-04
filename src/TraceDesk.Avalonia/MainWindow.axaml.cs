@@ -175,10 +175,15 @@ public sealed partial class MainWindow : Window
     private void SavePreferences() => Run(() =>
     {
         settings = settings with { AutoScroll = AutoScroll.IsChecked == true };
-        var path = Path.Combine(directory, "window.json");
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(settings));
-        File.Move(path + ".tmp", path, true);
+        WritePreferences(settings);
     });
+
+    private void WritePreferences(Preferences value)
+    {
+        var path = Path.Combine(directory, "window.json");
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value));
+        File.Move(path + ".tmp", path, true);
+    }
 
     private async void CloseSession(object? sender, WindowClosingEventArgs e)
     {
@@ -187,6 +192,11 @@ public sealed partial class MainWindow : Window
         if (closing) return;
         closing = true;
         await Task.Yield();
+        if (pendingProfileImport is { } importing)
+        {
+            try { await importing; }
+            catch (Exception ex) { Feedback.Text = $"Импорт Proxyman: {ex.Message}"; }
+        }
         try
         {
             if (captureTransition != null) await captureTransition;
