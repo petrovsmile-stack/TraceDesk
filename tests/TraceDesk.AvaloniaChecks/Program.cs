@@ -76,6 +76,7 @@ try
     CheckAppearanceMenu(owner);
     CheckHostUpdates(owner);
     CheckRawInspectors(owner);
+    CheckJournalInspector(owner);
     CheckDurationEditor(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);
@@ -330,6 +331,37 @@ static void CheckEvictedPair(MainWindow owner)
         Console.WriteLine("PASS unselected body is released after eviction");
     }
     finally { compare.Stop(); }
+}
+
+static void CheckJournalInspector(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    string longValue = "a=" + new string('x', 450);
+    string url = "https://a.test/inspect?value=" + new string('a', 450);
+    session.Import([new(new Packet { Url = url, Headers = [new("Host", "a.test")] },
+        new Packet { Status = 200, Headers = [new("Set-Cookie", longValue), new("Set-Cookie", "b=2")] }, DateTimeOffset.Now, 42)]);
+    Call(owner, "RefreshJournal");
+    var grid = owner.FindControl<DataGrid>("Journal")!;
+    grid.SelectedItem = grid.ItemsSource.Cast<Exchange>().Single(x => x.Request.Url == url);
+    var inspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var tabs = inspector.FindControl<TabControl>("Tabs")!;
+    Check(!tabs.Items.OfType<TabItem>().Any(item => Equals(item.Header, "Поиск")), "journal response omits query tab");
+    tabs.SelectedItem = inspector.FindControl<TabItem>("HeadersTab");
+    var rows = inspector.FindControl<ItemsControl>("HeaderRows")!;
+    Wait(() => rows.GetVisualDescendants().OfType<HeaderValue>().Count() == 2);
+    var values = rows.GetVisualDescendants().OfType<HeaderValue>().ToArray();
+    Check(values.Select(h => h.Text).SequenceEqual([longValue, "b=2"]),
+        "journal displays repeated headers in wire order");
+    values[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
+    Check(values[0].TextWrapping == Avalonia.Media.TextWrapping.Wrap, "long header value expands in place");
+    Check(owner.FindControl<UrlPreview>("ExchangeUrl")!.Text == url, "inspector keeps complete selectable URL");
+    var row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(r => Equals(r.DataContext, grid.SelectedItem));
+    var highlight = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
+    Check(grid.RowHeight == 24 && highlight.RadiusX == 6 && highlight.StrokeThickness == 1, "compact journal has rounded selected row");
+    var composer = new PacketInspector();
+    composer.Configure(true);
+    Check(composer.FindControl<TabItem>("QueryTab")!.IsVisible, "composer retains its query tab");
+    grid.SelectedItem = null;
 }
 
 static void CheckRawInspectors(MainWindow owner)

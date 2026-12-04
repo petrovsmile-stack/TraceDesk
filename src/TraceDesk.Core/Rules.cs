@@ -368,7 +368,7 @@ public sealed class RuleEngine
         {
             foreach (var candidate in rules.Scripts.Where(s => s.MatchesMethod(request.Method)))
             {
-                if (candidate.Format == ScriptRule.ProxymanFormat && !ProxymanScript.IsTestOrigin(initial)) continue;
+               // if (candidate.Format == ScriptRule.ProxymanFormat && !ProxymanScript.IsTestOrigin(initial)) continue;
                 try { if (candidate.Matches(request.Url)) { script = candidate; break; } }
                 catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
             }
