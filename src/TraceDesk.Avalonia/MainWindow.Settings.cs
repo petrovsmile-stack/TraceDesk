@@ -418,10 +418,21 @@ public sealed partial class MainWindow
         var scales = AppearanceSettings.Scales;
         var size = Choices(sizes.Select(value => value.ToString()).ToArray(), current.FontSize.ToString(), "Размер шрифта");
         var scale = Choices(scales.Select(value => $"{value} %").ToArray(), $"{current.Scale} %", "Масштаб интерфейса");
+        var missingFont = Note();
+        void UpdateFontNote()
+        {
+            var missing = new[] { font.SelectedItem, codeFont.SelectedItem }.OfType<string>()
+                .Where(name => name != AppearanceSettings.SystemFont && !AppearanceSettings.IsInstalled(name)).Distinct().ToArray();
+            missingFont.IsVisible = missing.Length > 0;
+            missingFont.Text = $"Установите {string.Join(", ", missing)} в системе. Пока используется шрифт по умолчанию.";
+        }
+        font.SelectionChanged += (_, _) => UpdateFontNote();
+        codeFont.SelectionChanged += (_, _) => UpdateFontNote();
+        UpdateFontNote();
         var panel = new StackPanel
         {
             Width = 330, Spacing = 9,
-            Children = { Field("Шрифт интерфейса", font), Field("Шрифт текста запросов", codeFont),
+            Children = { Field("Шрифт интерфейса", font), Field("Шрифт текста запросов", codeFont), missingFont,
                 Field("Размер шрифта", size), Field("Масштаб интерфейса", scale) }
         };
         if (!await Dialog("Шрифт и масштаб", panel, "Применить")) return;

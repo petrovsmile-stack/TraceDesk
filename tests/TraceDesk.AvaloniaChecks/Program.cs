@@ -51,6 +51,7 @@ try
         using var preferences = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "window.json")));
         Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
     }
+    CheckAppearanceMenu(owner);
     CheckHostUpdates(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);
@@ -61,6 +62,37 @@ finally
     owner.Close();
     Wait(() => !owner.IsVisible);
     directory.Delete(true);
+}
+
+static void CheckAppearanceMenu(MainWindow owner)
+{
+    var menu = owner.FindControl<Menu>("CaptionMenu")!;
+    var settings = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Настройки"));
+    var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Вид"));
+    Check(settings.Items.Contains(owner.FindControl<MenuItem>("WrapMenu")!) &&
+        view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
+        "wrap in Settings and typography icon in View");
+    settings.IsSubMenuOpen = true;
+    var wrap = owner.FindControl<MenuItem>("WrapMenu")!;
+    bool original = wrap.IsChecked;
+    wrap.IsChecked = true;
+    Wait(() => wrap.GetVisualDescendants().OfType<ContentControl>().Any(c => c.Name == "PART_ToggleIconPresenter" && c.Bounds.Width > 0));
+    var tick = wrap.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Name == "PART_ToggleIconPresenter");
+    var label = wrap.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(c => c.Name == "PART_HeaderPresenter");
+    Check(tick.IsVisible && tick.Bounds.X >= label.Bounds.Right, "wrap checkmark appears to the right of the label");
+    wrap.IsChecked = false;
+    Check(!tick.IsVisible, "wrap checkmark disappears when unchecked");
+    wrap.IsChecked = original;
+    settings.IsSubMenuOpen = false;
+    var themes = owner.FindControl<MenuItem>("ThemeMenu")!.Items.OfType<MenuItem>().ToArray();
+    Check(themes.Length == App.Themes.Length && themes.All(i => i.Icon is Border { Child: Border }),
+        "each theme has a background and accent swatch");
+    Call(owner, "EditAppearance", null, new RoutedEventArgs());
+    var dialog = owner.OwnedWindows.Single(w => w.Title == "Шрифт и масштаб");
+    var fonts = dialog.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Items.Contains("Системный")).ToArray();
+    Check(fonts.Length == 2 && fonts.All(c => c.Items.Contains("DejaVu Sans Mono") && c.Items.Contains("Monaco")),
+        "both font selectors offer DejaVu Sans Mono and Monaco");
+    dialog.Close();
 }
 
 static void CheckHostUpdates(MainWindow owner)

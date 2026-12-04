@@ -89,17 +89,24 @@ public sealed partial class App : Application
         return dialog;
     }
 
+    internal static readonly IReadOnlyDictionary<string, Dictionary<string, Color>> Palettes =
+        Themes.ToDictionary(theme => theme.Key, theme => ReadPalette(theme.Key));
+
+    private static Dictionary<string, Color> ReadPalette(string key)
+    {
+        using var stream = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.Palette." + key)
+            ?? throw new InvalidOperationException($"Не найдена палитра {key}.");
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        return XDocument.Load(stream).Root!.Elements().Where(item => item.Name.LocalName == "SolidColorBrush")
+            .ToDictionary(item => (string)item.Attribute(xaml + "Key")!, item => Color.Parse((string)item.Attribute("Color")!));
+    }
+
     internal void ApplyTheme(string key)
     {
         var theme = Themes.FirstOrDefault(theme => theme.Key == key);
         if (theme.Key == null) theme = Themes[0];
-        using var stream = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.Palette." + theme.Key)
-            ?? throw new InvalidOperationException($"Не найдена палитра {theme.Key}.");
-        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
-        foreach (var brush in XDocument.Load(stream).Root!.Elements().Where(item => item.Name.LocalName == "SolidColorBrush"))
+        foreach (var (name, color) in Palettes[theme.Key])
         {
-            var color = Color.Parse((string)brush.Attribute("Color")!);
-            string name = (string)brush.Attribute(xaml + "Key")!;
             Resources[name] = new SolidColorBrush(color);
             if (name == "Accent") Resources["SystemAccentColor"] = color;
         }

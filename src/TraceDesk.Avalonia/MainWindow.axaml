@@ -26,11 +26,10 @@
         </MenuItem>
         <MenuItem Header="_Вид">
           <MenuItem local:IconGlyph.MenuIcon="Palette" x:Name="ThemeMenu" Header="Тема оформления" />
-          <MenuItem Header="Шрифт и масштаб…" Click="EditAppearance" />
+          <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
           <MenuItem Header="Фильтры журнала…" local:IconGlyph.MenuIcon="Filter" Click="EditAdvancedFilters" />
-          <MenuItem x:Name="WrapMenu" Header="Перенос строк" ToggleType="CheckBox" local:IconGlyph.MenuIcon="Wrap" Click="ToggleWrap" />
         </MenuItem>
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />
@@ -47,6 +46,15 @@
         </MenuItem>
         <MenuItem Header="_Настройки">
           <MenuItem Header="Общие…" local:IconGlyph.MenuIcon="Settings" Click="EditGeneralSettings" />
+          <MenuItem x:Name="WrapMenu" Header="Перенос строк" ToggleType="CheckBox" local:IconGlyph.MenuIcon="Wrap" Click="ToggleWrap">
+            <MenuItem.Styles>
+              <Style Selector="MenuItem#WrapMenu:checked /template/ ContentControl#PART_ToggleIconPresenter">
+                <Setter Property="Grid.Column" Value="4" />
+                <Setter Property="Margin" Value="8,0,0,0" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+              </Style>
+            </MenuItem.Styles>
+          </MenuItem>
           <MenuItem Header="Цвета длительности…" local:IconGlyph.MenuIcon="Palette" Click="EditDurationSettings" />
           <MenuItem Header="Горячие клавиши…" local:IconGlyph.MenuIcon="Keyboard" Click="EditShortcuts" />
           <MenuItem Header="Хосты для журнала…" local:IconGlyph.MenuIcon="Hosts" Click="EditJournalHosts" />

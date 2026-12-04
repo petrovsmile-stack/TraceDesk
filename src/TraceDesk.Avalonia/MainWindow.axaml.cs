@@ -85,7 +85,16 @@ public sealed partial class MainWindow : Window
 
         ThemeMenu.ItemsSource = App.Themes.Select(theme =>
         {
-            var item = new MenuItem { Header = theme.Label };
+            var palette = App.Palettes[theme.Key];
+            var swatch = new Border
+            {
+                Width = 15, Height = 15, CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(palette["Canvas"]), BorderThickness = new Thickness(1),
+                Child = new Border { Margin = new Thickness(3), CornerRadius = new CornerRadius(5),
+                    Background = new SolidColorBrush(palette["Accent"]) }
+            };
+            swatch.Bind(Border.BorderBrushProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Line"));
+            var item = new MenuItem { Header = theme.Label, Icon = swatch };
             item.Click += (_, _) => Run(() =>
             {
                 ((App)Application.Current!).ApplyTheme(theme.Key);

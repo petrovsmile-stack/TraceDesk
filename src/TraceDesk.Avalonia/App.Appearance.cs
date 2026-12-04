@@ -12,10 +12,13 @@ internal sealed record AppearanceSettings(string Font = "Системный", st
     internal static readonly int[] Scales = [80, 90, 100, 110, 125, 150];
     internal const string SystemFont = "Системный";
 
-    internal static string[] Fonts(bool code) => [SystemFont, .. (code
-        ? new[] { "Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Courier New" }
+    internal static bool IsInstalled(string name) =>
+        FontManager.Current.SystemFonts.Any(font => string.Equals(font.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    internal static string[] Fonts(bool code) => [SystemFont, "DejaVu Sans Mono", "Monaco", .. (code
+        ? new[] { "Cascadia Mono", "Consolas", "Menlo", "Liberation Mono", "Courier New" }
         : new[] { "Inter", "Segoe UI", "Arial", "Tahoma", "Helvetica Neue", "Noto Sans", "DejaVu Sans", "Liberation Sans" })
-        .Where(name => FontManager.Current.SystemFonts.Any(font => font.Name == name))];
+        .Where(IsInstalled)];
 }
 
 public sealed partial class App
@@ -40,7 +43,7 @@ public sealed partial class App
 
     private static FontFamily ResolveFont(string name, bool code)
     {
-        if (name != AppearanceSettings.SystemFont && AppearanceSettings.Fonts(code).Contains(name))
+        if (name != AppearanceSettings.SystemFont && AppearanceSettings.IsInstalled(name))
             return new FontFamily(name);
         return code ? new FontFamily("Consolas, Menlo, monospace") : FontFamily.Default;
     }
