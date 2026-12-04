@@ -154,9 +154,16 @@ internal static class TransportChecks
         {
             proxy = new ProxyTransport(clientCA, _ => inspect, async (packet, ct) =>
             {
-                Interlocked.Increment(ref captured);
                 CheckSource(packet.ClientApplication);
-                if (packet.Url == "http://fixture.test/chunk") return new Packet { Status = 200, Body = packet.Body };
+                if (packet.Url == "http://fixture.test/chunk")
+                {
+                    var reply = new Packet { Status = 200 };
+                    using var content = new MemoryStream(packet.Body);
+                    await packet.DeliverStream!(reply, content, null, ct);
+                    return reply;
+                }
+                if (packet.Url == "http://other.test/chunk") return new Packet { Status = 200, Body = packet.Body };
+                Interlocked.Increment(ref captured);
                 packet.Clock = new(diagnostics);
                 var result = await proxy!.ForwardAsync(packet, ct);
                 Check(packet.Clock.Finish().Connection is { TlsUs: > 0, TcpUs: not null },
@@ -168,16 +175,9 @@ internal static class TransportChecks
                 tunneled.TrySetResult((host, port));
             }, upstream);
             proxy.Start(0);
-            using (var plain = new TcpClient())
-            {
-                await plain.ConnectAsync(IPAddress.Loopback, proxy.Port, token);
-                var stream = plain.GetStream();
-                await stream.WriteAsync("POST http://fixture.test/chunk HTTP/1.1\r\nHost: fixture.test\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"u8.ToArray(), token);
-                var plainReply = await new StreamReader(stream).ReadToEndAsync(token);
-                Check(plainReply.Contains("200 OK") && plainReply.EndsWith("abc"), "chunked HTTP body");
-            }
+            await CheckPlainConnections(proxy.Port, token);
             var inspected = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, reuseConnection: true);
-            Check(inspected.EndsWith("local-origin") && captured == 3, "two inspected HTTPS requests reach the origin through the same tunnel");
+            Check(inspected.EndsWith("local-origin") && captured == 2, "two inspected HTTPS requests reach the origin through the same tunnel");
             Console.WriteLine("PASS inspected HTTPS reuses one TLS connection and honors Connection: close");
             var seen=new System.Collections.Concurrent.ConcurrentQueue<string>();
             int opened = 0;
@@ -218,7 +218,7 @@ internal static class TransportChecks
             Console.WriteLine("PASS proxy WSS: both live JSON directions on an external hostname without a preview header");
             inspect = false;
             var opaque = await ViaConnect(proxy.Port, originPort, originCA.Root, token);
-            Check(opaque.EndsWith("local-origin") && captured == 3, "opaque CONNECT keeps origin identity and body private");
+            Check(opaque.EndsWith("local-origin") && captured == 2, "opaque CONNECT keeps origin identity and body private");
             var tunnel = await tunneled.Task.WaitAsync(token);
             Check(tunnel.Host == "localhost" && tunnel.Port == originPort, "opaque tunnel metadata");
 
@@ -376,6 +376,33 @@ internal static class TransportChecks
         var lastHeaders = await responseWire.Headers(token);
         Check(TransportWire.Values(lastHeaders, "Connection").SequenceEqual(["close"]), "explicit close is honored");
         return await new StreamReader(responseWire, leaveOpen: true).ReadToEndAsync(token);
+    }
+
+    private static async Task CheckPlainConnections(int port, CancellationToken token)
+    {
+        const string first = "POST http://fixture.test/chunk HTTP/1.1\r\nHost: fixture.test\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+        foreach (var (version, close) in new[] { ("1.1", "Connection: keep-alive, CLOSE\r\n"),
+                     ("1.1", "Proxy-Connection: close\r\n"), ("1.0", "") })
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port, token);
+            var wire = new TransportWire(client.GetStream());
+            var last = $"POST http://other.test/chunk HTTP/{version}\r\nHost: other.test\r\n{close}Content-Length: 3\r\n\r\nxyz";
+            await wire.WriteAsync(Encoding.ASCII.GetBytes(first + last), token);
+            foreach (string expected in new[] { "abc", "xyz" })
+            {
+                Check((await wire.Line(token)).Contains("200 OK"), "HTTP response on shared socket");
+                var headers = await wire.Headers(token);
+                Check(TransportWire.Values(headers, "Connection").Contains("close") == (expected == "xyz"),
+                    "only the final response closes the client connection");
+                if (expected == "abc")
+                    Check(TransportWire.Values(headers, "Transfer-Encoding").SequenceEqual(["chunked"]),
+                        "stream of unknown length has chunk framing on a persistent connection");
+                Check(Encoding.ASCII.GetString(await wire.ReadBody(headers, token)) == expected, "HTTP body framing");
+            }
+            Check(await wire.ReadAsync(new byte[1], token) == 0, "client socket closes after final response");
+        }
+        Console.WriteLine("PASS plain HTTP reuses a socket across origins and honors close and HTTP/1.0");
     }
 
     private static void Check(bool ok, string feature)

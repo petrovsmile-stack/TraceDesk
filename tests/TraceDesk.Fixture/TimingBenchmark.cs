@@ -27,7 +27,9 @@ internal static class TimingBenchmark
         finally { keys.Delete(true); }
     }
 
-    private static async Task RunOrigin(bool forwardOnly, Certificates? ca)
+    internal static Task CheckKeepAliveLoad() => RunOrigin(false, null, basicOnly: true);
+
+    private static async Task RunOrigin(bool forwardOnly, Certificates? ca, bool basicOnly = false)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -46,6 +48,11 @@ internal static class TimingBenchmark
         var origin = new UriBuilder(app.Urls.Single()) { Host = "localhost" }.Uri;
         foreach (string kind in new[] { "warm", "cold" })
         {
+            if (basicOnly)
+            {
+                await Measure(new(origin, kind), TimingMode.Basic, 0, false, null);
+                continue;
+            }
             for (int round = 0; round < 3; round++)
                 for (int index = 0; index < 3; index++)
                     await Measure(new(origin, kind), (TimingMode)((round + index) % 3), round, forwardOnly, ca);
@@ -67,10 +74,16 @@ internal static class TimingBenchmark
                     new SocketsHttpHandler { UseProxy = false, SslOptions = new() { CertificateChainPolicy = TransportChecks.Trust(ca.Root) },
                         ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator() });
                 session.Start(0);
+                int connections = 0;
                 using var client = new HttpClient(new SocketsHttpHandler
                 {
                     Proxy = new LocalProxy(new Uri($"http://127.0.0.1:{session.Port}")),
                     MaxConnectionsPerServer = Parallelism,
+                    PlaintextStreamFilter = (context, _) =>
+                    {
+                        Interlocked.Increment(ref connections);
+                        return ValueTask.FromResult(context.PlaintextStream);
+                    },
                     ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator()
                 });
                 var latencies = new double[Count];
@@ -98,12 +111,15 @@ internal static class TimingBenchmark
                 }
                 await Batch(Warmup, false);
                 session.Snapshot();
+                int warmed = connections;
                 var wall = Stopwatch.StartNew();
                 await Batch(Count, true);
                 wall.Stop();
                 Array.Sort(latencies);
                 Console.WriteLine(FormattableString.Invariant(
                     $"{uri.AbsolutePath} {mode} round={round+1} requests/s={Count/wall.Elapsed.TotalSeconds:F1} p50={latencies[Count/2]:F2} p95={latencies[(int)Math.Ceiling(Count*.95)-1]:F2}"));
+                if (!forwardOnly && secure == null)
+                    Console.WriteLine($"Client-proxy connections: {warmed} during warmup, {connections - warmed} opened for {Count} measured requests.");
                 if (secure != null) return;
                 Validate(session.Snapshot(), mode, uri.AbsolutePath);
             }

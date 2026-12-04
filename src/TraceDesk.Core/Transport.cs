@@ -105,7 +105,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             {
                 using var network = client.GetStream();
                 var wire = new TransportWire(network);
-                await ServeMessage(client, wire, null, null, stop).ConfigureAwait(false);
+                // Requests on this socket are processed sequentially, including requests inside CONNECT.
+                Task<string?>? owner = null;
+                Func<CancellationToken, Task<string?>> resolveApplication = ct =>
+                    owner ??= ClientApplication.Resolve(client.Client, ct);
+                while (await ServeMessage(client, wire, null, resolveApplication, stop).ConfigureAwait(false)) { }
             }
             catch (Exception) { /* Client sockets can close at any point, including during TLS negotiation. */ }
             finally { lock (tunnelGate) tunnels.Remove(client); }
@@ -133,7 +137,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         foreach (var client in stale) client.Dispose();
     }
 
-    private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer, string? application, CancellationToken token)
+    private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer,
+        Func<CancellationToken, Task<string?>> resolveApplication, CancellationToken token)
     {
         bool committed = false;
         try
@@ -142,7 +147,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             readDeadline.CancelAfter(TimeSpan.FromSeconds(30));
             string requestLine;
             try { requestLine = await wire.Line(readDeadline.Token); }
-            catch (OperationCanceledException) when (tlsPeer is not null && readDeadline.IsCancellationRequested)
+            catch (OperationCanceledException) when (readDeadline.IsCancellationRequested)
             {
                 return false;
             }
@@ -151,7 +156,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 throw new InvalidDataException("Требуется запрос HTTP/1.1.");
             var originalHead = new StringBuilder(requestLine).Append("\r\n");
             var headers = await wire.Headers(readDeadline.Token, originalHead);
-            if (tlsPeer == null) application = await ClientApplication.Resolve(client.Client, readDeadline.Token);
+            var application = await resolveApplication(readDeadline.Token).ConfigureAwait(false);
             if (words[0] == "CONNECT")
             {
                 if (tlsPeer is not null) throw new InvalidDataException("Вложенный CONNECT недопустим.");
@@ -172,7 +177,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                         EnabledSslProtocols = SslProtocols.None
                     }, readDeadline.Token);
                     var tlsWire = new TransportWire(secured);
-                    while (await ServeMessage(client, tlsWire, peer, application, token)) { }
+                    while (await ServeMessage(client, tlsWire, peer, resolveApplication, token).ConfigureAwait(false)) { }
                     return false;
                 }
                 using var remote = new TcpClient();
@@ -198,9 +203,10 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             readDeadline.CancelAfter(TimeSpan.FromMinutes(5));
             var body = await wire.ReadBody(headers, readDeadline.Token);
             var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = application };
-            bool keepAlive = tlsPeer is not null && words[2] == "HTTP/1.1" &&
-                !TransportWire.Values(headers, "Connection").Any(value => value.Split(',')
-                    .Any(option => option.Trim().Equals("close", StringComparison.OrdinalIgnoreCase)));
+            bool keepAlive = words[2] == "HTTP/1.1" && !headers.Any(header =>
+                (header.Name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+                 (tlsPeer == null && header.Name.Equals("Proxy-Connection", StringComparison.OrdinalIgnoreCase))) &&
+                header.Value.Split(',').Any(option => option.Trim().Equals("close", StringComparison.OrdinalIgnoreCase)));
             request.Incoming = new IncomingHttpRequest(originalHead.ToString(), body, body.LongLength,
                 TransportWire.Values(headers, "Content-Type").FirstOrDefault() ?? "", keepAlive);
             bool completedStream = false;
