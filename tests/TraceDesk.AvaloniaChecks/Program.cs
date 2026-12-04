@@ -111,6 +111,21 @@ try
         Top(hostField) - (Top(header) + header.Bounds.Height) == 3 &&
         Top(sources) - (Top(hostField) + hostField.Bounds.Height) == 3,
         "host and URL search fields are 29 pixels high with three pixels above and below each field");
+    using (var frame = owner.CaptureRenderedFrame()!)
+    using (var encoded = new MemoryStream())
+    {
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+        var origin = urlField.TranslatePoint(default, owner)!.Value;
+        int x = (int)(origin.X + urlField.Bounds.Width / 2);
+        int first = (int)origin.Y, after = first + (int)urlField.Bounds.Height;
+        var surface = ((Avalonia.Media.ISolidColorBrush)Application.Current!.Resources["Surface"]!).Color;
+        var background = new SkiaSharp.SKColor(surface.R, surface.G, surface.B, surface.A);
+        Check(Enumerable.Range(0, 3).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
+            bitmap.GetPixel(x, after + i) == background) && bitmap.GetPixel(x, after + 3) != background,
+            "URL search has three painted background pixels on both sides before the toolbar divider");
+    }
     Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
         && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
         "capture indicator, status and proxy address align on the same line");
