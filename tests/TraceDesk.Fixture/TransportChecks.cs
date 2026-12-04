@@ -244,6 +244,12 @@ internal static class TransportChecks
             Check(!original.IsReady && !original.HasStoredAuthority, "new portable authority starts locked");
             original.Unlock(passphrase);
             Check(original.IsReady && original.HasStoredAuthority, "portable authority is encrypted on disk");
+            string thumbprint;
+            using (var first = original.GetServerCertificate("fixture.test")) thumbprint = first.Thumbprint;
+            using var cached = original.GetServerCertificate("FIXTURE.test");
+            using var other = original.GetServerCertificate("another.test");
+            Check(cached.HasPrivateKey && cached.Thumbprint == thumbprint && other.Thumbprint != thumbprint,
+                "same host reuses its signing key and disposed caller handles are independent");
             publicCertificate = original.ExportPublicCertificate();
             using var exported = X509Certificate2.CreateFromPem(publicCertificate);
             Check(!exported.HasPrivateKey && exported.Thumbprint == original.Root.Thumbprint, "export only the public CA");

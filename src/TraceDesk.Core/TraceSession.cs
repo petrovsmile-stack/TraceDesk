@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -7,13 +8,26 @@ namespace TraceDesk.Core;
 
 public sealed class TraceSession : IAsyncDisposable
 {
-    private const int BodyLimit = 1024 * 1024;
+    internal const int BodyLimit = 1024 * 1024;
     private readonly object gate = new();
     private readonly LinkedList<Exchange> rows = new();
     private readonly Dictionary<long,LinkedListNode<Exchange>> byId = [];
     private readonly Dictionary<long,Exchange?> pendingChanges = [];
     private bool refreshIndex = true;
     private readonly DiskJournal journal;
+    private readonly object mutation = new();
+    private static readonly System.Diagnostics.Metrics.Meter Metrics = new("TraceDesk.Journal");
+    private static readonly System.Diagnostics.Metrics.Histogram<double> QueueWait =
+        Metrics.CreateHistogram<double>("tracedesk.journal.enqueue.duration", "ms");
+    private static readonly System.Diagnostics.Metrics.Histogram<double> CommitTime =
+        Metrics.CreateHistogram<double>("tracedesk.journal.batch.duration", "ms");
+    private sealed record JournalWrite(Exchange? Row, TaskCompletionSource? Barrier = null);
+    private readonly Channel<JournalWrite> writes = Channel.CreateBounded<JournalWrite>(
+        new BoundedChannelOptions(16) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+    [ThreadStatic] private static TraceSession? dispatching;
+    private readonly Task writer;
+    public Task IndexReady { get; }
+
     public JournalLimits JournalLimits => journal.Limits;
     public string JournalPath => journal.Path;
     public event Action<string>? JournalWriteFailed;
@@ -30,7 +44,7 @@ public sealed class TraceSession : IAsyncDisposable
     public WindowsProxy SystemProxy { get; }
     public event Action<Exchange>? Recorded;
 
-    public TraceSession(string dataDir, IUserProxySettings? systemSettings = null, string? systemDirectory = null)
+    public TraceSession(string dataDir, IUserProxySettings? systemSettings = null, string? systemDirectory = null, bool backgroundIndex = false)
     {
         Directory.CreateDirectory(dataDir);
         hostsFile = Path.Combine(dataDir, "https-hosts.json");
@@ -53,7 +67,18 @@ public sealed class TraceSession : IAsyncDisposable
         transport.SocketOpened += (request, response, elapsed) => RecordSocket(request, response, elapsed, "WebSocket");
         journal = new DiskJournal(systemDirectory ?? dataDir);
         sequence = journal.LastId;
-        try { foreach (var entry in journal.ReadIndex()) byId.Add(entry.Id,rows.AddLast(entry)); }
+        void ReadIndex()
+        {
+            var stored = journal.ReadIndex();
+            lock (gate)
+                foreach (var entry in stored) byId.Add(entry.Id, rows.AddLast(entry));
+        }
+        try
+        {
+            if (backgroundIndex) IndexReady = Task.Run(ReadIndex);
+            else { ReadIndex(); IndexReady = Task.CompletedTask; }
+            writer = Task.Run(WriteJournalAsync);
+        }
         catch { journal.Dispose(); throw; }
     }
 
@@ -129,7 +154,7 @@ public sealed class TraceSession : IAsyncDisposable
         var current = lifetime;
         if (current == null) return;
         current.Cancel();
-        try { await transport.StopAsync().ConfigureAwait(false); }
+        try { await transport.StopAsync().ConfigureAwait(false); await FlushJournalAsync().ConfigureAwait(false); }
         finally
         {
             lifetime = null;
@@ -181,6 +206,7 @@ public sealed class TraceSession : IAsyncDisposable
         try
         {
             bool capture=IncludeInJournal?.Invoke(new Uri(request.Url).Host)!=false;
+            request.StreamAllowed = !capture;
             response=capture ? await Rules.ProcessAsync(request,ForwardAsync,notes.Add,token).ConfigureAwait(false)
                 : await ForwardAsync(request,token).ConfigureAwait(false);
         }
@@ -203,7 +229,17 @@ public sealed class TraceSession : IAsyncDisposable
             }
         }
         response.Url = request.Url;
-        var row = Store(request,response,parent,start,elapsed.ElapsedMilliseconds,string.Join(" · ",notes));
+        var row = Capture(request, response, parent, start, elapsed.ElapsedMilliseconds, string.Join(" · ", notes), false, null);
+        if (IncludeInJournal?.Invoke(row.Host) != false)
+        {
+            if (request.DeliverStream != null)
+            {
+                long time = Stopwatch.GetTimestamp();
+                await writes.Writer.WriteAsync(new(row)).ConfigureAwait(false);
+                QueueWait.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
+            }
+            else row = StoreNow(row);
+        }
         return (response,row);
     }
 
@@ -230,7 +266,7 @@ public sealed class TraceSession : IAsyncDisposable
 
     private (long Id, DateTimeOffset Started) BeginExchange()
     {
-        lock (gate) return (++sequence, DateTimeOffset.Now);
+        return (Interlocked.Increment(ref sequence), DateTimeOffset.Now);
     }
 
     private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket)
@@ -242,39 +278,106 @@ public sealed class TraceSession : IAsyncDisposable
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).SequenceEqual(saved.Body) ? saved.Body :
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).ToArray() };
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
-            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = request.Body.LongLength, ResponseBytes = response.Body.LongLength,
+            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = request.Body.LongLength, ResponseBytes = response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
     private Exchange Store(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel=false, SocketHistory? socket=null)
     {
         var row = Capture(request,response,parent,start,ms,note,tunnel,socket);
-        lock (gate)
+        return IncludeInJournal?.Invoke(row.Host) == false ? row : StoreNow(row);
+    }
+
+    private Exchange StoreNow(Exchange row)
+    {
+        IndexReady.GetAwaiter().GetResult();
+        try
         {
-            if(note != "HAR" && IncludeInJournal?.Invoke(row.Host)==false)return row;
-            try
+            lock (mutation)
             {
                 var stored = journal.Add(row);
-                byId.Add(row.Id,rows.AddLast(stored.Row));
-                TrackChange(row.Id,stored.Row);
-                Forget(stored.Removed);
-                if (byId.ContainsKey(row.Id)) row = stored.Row;
+                lock (gate)
+                {
+                    byId.Add(row.Id, rows.AddLast(stored.Row));
+                    TrackChange(row.Id, stored.Row);
+                    Forget(stored.Removed);
+                    if (byId.ContainsKey(row.Id)) row = stored.Row;
+                }
             }
-            catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); return row; }
         }
+        catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); return row; }
         Recorded?.Invoke(row);
         return row;
     }
+
+    private async Task WriteJournalAsync()
+    {
+        var batch = new List<Exchange>(16);
+        while (await writes.Reader.WaitToReadAsync().ConfigureAwait(false))
+        {
+            TaskCompletionSource? barrier = null;
+            while (batch.Count < 16 && writes.Reader.TryRead(out var work))
+            {
+                if (work.Row == null) { barrier = work.Barrier; break; }
+                batch.Add(work.Row);
+            }
+            try
+            {
+                await IndexReady.ConfigureAwait(false);
+                if (batch.Count > 0)
+                {
+                    lock (mutation)
+                    {
+                        long time = Stopwatch.GetTimestamp();
+                        var stored = journal.Import(batch);
+                        CommitTime.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
+                        lock (gate)
+                        {
+                            foreach (var row in stored.Rows)
+                            {
+                                byId.Add(row.Id, rows.AddLast(row));
+                                TrackChange(row.Id, row);
+                            }
+                            Forget(stored.Removed);
+                        }
+                    }
+                    dispatching = this;
+                    try { foreach (var row in batch) Recorded?.Invoke(row); }
+                    finally { dispatching = null; }
+                }
+                barrier?.TrySetResult();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                barrier?.TrySetException(ex);
+                dispatching = this;
+                try { JournalWriteFailed?.Invoke(ex.Message); }
+                finally { dispatching = null; }
+            }
+            finally { batch.Clear(); }
+        }
+    }
+
+    private async Task FlushJournalAsync()
+    {
+        if (dispatching == this) return;
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await writes.Writer.WriteAsync(new(null, barrier)).ConfigureAwait(false);
+        await barrier.Task.ConfigureAwait(false);
+    }
+
     private void AppendSocket(long id, SocketMessage message)
     {
         Exchange? evicted = null;
-        lock (gate)
+        lock (mutation)
         {
-            if (!byId.TryGetValue(id,out var node) || node.Value.Socket is not {} socket) return;
+            LinkedListNode<Exchange>? node;
+            lock (gate) byId.TryGetValue(id, out node);
+            if (node?.Value.Socket is not {} socket) return;
             try
             {
                 var result = journal.Append(id,message);
                 socket.SetDiskTotal(result.Total);
-                Forget(result.Removed);
+                lock (gate) Forget(result.Removed);
                 if (result.Removed.Count > 0) evicted = node.Value;
             }
             catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); }
@@ -298,6 +401,8 @@ public sealed class TraceSession : IAsyncDisposable
     {
         lock (gate)
         {
+            if (!IndexReady.IsCompleted) return (false, [], []);
+            IndexReady.GetAwaiter().GetResult();
             bool reset=refreshIndex;
             var added=reset ? rows.ToArray() : pendingChanges.Values.OfType<Exchange>().ToArray();
             long[] removed=reset ? [] : pendingChanges.Where(p=>p.Value==null).Select(p=>p.Key).ToArray();
@@ -307,26 +412,36 @@ public sealed class TraceSession : IAsyncDisposable
     }
     public void ConfigureJournal(JournalLimits limits)
     {
-        lock (gate) Forget(journal.Configure(limits));
+        IndexReady.GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            var removed = journal.Configure(limits);
+            lock (gate) Forget(removed);
+        }
     }
     public void Annotate(Exchange row,bool pinned,string comment,string color)
     {
-        lock (gate)
+        lock (mutation)
         {
-            if (!byId.ContainsKey(row.Id)) return;
-            Forget(journal.Annotate(row,pinned,comment,color));
+            lock (gate) if (!byId.ContainsKey(row.Id)) return;
+            var removed = journal.Annotate(row,pinned,comment,color);
+            lock (gate) Forget(removed);
             row.Pinned=pinned; row.Comment=comment; row.Color=color;
         }
     }
     public void Import(IEnumerable<JournalImport.Entry> items)
     {
+        IndexReady.GetAwaiter().GetResult();
         Exchange? last;
-        lock (gate)
+        lock (mutation)
         {
-            var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(++sequence,item.Started),
+            var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
                 item.Milliseconds,"HAR",item.Request.Method=="CONNECT",item.Socket)));
-            foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }
-            Forget(batch.Removed);
+            lock (gate)
+            {
+                foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }
+                Forget(batch.Removed);
+            }
             last=batch.Rows.LastOrDefault();
         }
         if (last != null) Recorded?.Invoke(last);
@@ -341,16 +456,49 @@ public sealed class TraceSession : IAsyncDisposable
             transport.RefreshHostPolicy();
         }
     }
-    public Exchange[] Snapshot() { lock (gate) return rows.ToArray(); }
-    public void Clear() { lock (gate) { journal.Clear(); rows.Clear(); byId.Clear(); pendingChanges.Clear(); refreshIndex=true; } }
+    internal Exchange? FindEntry(long id) { IndexReady.GetAwaiter().GetResult(); lock (gate) return byId.GetValueOrDefault(id)?.Value; }
+
+    internal Exchange[] IdPage(long before, int count)
+    {
+        IndexReady.GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            var ids = journal.IdPage(before, count);
+            lock (gate) return ids.Select(id => byId.GetValueOrDefault(id)?.Value).OfType<Exchange>().ToArray();
+        }
+    }
+
+    internal (int Count, Exchange[] Recent) Recent(int limit)
+    {
+        IndexReady.GetAwaiter().GetResult();
+        lock (gate)
+        {
+            var recent = new Stack<Exchange>(limit);
+            for (var node = rows.Last; node != null && recent.Count < limit; node = node.Previous)
+                recent.Push(node.Value);
+            return (rows.Count, recent.ToArray());
+        }
+    }
+
+    public Exchange[] Snapshot() { FlushJournalAsync().GetAwaiter().GetResult(); lock (gate) return rows.ToArray(); }
+    public void Clear()
+    {
+        FlushJournalAsync().GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            journal.Clear();
+            lock (gate) { rows.Clear(); byId.Clear(); pendingChanges.Clear(); refreshIndex=true; }
+        }
+    }
     public void Remove(long id) => Remove([id]);
     public void Remove(IEnumerable<long> ids)
     {
         var selected = ids.ToList();
-        lock (gate)
+        FlushJournalAsync().GetAwaiter().GetResult();
+        lock (mutation)
         {
             journal.Remove(selected);
-            Forget(selected);
+            lock (gate) Forget(selected);
         }
     }
     public async ValueTask DisposeAsync()
@@ -358,6 +506,9 @@ public sealed class TraceSession : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
         await transport.DisposeAsync().ConfigureAwait(false);
         Certificates.Dispose();
-        lock (gate) journal.Dispose();
+        writes.Writer.TryComplete();
+        await writer.ConfigureAwait(false);
+        try { await IndexReady.ConfigureAwait(false); }
+        finally { journal.Dispose(); }
     }
 }

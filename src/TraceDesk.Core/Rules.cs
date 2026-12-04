@@ -336,6 +336,9 @@ public sealed class RuleEngine
             try { if (candidate.MatchesUrl(request.Url)) { map = candidate; break; } }
             catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
         }
+        var responseBreak = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
+            r.Matches(request, target) && r.Stage is "Both" or "Response") : null;
+        request.StreamAllowed = script == null && responseBreak == null;
         Packet response;
         if (map is null) response = await forward(request, token).ConfigureAwait(false);
         else
@@ -356,8 +359,6 @@ public sealed class RuleEngine
         }
         response = await ScriptRunner.RunAsync(script, response, "Response", note, token,
             line => ScriptConsole?.Invoke(script!.Id, line), request).ConfigureAwait(false);
-        var responseBreak = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
-            r.Matches(request, target) && r.Stage is "Both" or "Response") : null;
         return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
     }
 

@@ -10,6 +10,7 @@ internal static class HttpInspectorData
 
     internal static bool IsImageResponse(Exchange row)
     {
+        if (row.StoredImageResponse is bool image) return image;
         var packet = row.Response;
         if (ContentType(packet).StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return true;
         if (packet.Status == 304 && Path.GetExtension(row.Path).ToLowerInvariant() is
@@ -24,21 +25,21 @@ internal static class HttpInspectorData
     {
         if (row.IsTunnel) return ("", "Для этого TLS-туннеля сохранены только метаданные.");
         var packet = response ? row.Response : row.Request;
-        var incoming = row.IncomingRequest;
-        byte[] body = packet.Body;
+        var incoming = response && row.ClientKeepAlive.HasValue ? null : row.IncomingRequest;
+        bool? keepAlive = row.ClientKeepAlive ?? incoming?.KeepAlive;
+        byte[] body = incoming != null && !response ? incoming.Body : packet.Body;
         long length = response ? row.ResponseBytes : row.RequestBytes;
         string type = ContentType(packet);
         string head;
         if (!response && incoming != null)
         {
             head = incoming.Head;
-            body = incoming.Body;
             length = incoming.Length;
             type = incoming.ContentType;
         }
-        else if (response && incoming != null)
+        else if (response && keepAlive.HasValue)
         {
-            head = ProxyTransport.ClientResponseHead(packet, row.Request.Method, length, incoming.KeepAlive);
+            head = ProxyTransport.ClientResponseHead(packet, row.Request.Method, packet.StreamedWithoutLength ? null : length, keepAlive.Value);
             if (!ProxyTransport.ResponseHasBody(row.Request.Method, packet.Status)) { body = []; length = 0; }
         }
         else
@@ -49,7 +50,7 @@ internal static class HttpInspectorData
             head = first + "\r\n" + string.Concat(packet.Headers.Select(h => $"{h.Name}: {h.Value}\r\n")) + "\r\n";
         }
         var notes = new List<string>();
-        if (incoming == null) notes.Add("HTTP-представление по данным журнала.");
+        if (keepAlive == null) notes.Add("HTTP-представление по данным журнала.");
         if (body.LongLength < length) notes.Add($"Тело усечено: {body.Length:N0} из {length:N0} байт.");
         string? decoded = DecodeText(body, type);
         if (decoded == null) notes.Add("Двоичное тело показано в Base64.");

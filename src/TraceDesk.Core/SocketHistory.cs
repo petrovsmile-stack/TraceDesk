@@ -20,9 +20,9 @@ public sealed class SocketHistory
 {
     private readonly Queue<SocketMessage> messages = new();
     private long bytes, total;
-    private readonly Func<(long, SocketMessage[])>? loadMessages;
+    private readonly Func<long,(long Total, long Dropped, SocketMessage[] Messages)>? loadMessages;
     public SocketHistory() { }
-    internal SocketHistory(long total, Func<(long, SocketMessage[])> loadMessages)
+    internal SocketHistory(long total, Func<long,(long Total, long Dropped, SocketMessage[] Messages)> loadMessages)
     {
         this.total = total;
         this.loadMessages = loadMessages;
@@ -44,16 +44,24 @@ public sealed class SocketHistory
 
     public (long Total, SocketMessage[] Messages)? ReadSince(long previousTotal)
     {
+        if (Interlocked.Read(ref total) == previousTotal) return null;
+        var snapshot = ReadDelta(-1);
+        return snapshot is { } data ? (data.Total, data.Messages) : null;
+    }
+
+    public (long Total, long Dropped, SocketMessage[] Messages)? ReadDelta(long previousTotal)
+    {
         if (loadMessages != null)
         {
             long count = Interlocked.Read(ref total);
             if (count == previousTotal) return null;
-            return loadMessages();
+            return loadMessages(previousTotal);
         }
         lock (messages)
         {
             if (total == previousTotal) return null;
-            return (total, messages.ToArray());
+            long dropped = total - messages.Count;
+            return (total, dropped, messages.Skip((int)Math.Clamp(previousTotal - dropped, 0, messages.Count)).ToArray());
         }
     }
 }

@@ -202,7 +202,18 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                     .Any(option => option.Trim().Equals("close", StringComparison.OrdinalIgnoreCase)));
             request.Incoming = new IncomingHttpRequest(originalHead.ToString(), body, body.LongLength,
                 TransportWire.Values(headers, "Content-Type").FirstOrDefault() ?? "", keepAlive);
+            bool completedStream = false;
+            request.DeliverStream = async (reply, source, length, ct) =>
+            {
+                if (ResponseHasBody(request.Method, reply.Status) && length > TransportWire.BodyLimit)
+                    throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
+                foreach (var header in reply.Headers) TransportWire.ValidateHeader(header);
+                committed = true;
+                await DeliverResponseBody(wire, source, reply, request.Method, length, keepAlive, ct);
+                completedStream = true;
+            };
             var response = await handle(request, token);
+            if (committed) return completedStream && keepAlive;
             committed = true;
             await SendResponse(wire, response, request.Method, token, keepAlive);
             return keepAlive;
@@ -323,6 +334,13 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         using var response = received;
         var normalized = Flatten(response.Headers.NonValidated).Concat(Flatten(response.Content.Headers.NonValidated)).ToList();
         using var content = await response.Content.ReadAsStreamAsync(token);
+        var packet = new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
+            StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized) };
+        if (request.StreamAllowed && request.DeliverStream != null)
+        {
+            await request.DeliverStream(packet, content, response.Content.Headers.ContentLength, token).ConfigureAwait(false);
+            return packet;
+        }
         using var data = new MemoryStream();
         var buffer = new byte[32768];
         int n;
@@ -331,8 +349,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             if (data.Length + n > TransportWire.BodyLimit) throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
             data.Write(buffer, 0, n);
         }
-        return new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
-            StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized), Body = data.ToArray() };
+        packet.Body = data.ToArray();
+        return packet;
     }
 
     private static IEnumerable<Header> Flatten(System.Net.Http.Headers.HttpHeadersNonValidated headers) =>
@@ -340,7 +358,39 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     public static bool ResponseHasBody(string method, int status) => method != "HEAD" && status is not (204 or 205 or 304);
 
-    public static string ClientResponseHead(Packet response, string method, long bodyLength, bool keepAlive = false)
+    private static async Task DeliverResponseBody(Stream destination, Stream content, Packet response, string method,
+        long? length, bool keepAlive, CancellationToken token)
+    {
+        bool chunked = length == null && keepAlive && ResponseHasBody(method, response.Status);
+        var head = ClientResponseHead(response, method, length, keepAlive);
+        await destination.WriteAsync(Encoding.Latin1.GetBytes(head), token);
+        long total = 0;
+        if (ResponseHasBody(method, response.Status))
+        {
+            using var preview = new MemoryStream();
+            var buffer = new byte[32768];
+            int count;
+            while ((count = await content.ReadAsync(buffer, token)) != 0)
+            {
+                total += count;
+                if (total > TransportWire.BodyLimit || total > length)
+                    throw new IOException("Превышен допустимый размер ответа.");
+                int retain = (int)Math.Min(count, TraceSession.BodyLimit - preview.Length);
+                preview.Write(buffer, 0, retain);
+                if (chunked) await destination.WriteAsync(Encoding.ASCII.GetBytes($"{count:X}\r\n"), token);
+                await destination.WriteAsync(buffer.AsMemory(0, count), token);
+                if (chunked) await destination.WriteAsync("\r\n"u8.ToArray(), token);
+            }
+            if (length.HasValue && total != length) throw new EndOfStreamException();
+            if (chunked) await destination.WriteAsync("0\r\n\r\n"u8.ToArray(), token);
+            response.Body = preview.ToArray();
+        }
+        response.StreamedWithoutLength = length == null;
+        response.DeliveredBytes = total;
+        await destination.FlushAsync(token);
+    }
+
+    public static string ClientResponseHead(Packet response, string method, long? bodyLength, bool keepAlive = false)
     {
         int status = response.Status;
         var text = new StringBuilder($"HTTP/1.1 {status} {(HttpStatusCode)status}\r\n");
@@ -350,7 +400,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         {
             if (!h.Name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) text.Append(h.Name).Append(": ").Append(h.Value).Append("\r\n");
         }
-        if (!noBody || status == 205)
+        if (!noBody && bodyLength == null)
+        {
+            if (keepAlive) text.Append("Transfer-Encoding: chunked\r\n");
+        }
+        else if (!noBody || status == 205)
             text.Append("Content-Length: ").Append(noBody ? 0 : bodyLength).Append("\r\n");
         else if (method == "HEAD" || status == 304)
         {

@@ -93,6 +93,7 @@ public static class CaptureTools
 
     private static object Entry(Exchange row)
     {
+        var lease = row.RetainDetails();
         var req = row.Request;
         var res = row.Response;
         var uri = new Uri(req.Url);
@@ -102,7 +103,7 @@ public static class CaptureTools
         var mime = ContentType(res);
         var text = mime.StartsWith("text/",StringComparison.OrdinalIgnoreCase) || mime.Contains("json",StringComparison.OrdinalIgnoreCase)
             || mime.Contains("xml",StringComparison.OrdinalIgnoreCase) || mime.Contains("javascript",StringComparison.OrdinalIgnoreCase);
-        return new {
+        var result = new {
             startedDateTime = row.Started, time = row.DurationMs,
             request = new { method = req.Method, url = req.Url, httpVersion = req.HttpVersion, headers = Headers(req),
                 cookies = Cookies(req,false), queryString = query, headersSize = -1, bodySize = row.RequestBytes,
@@ -114,6 +115,8 @@ public static class CaptureTools
             cache = new {}, timings = new { send = 0, wait = row.DurationMs, receive = 0 },
             _traceDesk = new { row.Id, row.ParentId, row.IsTunnel, row.RequestTruncated, row.ResponseTruncated, row.Note, row.Comment }
         };
+        GC.KeepAlive(lease);
+        return result;
     }
     private static readonly JsonSerializerOptions HarOptions = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private static object Archive(IEnumerable<Exchange> rows) =>

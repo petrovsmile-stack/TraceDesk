@@ -54,6 +54,16 @@ app.MapMethods("/echo", ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], async
     return Results.Json(new { method = c.Request.Method, query = c.Request.QueryString.Value,
         field = c.Request.Headers["X-Trace-Test"].ToString(), body = await reader.ReadToEndAsync() });
 });
+var allowRemainingBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+if (verify)
+    app.MapGet("/stream-check", async (HttpContext context) =>
+    {
+        context.Response.ContentLength = TraceSession.BodyLimit * 2;
+        await context.Response.Body.WriteAsync("stream"u8.ToArray());
+        await context.Response.Body.FlushAsync();
+        await allowRemainingBody.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
+        await context.Response.Body.WriteAsync(new byte[TraceSession.BodyLimit * 2 - 6]);
+    });
 await app.StartAsync();
 Console.WriteLine("Fixture " + string.Join("  ",app.Urls));
 if (verify)
@@ -61,7 +71,7 @@ if (verify)
     try
     {
         await SessionChecks.CheckHostFilterAsync(app.Urls.Single(u => u.StartsWith("https://")), fixtureCa.Root, dataDir);
-        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir);
+        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir, allowRemainingBody);
     }
     finally
     {

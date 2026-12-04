@@ -55,8 +55,8 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
 
     private object JournalSummary()
     {
-        var rows = session.Snapshot();
-        return JsonSerializer.SerializeToElement(new { total = rows.Length, entries = rows.TakeLast(100).Select(x => new
+        var (count, rows) = session.Recent(100);
+        return JsonSerializer.SerializeToElement(new { total = count, entries = rows.Select(x => new
         {
             x.Id, x.Host, method = x.Request.Method, status = x.Response.Status, x.DurationMs, x.Encrypted
         }).ToArray() });
@@ -71,7 +71,7 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
         if (since > until) throw new ArgumentException("Дата since должна предшествовать until.");
         int limit = (int)args.Int("limit", 25, 1, 200);
         var found = new List<Exchange>();
-        foreach (var row in session.Snapshot().Reverse())
+        foreach (var row in Pages())
         {
             token.ThrowIfCancellationRequested();
             if (row.Id >= before || row.Started < since || row.Started > until ||
@@ -82,6 +82,18 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
             found.Add(row);
             if (found.Count > limit) break;
         }
+        IEnumerable<Exchange> Pages()
+        {
+            long cursor = before;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var batch = session.IdPage(cursor, 256);
+                if (batch.Length == 0) yield break;
+                foreach (var row in batch) yield return row;
+                cursor = batch[^1].Id;
+            }
+        }
         return new { entries = found.Take(limit).Select(row => EntrySummary(row, false)).ToArray(),
             nextBeforeId = found.Count > limit ? (long?)found[limit - 1].Id : null };
     }
@@ -89,7 +101,7 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
     private Exchange Entry(Arguments args)
     {
         long id = args.Int("id", 0, 1, long.MaxValue);
-        return session.Snapshot().FirstOrDefault(row => row.Id == id)
+        return session.FindEntry(id)
             ?? throw new KeyNotFoundException("Запись не найдена в журнале.");
     }
 
@@ -138,15 +150,13 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
     private static object PacketData(Packet packet, bool sensitive) => new
     {
         url = Url(packet.Url, sensitive), packet.Method, packet.Status, packet.StatusText, packet.HttpVersion,
-        headers = Headers(packet, sensitive), storedBodyBytes = packet.Body.Length
+        headers = Headers(packet, sensitive), storedBodyBytes = packet.StoredLength
     };
 
     private static object ExchangeData(Exchange row, bool sensitive)
     {
-        var lease = row.RetainDetails();
         var result = new { exchange = EntrySummary(row, sensitive), request = PacketData(row.Request, sensitive),
             response = PacketData(row.Response, sensitive), row.RequestTruncated, row.ResponseTruncated };
-        GC.KeepAlive(lease);
         return result;
     }
 
@@ -170,7 +180,6 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
 
     private object BodyData(Exchange row, Arguments args, bool raw)
     {
-        var lease = row.RetainDetails();
         bool response = (args.Text("side") ?? "response") switch
         {
             "response" => true, "request" => false, _ => throw new ArgumentException("Укажите сторону request или response.")
@@ -201,7 +210,6 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
         }
         var result = new { row.Id, side = response ? "response" : "request", capturedHead, head,
             originalBytes = length, truncated = body.LongLength < length, body = Page(body, args) };
-        GC.KeepAlive(lease);
         return result;
     }
 

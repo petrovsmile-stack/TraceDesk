@@ -30,7 +30,10 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, int> appCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> hosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> applications = new(StringComparer.OrdinalIgnoreCase);
-    private ObservableCollection<Exchange> visibleEntries = [];
+    private JournalView visibleEntries = new([]);
+    private CancellationTokenSource? filterWork;
+    private HashSet<long>? filterUpdates;
+    private bool refreshing;
     private Preferences settings = new();
     private GridLength sidebarWidth = new(190);
     private object? selectedDetails;
@@ -54,7 +57,7 @@ public sealed partial class MainWindow : Window
         using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon");
         if (icon != null && !OperatingSystem.IsMacOS()) Icon = new WindowIcon(icon);
         bool newJournal = !File.Exists(Path.Combine(directory, "journal.sqlite"));
-        session = new TraceSession(directory);
+        session = new TraceSession(directory, backgroundIndex: !newJournal);
         if (newJournal)
             Run(() =>
             {
@@ -155,6 +158,7 @@ public sealed partial class MainWindow : Window
             }
         }
         timer.Stop();
+        filterWork?.Cancel();
         urlDebounce.Stop();
         StopRuleTools();
         foreach (var tab in workTabs.ToArray()) CloseWorkspace(tab.Page);
@@ -234,59 +238,67 @@ public sealed partial class MainWindow : Window
         UpdateSystemProxyState();
     }
 
-    private void RefreshJournal()
+    private async void RefreshJournal()
     {
+        if (refreshing || closing || !session.IndexReady.IsCompleted) return;
+        if (session.IndexReady.IsFaulted)
+        {
+            Feedback.Text = session.IndexReady.Exception!.GetBaseException().Message;
+            return;
+        }
         var changes = session.TakeViewChanges();
         if (!changes.Reset && changes.Added.Length == 0 && changes.Removed.Length == 0) return;
-        bool sourcesChanged = changes.Reset;
-        if (changes.Reset)
+        refreshing = true;
+        try
         {
-            entries.Clear();
-            hostCounts.Clear();
-            appCounts.Clear();
-        }
-
-        foreach (long id in changes.Removed)
-            if (entries.Remove(id, out var item)) sourcesChanged |= TrackSource(item, -1);
-        foreach (var item in changes.Added)
-        {
-            if (entries.TryGetValue(item.Id, out var previous)) sourcesChanged |= TrackSource(previous, -1);
-            entries[item.Id] = item;
-            ApplyAlias(item);
-            sourcesChanged |= TrackSource(item, 1);
-        }
-
-        if (changes.Reset || changes.Added.Length + changes.Removed.Length > 256)
-            ApplyFilters();
-        else
-        {
-            if (changes.Removed.Length != 0)
+            bool sourcesChanged = changes.Reset;
+            if (changes.Reset)
             {
-                var removed = changes.Removed.ToHashSet();
-                for (int i = visibleEntries.Count - 1; i >= 0; i--)
-                    if (removed.Contains(visibleEntries[i].Id)) visibleEntries.RemoveAt(i);
+                filterWork?.Cancel();
+                entries.Clear();
+                hostCounts.Clear();
+                appCounts.Clear();
             }
-            foreach (var item in changes.Added.Where(Matches).OrderBy(item => item.Started))
-                InsertByTime(item);
-            UpdateCounts();
-        }
-        if (sourcesChanged || openedPaths.Count > 0) RefreshSources();
-        if (AutoScroll.IsChecked == true && changes.Added.Length > 0 && visibleEntries.FirstOrDefault() is { } latest)
-            Journal.ScrollIntoView(latest, null);
-    }
 
-    private void InsertByTime(Exchange item)
-    {
-        int first = 0, last = visibleEntries.Count;
-        while (first < last)
-        {
-            int middle = first + (last - first) / 2;
-            var existing = visibleEntries[middle];
-            if (existing.Started > item.Started || (existing.Started == item.Started && existing.Id > item.Id))
-                first = middle + 1;
-            else last = middle;
+            foreach (long id in changes.Removed)
+                if (entries.Remove(id, out var item))
+                {
+                    filterUpdates?.Add(id);
+                    visibleEntries.RemoveSorted(item);
+                    sourcesChanged |= TrackSource(item, -1);
+                }
+            int processed = 0;
+            foreach (var item in changes.Added)
+            {
+                filterUpdates?.Add(item.Id);
+                if (entries.TryGetValue(item.Id, out var previous))
+                {
+                    visibleEntries.RemoveSorted(previous);
+                    sourcesChanged |= TrackSource(previous, -1);
+                }
+                entries[item.Id] = item;
+                ApplyAlias(item);
+                sourcesChanged |= TrackSource(item, 1);
+                if (changes.Reset && ++processed % 512 == 0)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    if (closing) return;
+                }
+            }
+
+            if (changes.Reset) ApplyFilters();
+            else
+            {
+                var matches = CreateFilter();
+                foreach (var item in changes.Added.Where(matches))
+                    visibleEntries.InsertSorted(item);
+                UpdateCounts();
+            }
+            if (sourcesChanged || openedPaths.Count > 0) RefreshSources();
+            if (AutoScroll.IsChecked == true && changes.Added.Length > 0 && visibleEntries.FirstOrDefault() is { } latest)
+                Journal.ScrollIntoView(latest, null);
         }
-        visibleEntries.Insert(first, item);
+        finally { refreshing = false; }
     }
 
     private bool TrackSource(Exchange item, int delta) =>
@@ -302,31 +314,77 @@ public sealed partial class MainWindow : Window
         return previous == 0 || next == 0;
     }
 
-    private bool Matches(Exchange item)
+    private Func<Exchange, bool> CreateFilter()
     {
-        try
+        var hostNames = new HashSet<string>(hosts, hosts.Comparer);
+        var paths = selectedPaths.ToArray();
+        var apps = new HashSet<string>(applications, applications.Comparer);
+        var groups = filterGroups;
+        string? method = MethodFilter.SelectedIndex > 0 ? MethodFilter.SelectedItem as string : null;
+        int status = StatusFilter.SelectedIndex;
+        string search = UrlSearch.Text?.Trim() ?? "";
+        return item =>
         {
-            return MatchesHost(item) &&
-                (applications.Count == 0 || applications.Contains(item.ClientApplication ?? UnknownApplication)) &&
-                (MethodFilter.SelectedIndex <= 0 || Equals(MethodFilter.SelectedItem, item.Request.Method) ||
-                    Equals(MethodFilter.SelectedItem, "WSS") && item.Socket != null) &&
-                (StatusFilter.SelectedIndex <= 0 || StatusFilter.SelectedIndex == item.StatusClass) &&
-                (string.IsNullOrWhiteSpace(UrlSearch.Text) || item.UrlContains(UrlSearch.Text.Trim())) &&
-                filterGroups.All(group => group.Matches(item));
-        }
-        catch (JournalEntryExpiredException) { return false; }
+            try
+            {
+                return (hostNames.Count == 0 && paths.Length == 0 || hostNames.Contains(item.Host) ||
+                    paths.Any(path => path.Host.Equals(item.Host, StringComparison.OrdinalIgnoreCase) &&
+                        (item.Path == path.Path || item.Path.StartsWith(path.Path + "/", StringComparison.Ordinal)))) &&
+                    (apps.Count == 0 || apps.Contains(item.ClientApplication ?? UnknownApplication)) &&
+                    (method == null || method == item.Request.Method ||
+                        method == "WSS" && item.Socket != null) &&
+                    (status <= 0 || status == item.StatusClass) &&
+                    (search.Length == 0 || item.UrlContains(search)) &&
+                    groups.All(group => group.Matches(item));
+            }
+            catch (JournalEntryExpiredException) { return false; }
+        };
     }
 
-    private void ApplyFilters()
+    private async void ApplyFilters()
     {
-        if (!ready) return;
-        long? selectedId = (Journal.SelectedItem as Exchange)?.Id;
-        visibleEntries = new ObservableCollection<Exchange>(
-            entries.Values.Where(Matches).OrderByDescending(item => item.Started).ThenByDescending(item => item.Id));
-        Journal.ItemsSource = visibleEntries;
-        if (selectedId is long id && entries.TryGetValue(id, out var selected) && Matches(selected))
-            Journal.SelectedItem = selected;
-        UpdateCounts();
+        if (!ready || closing) return;
+        filterWork?.Cancel();
+        using var operation = new CancellationTokenSource();
+        filterWork = operation;
+        var updates = filterUpdates = new HashSet<long>();
+        var matches = CreateFilter();
+        var snapshot = entries.Values.ToArray();
+        var token = operation.Token;
+        JournalView Build()
+        {
+            var result = new List<Exchange>();
+            foreach (var item in snapshot)
+            {
+                token.ThrowIfCancellationRequested();
+                if (matches(item)) result.Add(item);
+            }
+            result.Sort(JournalView.Order);
+            return new JournalView(result);
+        }
+        try
+        {
+            var view = snapshot.Length > 512 ? await Task.Run(Build, token) : Build();
+            if (token.IsCancellationRequested || closing) return;
+            if (updates.Count > 0)
+            {
+                view = new JournalView(view.Where(row => !updates.Contains(row.Id)));
+                foreach (long id in updates)
+                    if (entries.TryGetValue(id, out var added) && matches(added)) view.InsertSorted(added);
+            }
+            var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
+            visibleEntries = view;
+            Journal.ItemsSource = view;
+            foreach (var row in selected)
+                if (view.ContainsSorted(row)) Journal.SelectedItems.Add(row);
+            UpdateCounts();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { if (!token.IsCancellationRequested) Feedback.Text = ex.Message; }
+        finally
+        {
+            if (ReferenceEquals(filterWork, operation)) { filterWork = null; filterUpdates = null; }
+        }
     }
 
     private void UpdateCounts()
@@ -428,7 +486,7 @@ public sealed partial class MainWindow : Window
         var entry = Journal.SelectedItem as Exchange;
         try
         {
-            selectedDetails = entry?.RetainDetails();
+            selectedDetails = null;
             ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}   {entry.Request.Method}   {entry.Response.Status}   {entry.Request.Url}";
             ToolTip.SetTip(ExchangeTitle, ExchangeTitle.Text);
             RequestInspector.Show(entry);

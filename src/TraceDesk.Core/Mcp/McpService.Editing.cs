@@ -26,7 +26,7 @@ internal sealed partial class McpService
         var request = new Packet();
         if (source is long id)
         {
-            var row = session.Snapshot().FirstOrDefault(entry => entry.Id == id) ??
+            var row = session.FindEntry(id) ??
                 throw new KeyNotFoundException("Исходная запись не найдена.");
             var lease = row.RetainDetails();
             if (row.IsTunnel || row.Socket != null) throw new InvalidOperationException("Выберите HTTP-запрос.");

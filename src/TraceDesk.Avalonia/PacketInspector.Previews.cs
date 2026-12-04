@@ -95,7 +95,8 @@ public sealed partial class PacketInspector
         if (!rawPending || Tabs.SelectedItem != RawTab) return;
         rawPending = false;
         if (previewExchange is not { } entry) return;
-        (Raw.Text, RawNote.Text) = HttpInspectorData.RawMessage(entry, response);
+        try { (Raw.Text, RawNote.Text) = HttpInspectorData.RawMessage(entry, response); }
+        catch (JournalEntryExpiredException) { RawNote.Text = "Запись удалена из журнала."; }
         RawNote.IsVisible = RawNote.Text.Length > 0;
         Raw.CaretIndex = Raw.SelectionStart = Raw.SelectionEnd = 0;
     }
@@ -123,12 +124,12 @@ public sealed partial class PacketInspector
     internal void RefreshSocket()
     {
         if (Tabs.SelectedItem != SocketTab || !IsEffectivelyVisible ||
-            socketHistory?.ReadSince(socketTotal) is not { } snapshot) return;
-        long dropped = snapshot.Total - snapshot.Messages.Length;
-        int retained = (int)Math.Clamp(socketTotal - dropped, 0, Math.Min(socketRows.Count, snapshot.Messages.Length));
+            socketHistory?.ReadDelta(socketTotal) is not { } snapshot) return;
+        long dropped = snapshot.Dropped;
+        int retained = (int)Math.Clamp(socketTotal - dropped, 0, socketRows.Count);
         if (retained == 0) socketRows.Clear();
         else while (socketRows.Count > retained) socketRows.RemoveAt(0);
-        for (int i = retained; i < snapshot.Messages.Length; i++) socketRows.Add(snapshot.Messages[i]);
+        foreach (var message in snapshot.Messages) socketRows.Add(message);
         socketTotal = snapshot.Total;
         SocketCount.Text = $"Событий: {socketTotal}" +
             (dropped > 0 ? $" · Ранних событий за пределами журнала: {dropped}" : "");
@@ -200,6 +201,7 @@ public sealed partial class PacketInspector
                 ImageInfo.Text = result.Info;
             }
         }
+        catch (JournalEntryExpiredException) { ImageInfo.Text = "Запись удалена из журнала."; }
         finally { decodingImage = false; }
     }
 

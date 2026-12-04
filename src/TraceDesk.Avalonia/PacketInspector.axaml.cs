@@ -27,6 +27,8 @@ public sealed partial class PacketInspector : UserControl
     private string? bodyIssue;
     private string transformCaption = "";
     private bool treeNeedsRefresh;
+    private bool bodyPending;
+    private bool jsonContentType;
 
     public PacketInspector()
     {
@@ -37,6 +39,7 @@ public sealed partial class PacketInspector : UserControl
         Tabs.SelectionChanged += (_, e) =>
         {
             if (e.Source != Tabs) return;
+            RefreshSelectedBody();
             RefreshTree();
             RefreshRaw();
             RefreshSocket();
@@ -82,6 +85,9 @@ public sealed partial class PacketInspector : UserControl
         BodyTree.Items.Clear();
         TreeStatus.Text = "";
         treeNeedsRefresh = true;
+        bodyPending = exchange != null;
+        jsonContentType = exchange != null && HttpInspectorData.ContentType(response ? exchange.Response : exchange.Request)
+            .Contains("json", StringComparison.OrdinalIgnoreCase);
         UpdatePreviews(exchange);
         ResetJsonQueries(exchange);
         UpdateHeading();
@@ -103,6 +109,26 @@ public sealed partial class PacketInspector : UserControl
                 .Select(parts => $"{WebUtility.UrlDecode(parts[0])} = {WebUtility.UrlDecode(parts.ElementAtOrDefault(1) ?? "")}"));
         else Parameters.Text = "";
 
+        RefreshSelectedBody();
+    }
+
+    private void RefreshSelectedBody()
+    {
+        if (!bodyPending || previewExchange is not { } exchange ||
+            (Tabs.SelectedItem != BodyTab && Tabs.SelectedItem != TreeTab && Tabs.SelectedItem != QueryTab)) return;
+        bodyPending = false;
+        try { LoadBody(exchange); }
+        catch (JournalEntryExpiredException)
+        {
+            bodyIssue = "Запись удалена из журнала.";
+            body.LoadInspectorText(bodyIssue);
+            RefreshTree();
+        }
+    }
+
+    private void LoadBody(Exchange exchange)
+    {
+        var packet = response ? exchange.Response : exchange.Request;
         if (exchange.IsTunnel)
         {
             bodyIssue = "Содержимое скрыто TLS-туннелем.";
@@ -193,7 +219,7 @@ public sealed partial class PacketInspector : UserControl
     {
         int extra = (QueryTab.IsVisible ? 60 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
         Caption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
-        TransformButton.IsVisible = jsonBody.HasValue && Bounds.Width >= (response ? 206 : 278) + extra;
+        TransformButton.IsVisible = (jsonBody.HasValue || bodyPending && jsonContentType) && Bounds.Width >= (response ? 206 : 278) + extra;
     }
 
     private void RefreshTree()
@@ -209,6 +235,12 @@ public sealed partial class PacketInspector : UserControl
 
     private void OpenTransform(object? sender, RoutedEventArgs e)
     {
+        if (bodyPending && previewExchange is { } entry)
+        {
+            bodyPending = false;
+            try { LoadBody(entry); }
+            catch (JournalEntryExpiredException) { return; }
+        }
         if (jsonBody is not { } json || TopLevel.GetTopLevel(this) is not Window owner) return;
         _ = JsonToolTransform.Show(owner, JsonSerializer.Serialize(json, prettyJson), allowApply: false, caption: transformCaption);
     }

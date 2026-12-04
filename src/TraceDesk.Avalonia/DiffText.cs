@@ -88,11 +88,29 @@ public sealed class DiffText : TextEditor
 
     internal void SetRows(IReadOnlyList<ComparedLine> rows, ComparisonSyntax tokens)
     {
+        var previous = Rows;
         Rows = rows;
         syntax = tokens;
         search = null;
-        Document = new TextDocument(string.Join("\n", rows.Select(row =>
-            row.IsFold ? row.FoldLabel(RightSide) : row.GroupLabel ?? Content(row) ?? "")));
+        string Line(ComparedLine row) => row.IsFold ? row.FoldLabel(RightSide) : row.GroupLabel ?? Content(row) ?? "";
+        int prefix = 0, suffix = 0;
+        int common = Math.Min(previous.Count, rows.Count);
+        while (prefix < common && previous[prefix] == rows[prefix]) prefix++;
+        while (suffix < common - prefix && previous[^(suffix + 1)] == rows[^(suffix + 1)]) suffix++;
+        if (prefix == previous.Count && prefix == rows.Count) { TextArea.TextView.Redraw(); return; }
+        if (prefix == 0 && suffix == 0 || Document == null)
+        {
+            Document = new TextDocument(string.Join("\n", rows.Select(Line)));
+            Document.UndoStack.SizeLimit = 0;
+            return;
+        }
+        // Include one common boundary line so delimiters are correct on both insertion and deletion.
+        prefix = Math.Max(0, prefix - 1);
+        suffix = Math.Max(0, suffix - 1);
+        int start = Document.GetLineByNumber(prefix + 1).Offset;
+        int end = suffix == 0 ? Document.TextLength : Document.GetLineByNumber(previous.Count - suffix + 1).Offset;
+        var replacement = string.Join("\n", rows.Skip(prefix).Take(rows.Count - prefix - suffix).Select(Line));
+        Document.Replace(start, end - start, suffix == 0 ? replacement : replacement + "\n");
     }
 
     internal string SelectedComparedText()

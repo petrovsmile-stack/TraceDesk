@@ -11,11 +11,6 @@ public sealed partial class MainWindow
     private readonly HashSet<(string Host, string Path)> selectedPaths = [];
     private readonly HashSet<(string Host, string Path)> openedPaths = [];
 
-    private bool MatchesHost(TraceDesk.Core.Exchange row) =>
-        (hosts.Count == 0 && selectedPaths.Count == 0) || hosts.Contains(row.Host) ||
-        selectedPaths.Any(path => path.Host.Equals(row.Host, StringComparison.OrdinalIgnoreCase) &&
-            (row.Path == path.Path || row.Path.StartsWith(path.Path + "/", StringComparison.Ordinal)));
-
     private void PopulateHosts()
     {
         HostChoices.Children.Clear();

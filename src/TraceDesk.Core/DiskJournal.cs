@@ -17,7 +17,7 @@ internal sealed class DiskJournal : IDisposable
 {
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
-        string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null);
+        string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null);
     private sealed record Payload(JournalPacketData Request, JournalPacketData Response, string? Head,
         long RawLength, string? RawType, byte[]? SeparateRawBody, bool RawKeepAlive = false)
     {
@@ -47,6 +47,7 @@ internal sealed class DiskJournal : IDisposable
                 db.Execute("CREATE TABLE IF NOT EXISTS entries (ordinal INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL, meta BLOB NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, annotation BLOB, total INTEGER DEFAULT 0, socket_bytes INTEGER DEFAULT 0)");
                 db.Execute("CREATE INDEX IF NOT EXISTS eviction ON entries(pinned,ordinal)");
                 db.Execute("CREATE TABLE IF NOT EXISTS payloads (id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, data BLOB NOT NULL)");
+                db.Execute("CREATE TABLE IF NOT EXISTS bodies (id INTEGER REFERENCES entries(id) ON DELETE CASCADE, part INTEGER, data BLOB NOT NULL, PRIMARY KEY(id,part)) WITHOUT ROWID");
                 db.Execute("CREATE TABLE IF NOT EXISTS events (id INTEGER REFERENCES entries(id) ON DELETE CASCADE, n INTEGER, cost INTEGER, data BLOB, PRIMARY KEY(id,n)) WITHOUT ROWID");
                 db.Execute("CREATE TRIGGER IF NOT EXISTS removed AFTER DELETE ON entries BEGIN UPDATE settings SET rows=rows-1 WHERE key=1; END");
                 return true;
@@ -58,6 +59,17 @@ internal sealed class DiskJournal : IDisposable
             pageSize = db.Number("PRAGMA page_size");
         }
         catch { db.Dispose(); throw; }
+    }
+
+    internal long[] IdPage(long before, int count)
+    {
+        lock (db)
+        {
+            var ids = new List<long>();
+            using var q = db.Query("SELECT id FROM entries WHERE id < ? ORDER BY id DESC LIMIT ?", before, count);
+            while (q.Next()) ids.Add(q.Number(0));
+            return ids.ToArray();
+        }
     }
 
     internal List<Exchange> ReadIndex()
@@ -86,26 +98,76 @@ internal sealed class DiskJournal : IDisposable
     {
         // An inspector can reuse a decoded payload; the index never keeps all loaded bodies alive.
         var cache = new WeakReference<Payload>(initial!);
+        var metadataCache = new WeakReference<Payload>(null!);
+        Payload MetadataOnly()
+        {
+            if (metadataCache.TryGetTarget(out var metadata)) return metadata;
+            using var q = db.Query("SELECT data FROM payloads WHERE id=?", m.Id);
+            if (!q.Next()) throw new JournalEntryExpiredException();
+            metadata = JsonSerializer.Deserialize<Payload>(q.Bytes(0))!;
+            metadataCache.SetTarget(metadata);
+            return metadata;
+        }
+        byte[] BodyPart(int part)
+        {
+            using var q = db.Query("SELECT b.data FROM entries e LEFT JOIN bodies b ON b.id=e.id AND b.part=? WHERE e.id=?", part, m.Id);
+            return q.Next() ? q.Bytes(0) : throw new JournalEntryExpiredException();
+        }
         Payload Load()
         {
             lock (db)
             {
                 if (cache.TryGetTarget(out var payload)) return payload;
-                using var q = db.Query("SELECT data FROM payloads WHERE id=?", m.Id);
-                if (!q.Next()) throw new JournalEntryExpiredException();
-                payload = JsonSerializer.Deserialize<Payload>(q.Bytes(0))!;
+                payload = MetadataOnly();
+                if (m.SplitBodies) payload = payload with
+                {
+                    Request = payload.Request with { Body = m.RequestLength == 0 ? [] : BodyPart(0) },
+                    Response = payload.Response with { Body = m.ResponseLength == 0 ? [] : BodyPart(1) },
+                    SeparateRawBody = payload.SeparateRawBody == null ? null : BodyPart(2)
+                };
                 cache.SetTarget(payload);
                 return payload;
+            }
+        }
+        List<Header> Headers(bool response)
+        {
+            lock (db)
+            {
+                var payload = cache.TryGetTarget(out var full) ? full : MetadataOnly();
+                return (response ? payload.Response : payload.Request).Headers;
+            }
+        }
+        byte[] Body(bool response)
+        {
+            lock (db)
+            {
+                if (!cache.TryGetTarget(out var full))
+                {
+                    if (m.SplitBodies) return (response ? m.ResponseLength : m.RequestLength) == 0 ? [] : BodyPart(response ? 1 : 0);
+                    full = Load();
+                }
+                return (response ? full.Response : full.Request).Body;
+            }
+        }
+        IncomingHttpRequest? Incoming()
+        {
+            lock (db)
+            {
+                if (cache.TryGetTarget(out var full)) return full.Incoming();
+                var metadata = MetadataOnly();
+                if (metadata.Head == null || !m.SplitBodies) return metadata.Incoming();
+                return new(metadata.Head, metadata.SeparateRawBody == null ? Body(false) : BodyPart(2),
+                    metadata.RawLength, metadata.RawType ?? "", metadata.RawKeepAlive);
             }
         }
         return new Exchange
         {
             Id=m.Id, ParentId=m.Parent, Started=m.Started, DurationMs=m.Duration, RequestBytes=m.RequestBytes, StoredBodyPreview=m.BodyPreview,
             ResponseBytes=m.ResponseBytes, ClientApplication=m.App, Note=m.Note, IsTunnel=m.Tunnel,
-            Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, LoadData=()=>Load().Request },
-            Response=new Packet { Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, LoadData=()=>Load().Response },
-            LoadIncoming=()=>Load().Incoming(), LoadDetails=Load,
-            Socket=m.WebSocket ? new SocketHistory(messages, ()=>ReadSocket(m.Id)) : null
+            Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, CapturedBodyLength=m.RequestLength, LoadHeaders=()=>Headers(false), LoadBody=()=>Body(false) },
+            Response=new Packet { StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
+            ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, LoadIncoming=Incoming, LoadDetails=Load,
+            Socket=m.WebSocket ? new SocketHistory(messages, previous=>ReadSocket(m.Id, previous)) : null
         };
     }
 
@@ -136,14 +198,27 @@ internal sealed class DiskJournal : IDisposable
         var meta = new Metadata(row.Id, row.ParentId, row.Started, row.DurationMs, row.RequestBytes, row.ResponseBytes,
             row.ClientApplication, row.Note, row.IsTunnel, row.Socket != null, row.Request.Method, row.Request.Url,
             row.Request.HttpVersion, row.Response.HttpVersion, row.Response.Status, row.Response.StatusText,
-            row.RequestBytes > 0 && row.Query.Length == 0 ? Exchange.PreviewBody(row.Request.Body) : null);
+            row.RequestBytes > 0 && row.Query.Length == 0 ? Exchange.PreviewBody(row.Request.Body) : null, SplitBodies: true, RequestLength: row.Request.Body.Length,
+            ResponseLength: row.Response.Body.Length, Image: HttpInspectorData.IsImageResponse(row),
+            StreamedWithoutLength: row.Response.StreamedWithoutLength, ClientKeepAlive: raw?.KeepAlive);
         var payload = new Payload(new(row.Request.Headers,row.Request.Body), new(row.Response.Headers,row.Response.Body),
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
             raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);
         var snapshot = row.Socket?.ReadSince(-1);
         db.Execute("INSERT INTO entries(id,meta,total,socket_bytes) VALUES (?,?,?,?)", row.Id,
             JsonSerializer.SerializeToUtf8Bytes(meta), snapshot?.Total ?? 0, row.Socket?.Bytes ?? 0);
-        db.Execute("INSERT INTO payloads VALUES (?,?)", row.Id, JsonSerializer.SerializeToUtf8Bytes(payload));
+        db.Execute("INSERT INTO payloads VALUES (?,?)", row.Id, JsonSerializer.SerializeToUtf8Bytes(payload with
+        {
+            Request = payload.Request with { Body = [] }, Response = payload.Response with { Body = [] },
+            SeparateRawBody = payload.SeparateRawBody == null ? null : []
+        }));
+        void WriteBody(int part, byte[]? body)
+        {
+            if (body is { Length: > 0 }) db.Execute("INSERT INTO bodies VALUES (?,?,?)", row.Id, part, body);
+        }
+        WriteBody(0, payload.Request.Body);
+        WriteBody(1, payload.Response.Body);
+        WriteBody(2, payload.SeparateRawBody);
         if (snapshot is { } history)
         {
             long n = history.Total - history.Messages.Length;
@@ -158,19 +233,20 @@ internal sealed class DiskJournal : IDisposable
             JsonSerializer.SerializeToUtf8Bytes(new EventData(msg.Time,msg.Direction,msg.Kind,msg.Size,msg.Preview,msg.Detail)));
     private sealed record EventData(DateTimeOffset Time, string Direction, string Kind, ulong Size, byte[] Preview, string Detail);
 
-    private (long, SocketMessage[]) ReadSocket(long id)
+    private (long Total, long Dropped, SocketMessage[] Messages) ReadSocket(long id, long previous)
     {
         lock (db)
         {
             long total = db.Number("SELECT total FROM entries WHERE id=?",id);
             var messages = new List<SocketMessage>();
-            using var q = db.Query("SELECT data FROM events WHERE id=? ORDER BY n",id);
+            long first = db.Number("SELECT min(n) FROM events WHERE id=?",id);
+            using var q = db.Query("SELECT data FROM events WHERE id=? AND n>? ORDER BY n",id,previous);
             while (q.Next())
             {
                 var e=JsonSerializer.Deserialize<EventData>(q.Bytes(0))!;
                 messages.Add(new(e.Time,e.Direction,e.Kind,e.Size,e.Preview,e.Detail));
             }
-            return (total,messages.ToArray());
+            return (total,first == 0 ? total : first - 1,messages.ToArray());
         }
     }
 

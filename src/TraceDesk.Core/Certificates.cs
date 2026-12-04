@@ -70,9 +70,30 @@ public sealed class Certificates : IDisposable
         }
     }
 
+    private readonly Dictionary<string, X509Certificate2> leaves = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Queue<string> leafOrder = new();
     public X509Certificate2 GetServerCertificate(string host)
     {
-        var signer = Root;
+        lock (gate)
+        {
+            var signer = Root;
+            if (leaves.TryGetValue(host, out var cached) && cached.NotAfter.ToUniversalTime() > DateTime.UtcNow.AddMinutes(2))
+                return new X509Certificate2(cached);
+            var leaf = CreateLeaf(host, signer);
+            if (leaves.Remove(host, out cached)) cached.Dispose();
+            else
+            {
+                if (leafOrder.Count == 128 && leaves.Remove(leafOrder.Dequeue(), out var oldest)) oldest.Dispose();
+                leafOrder.Enqueue(host);
+            }
+            leaves[host] = leaf;
+            return new X509Certificate2(leaf);
+        }
+    }
+
+    private static X509Certificate2 CreateLeaf(string host, X509Certificate2 signer)
+    {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=TraceDesk Debug Endpoint", key, HashAlgorithmName.SHA256);
         var names = new SubjectAlternativeNameBuilder();
@@ -159,6 +180,9 @@ public sealed class Certificates : IDisposable
         lock (gate)
         {
             disposed = true;
+            foreach (var leaf in leaves.Values) leaf.Dispose();
+            leaves.Clear();
+            leafOrder.Clear();
             authority?.Dispose();
             authority = null;
         }

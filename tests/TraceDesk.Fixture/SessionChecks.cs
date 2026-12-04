@@ -47,13 +47,34 @@ internal static class SessionChecks
         Console.WriteLine("PASS  HTTPS keep-alive, selective filter change and reconnect");
     }
 
-    public static async Task RunAsync(string origin, string directory)
+    public static async Task RunAsync(string origin, string directory, TaskCompletionSource releaseBody)
     {
         await using var session = new TraceSession(directory);
         session.Start(0);
+        int originalPort = session.Port;
         using var http = new HttpClient(new SocketsHttpHandler {
             UseProxy = true, Proxy = new AlwaysProxy(session.Port), UseCookies = false, AllowAutoRedirect = false
         }) { Timeout = TimeSpan.FromSeconds(12) };
+        using (var streamed = await http.GetAsync(origin + "/stream-check", HttpCompletionOption.ResponseHeadersRead))
+        {
+            using var stream = await streamed.Content.ReadAsStreamAsync();
+            var firstBytes = new byte[6];
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await stream.ReadExactlyAsync(firstBytes, deadline.Token);
+                Require(firstBytes.SequenceEqual("stream"u8.ToArray()), "first bytes before upstream completes");
+            }
+            finally { releaseBody.TrySetResult(); }
+            using var rest = new MemoryStream();
+            await stream.CopyToAsync(rest);
+            Require(rest.Length + 6 == TraceSession.BodyLimit * 2, "full response delivered");
+        }
+        await session.StopAsync();
+        var captured = session.Snapshot().Single(row => row.Path == "/stream-check");
+        Require(captured.ResponseBytes == TraceSession.BodyLimit * 2 && captured.Response.Body.Length == TraceSession.BodyLimit &&
+            captured.ResponseTruncated, "streaming capture preserves original length and bounded preview after stop");
+        session.Start(originalPort);
         var original = new Packet { Url = origin + "/private", Headers = [new("Authorization","Bearer fixture"),new("Cookie","sid=fixture")] };
         var authorized = await session.SendAsync(original);
         Require(authorized.Response.Status == 200, "исходная авторизация");
@@ -98,6 +119,9 @@ internal static class SessionChecks
         session.Rules.Save(rules);
         var actual = session.Snapshot().Last(x => x.Request.Method=="PATCH");
         var overtaking = session.Snapshot().Last(x => x.Request.Url == origin + "/items");
+        var latest = session.IdPage(long.MaxValue, 1).Single();
+        Require(latest.Id == overtaking.Id && session.IdPage(latest.Id, 1).Single().Id == actual.Id,
+            "descending cursor preserves requests that finished out of order");
         Require(actual.Id < overtaking.Id && actual.Started <= overtaking.Started, "номер присваивается при начале обмена, в том числе при паузе");
         Require(actual.Request.Url.EndsWith("?q=2") && actual.Request.Text == change.Text, "фактическая версия в журнале");
         var again = session.SendAsync(CaptureTools.Replay(actual,false),actual.Id);

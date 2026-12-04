@@ -84,7 +84,7 @@ internal static class McpChecks
             async Task<JsonElement> Call(string name, object arguments, bool error = false)
             {
                 var reply = await JournalMcp.Call(new(name, JsonSerializer.SerializeToElement(arguments)), timeout.Token, pipe);
-                Require(reply.IsError == error, name + " returned an unexpected result.");
+                Require(reply.IsError == error, name + " returned an unexpected result: " + reply.Data);
                 return reply.Data;
             }
         }
