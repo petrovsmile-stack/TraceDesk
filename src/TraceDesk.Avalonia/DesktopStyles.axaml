@@ -12,6 +12,40 @@
     <Setter Property="MinHeight" Value="30" />
     <Setter Property="Padding" Value="8,3" />
   </Style>
+  <Style Selector="TextBox.input.columnWidth">
+    <Setter Property="Padding" Value="6,1" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.columnDragHandle">
+    <Setter Property="Margin" Value="0,1,4,1" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Cursor" Value="SizeAll" />
+  </Style>
+  <Style Selector="Border.columnDragHandle local|IconGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="Border.columnDragHandle:pointerover, Border.columnDragHandle:focus-visible">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+  </Style>
+  <Style Selector="Grid.columnSettingsRow.dragging">
+    <Setter Property="Opacity" Value="0.55" />
+  </Style>
+  <Style Selector="Border.columnDropBefore, Border.columnDropAfter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Height" Value="2" />
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.columnDropBefore">
+    <Setter Property="VerticalAlignment" Value="Top" />
+  </Style>
+  <Style Selector="Border.columnDropAfter">
+    <Setter Property="VerticalAlignment" Value="Bottom" />
+  </Style>
+  <Style Selector="Grid.columnSettingsRow.insertBefore > Border.columnDropBefore, Grid.columnSettingsRow.insertAfter > Border.columnDropAfter">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
   <Style Selector="ComboBox">
     <Setter Property="Background" Value="{DynamicResource Surface}" />
     <Setter Property="Foreground" Value="{DynamicResource Ink}" />

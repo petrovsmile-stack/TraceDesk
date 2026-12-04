@@ -1,8 +1,13 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using System.Globalization;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -12,6 +17,7 @@ namespace TraceDesk.Avalonia;
 public sealed partial class MainWindow
 {
     private sealed record JournalColumn(string Title, bool Visible, double Width);
+    private sealed record JournalColumnDraft(DataGridColumn Column, CheckBox Visible, TextBox Width);
     private sealed record JournalConfiguration
     {
         public JournalFilterSet Filter { get; init; } = new(0, 0, []);
@@ -168,37 +174,201 @@ public sealed partial class MainWindow
 
     private async void EditJournalColumns(object? sender, RoutedEventArgs e)
     {
-        var rows = new StackPanel { Spacing = 4 };
+        const string layout = "28,*,94";
+        var scrollbarSpace = new Thickness(0, 0, 12, 0);
+        var rows = new StackPanel { Spacing = 2, Margin = scrollbarSpace };
+        var scroll = new ScrollViewer
+        {
+            Content = rows, MaxHeight = 438, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        var attachHandle = EnableJournalColumnDrag(rows, scroll);
         foreach (var column in Journal.Columns.OrderBy(column => column.DisplayIndex))
         {
-            var enabled = new CheckBox { Content = Equals(column.Header, "◷") ? "Длительность" : column.Header,
-                IsChecked = column.IsVisible, Width = 210, Tag = column };
-            var width = new NumericUpDown { Minimum = 0, Maximum = 1800, Value = column.Width.IsStar ? 0 : (decimal)column.Width.Value,
-                FormatString = "0", Width = 130 };
-            var row = Row(enabled, width);
-            void Move(int offset)
+            string title = Equals(column.Header, "◷") ? "Длительность" : column.Header?.ToString() ?? "";
+            var enabled = new CheckBox { Content = title, IsChecked = column.IsVisible, VerticalAlignment = VerticalAlignment.Center };
+            var width = Input(column.Width.IsStar ? "" : column.Width.Value.ToString("0.##", CultureInfo.CurrentCulture), $"Ширина столбца «{title}» в пикселях");
+            width.Watermark = "Авто";
+            width.Classes.Add("columnWidth");
+            ToolTip.SetTip(width, "Пустое поле — использовать свободное место в журнале");
+            Grid.SetColumn(width, 2);
+            Grid.SetColumn(enabled, 1);
+            var before = new Border { Classes = { "columnDropBefore" }, IsHitTestVisible = false };
+            var after = new Border { Classes = { "columnDropAfter" }, IsHitTestVisible = false };
+            Grid.SetColumnSpan(before, 3);
+            Grid.SetColumnSpan(after, 3);
+            var handle = new Border
             {
-                int index = rows.Children.IndexOf(row);
-                int target = index + offset;
-                if (target < 0 || target >= rows.Children.Count) return;
-                rows.Children.RemoveAt(index); rows.Children.Insert(target, row);
-            }
-            row.Children.Add(Button("↑", () => Move(-1)));
-            row.Children.Add(Button("↓", () => Move(1)));
+                Classes = { "columnDragHandle" }, Focusable = true,
+                Child = new IconGlyph { Kind = "DragHandle", Width = 17, Height = 18 }
+            };
+            const string dragHelp = "Перетащить мышью или переместить клавишами ↑ и ↓";
+            ToolTip.SetTip(handle, dragHelp);
+            AutomationProperties.SetName(handle, $"Порядок столбца «{title}»");
+            AutomationProperties.SetHelpText(handle, dragHelp);
+            var row = new Grid
+            {
+                Classes = { "columnSettingsRow" },
+                Tag = new JournalColumnDraft(column, enabled, width),
+                ColumnDefinitions = new ColumnDefinitions(layout),
+                Children = { handle, enabled, width, before, after }
+            };
             rows.Children.Add(row);
+            attachHandle(row, handle);
         }
-        var pane = new StackPanel { Spacing = 6, Children = { Note("Выберите видимые столбцы, порядок и ширину. 0 — по ширине журнала."), rows } };
-        if (!await Dialog("Столбцы журнала", pane, "Сохранить", validate: () =>
-            rows.Children.OfType<StackPanel>().Any(row => ((CheckBox)row.Children[0]).IsChecked == true))) return;
-        journalConfig = journalConfig with { Columns = rows.Children.OfType<StackPanel>().Select(row =>
+
+        var headings = new Grid { ColumnDefinitions = new ColumnDefinitions(layout), Margin = scrollbarSpace };
+        var columnHeader = Label("Столбец");
+        var widthHeader = Label("Ширина, px");
+        Grid.SetColumn(columnHeader, 1);
+        Grid.SetColumn(widthHeader, 2);
+        headings.Children.Add(columnHeader);
+        headings.Children.Add(widthHeader);
+        var error = Note();
+        error.IsVisible = false;
+        var pane = new StackPanel
         {
-            var check = (CheckBox)row.Children[0];
-            var column = (DataGridColumn)check.Tag!;
-            var width = (double)(((NumericUpDown)row.Children[1]).Value ?? 0);
-            return new JournalColumn(column.Header?.ToString() ?? "", check.IsChecked == true, width);
-        }).ToArray() };
+            Width = 372, Spacing = 8, Children =
+            {
+                Note("Перетащите столбец за ручку слева. Пустое поле ширины означает «Авто» — столбец занимает свободное место."),
+                headings, scroll, error
+            }
+        };
+        var columns = new List<JournalColumn>();
+        if (!await Dialog("Столбцы журнала", pane, "Сохранить", validate: ReadColumns)) return;
+        journalConfig = journalConfig with { Columns = columns.ToArray() };
         ApplyColumns();
         SaveJournalConfiguration();
+
+        bool ReadColumns()
+        {
+            columns.Clear();
+            error.IsVisible = false;
+            foreach (var row in rows.Children.OfType<Grid>())
+            {
+                var draft = (JournalColumnDraft)row.Tag!;
+                string text = (draft.Width.Text ?? "").Trim();
+                decimal width = 0;
+                double limit = draft.Column.Width.IsStar ? 1800 : Math.Max(1800, Math.Ceiling(draft.Column.Width.Value));
+                if (text.Length != 0 && (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.CurrentCulture, out width)
+                    || width < 0 || (double)width > limit))
+                {
+                    Message(error, $"Укажите ширину столбца «{draft.Visible.Content}» до {limit:0} px или оставьте поле пустым.", "Error");
+                    error.IsVisible = true;
+                    draft.Width.Focus();
+                    return false;
+                }
+                columns.Add(new JournalColumn(draft.Column.Header?.ToString() ?? "", draft.Visible.IsChecked == true, (double)width));
+            }
+            if (columns.Any(column => column.Visible)) return true;
+            Message(error, "Оставьте видимым хотя бы один столбец.", "Error");
+            error.IsVisible = true;
+            return false;
+        }
+    }
+
+    private static Action<Grid, Border> EnableJournalColumnDrag(StackPanel rows, ScrollViewer scroll)
+    {
+        Grid? moving = null;
+        Grid? target = null;
+        bool insertAfter = false;
+        Point start = default;
+        Point position = default;
+        var autoScroll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
+        autoScroll.Tick += (_, _) =>
+        {
+            double step = position.Y < 24 ? -12 : position.Y > scroll.Viewport.Height - 24 ? 12 : 0;
+            if (step == 0) return;
+            double offset = Math.Clamp(scroll.Offset.Y + step, 0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height));
+            if (offset == scroll.Offset.Y) return;
+            scroll.Offset = new Vector(scroll.Offset.X, offset);
+            ShowTarget();
+        };
+
+        void ClearTarget()
+        {
+            target?.Classes.Remove("insertBefore");
+            target?.Classes.Remove("insertAfter");
+            target = null;
+        }
+
+        void ShowTarget()
+        {
+            ClearTarget();
+            if (moving == null || position.X < 0 || position.X > scroll.Bounds.Width ||
+                position.Y < 0 || position.Y > scroll.Bounds.Height) return;
+            double y = position.Y + scroll.Offset.Y;
+            target = rows.Children.OfType<Grid>().FirstOrDefault(row => y < row.Bounds.Bottom)
+                ?? rows.Children.OfType<Grid>().LastOrDefault();
+            if (target == null || target == moving) return;
+            insertAfter = y >= target.Bounds.Y + target.Bounds.Height / 2;
+            target.Classes.Add(insertAfter ? "insertAfter" : "insertBefore");
+        }
+
+        void Reset()
+        {
+            autoScroll.Stop();
+            moving?.Classes.Remove("dragging");
+            moving = null;
+            ClearTarget();
+        }
+
+        void Move(Grid row, int from, int to)
+        {
+            if (from == to || to < 0 || to >= rows.Children.Count) return;
+            rows.Children.RemoveAt(from);
+            rows.Children.Insert(to, row);
+        }
+
+        rows.PointerMoved += (_, e) =>
+        {
+            if (moving == null) return;
+            position = e.GetPosition(scroll);
+            if (!autoScroll.IsEnabled && Math.Abs(position.Y - start.Y) < 4) return;
+            moving.Classes.Add("dragging");
+            autoScroll.Start();
+            ShowTarget();
+        };
+        rows.PointerReleased += (_, e) =>
+        {
+            if (moving is not { } row) return;
+            if (autoScroll.IsEnabled)
+            {
+                position = e.GetPosition(scroll);
+                ShowTarget();
+                if (target is { } destination && destination != row)
+                {
+                    int from = rows.Children.IndexOf(row);
+                    int to = rows.Children.IndexOf(destination) + (insertAfter ? 1 : 0);
+                    Move(row, from, from < to ? to - 1 : to);
+                }
+            }
+            Reset();
+            e.Pointer.Capture(null);
+            e.Handled = true;
+        };
+        rows.PointerCaptureLost += (_, _) => Reset();
+        rows.DetachedFromVisualTree += (_, _) => Reset();
+        return (row, handle) =>
+        {
+            handle.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
+                handle.Focus();
+                start = position = e.GetPosition(scroll);
+                moving = row;
+                e.Pointer.Capture(rows);
+                e.Handled = true;
+            };
+            handle.KeyDown += (_, e) =>
+            {
+                if (e.Key is not (Key.Up or Key.Down)) return;
+                int index = rows.Children.IndexOf(row);
+                Move(row, index, index + (e.Key == Key.Up ? -1 : 1));
+                handle.Focus();
+                handle.BringIntoView();
+                e.Handled = true;
+            };
+        };
     }
 
     private async void EditDurationSettings(object? sender, RoutedEventArgs e)
