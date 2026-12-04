@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.1.0-alfa.1</Version>
+    <Version>0.1.0-alpha.1</Version>
     <ApplicationIcon>../TraceDesk.Desktop/TraceDesk.ico</ApplicationIcon>
     <AvaloniaVersion>11.3.13</AvaloniaVersion>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
