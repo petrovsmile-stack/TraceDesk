@@ -1,0 +1,159 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:TraceDesk.Avalonia">
+  <Style Selector="NumericUpDown.settingsNumber">
+    <Setter Property="ShowButtonSpinner" Value="False" />
+    <Setter Property="AllowSpin" Value="False" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="Padding" Value="9,3,2,3" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ComboBox:pointerover /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+  </Style>
+  <Style Selector="ComboBox:focus-visible /template/ Border#HighlightBackground">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+  </Style>
+  <Style Selector="ComboBox /template/ PathIcon#DropDownGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="Width" Value="10" />
+  </Style>
+  <Style Selector="ComboBox /template/ Border#PopupBorder">
+    <Setter Property="Background" Value="{DynamicResource Canvas}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="3" />
+  </Style>
+  <Style Selector="ComboBoxItem">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+  </Style>
+  <Style Selector="ComboBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="CheckBox:not(.sourceChoice)">
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="0,2" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+          <DockPanel VerticalAlignment="Center">
+            <Border DockPanel.Dock="Left" x:Name="Box" Width="15" Height="15" VerticalAlignment="Center"
+                    BorderThickness="1" CornerRadius="3" BorderBrush="{DynamicResource InputLine}"
+                    Background="{DynamicResource Surface}">
+              <Panel>
+                <local:IconGlyph x:Name="Tick" Kind="Check" Width="11" Height="11" IsVisible="False"
+                                 Foreground="{DynamicResource OnAccent}" />
+                <Border x:Name="Mixed" Width="7" Height="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Background="{DynamicResource OnAccent}" IsVisible="False" />
+              </Panel>
+            </Border>
+            <ContentPresenter x:Name="PART_ContentPresenter" Margin="6,0,0,0" VerticalAlignment="Center"
+                              Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                              Foreground="{TemplateBinding Foreground}" />
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox:not(.sourceChoice):checked /template/ Border#Box, CheckBox:not(.sourceChoice):indeterminate /template/ Border#Box">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="CheckBox:not(.sourceChoice):checked /template/ local|IconGlyph#Tick">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="CheckBox:not(.sourceChoice):indeterminate /template/ Border#Mixed">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="CheckBox:not(.sourceChoice):pointerover /template/ Border#Box, CheckBox:not(.sourceChoice):focus-visible /template/ Border#Box">
+    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+  </Style>
+  <Style Selector="CheckBox:not(.sourceChoice):disabled">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+  <Style Selector="TreeView.denseTree TreeViewItem">
+    <Setter Property="MinHeight" Value="21" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="TreeView.denseTree TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer">
+    <Setter Property="Margin" Value="4,0,6,0" />
+  </Style>
+  <Style Selector="Button.tool.iconOnly">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="MinHeight" Value="27" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.workspacePill">
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="0,0,2,0" />
+  </Style>
+  <Style Selector="Border.workspacePill:pointerover">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+  </Style>
+  <Style Selector="Border.workspacePill.current">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+  </Style>
+  <Style Selector="Border.workspacePill Button.workspaceTitle, Border.workspacePill Button.workspaceClose">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="Border.workspacePill.current Button.workspaceTitle, Border.workspacePill.current Button.workspaceClose">
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Border.workspacePill.current Button.workspaceTitle">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.workspacePill Button.workspaceTitle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.workspacePill Button.workspaceClose">
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.workspacePill:pointerover Button.workspaceClose, Border.workspacePill:focus-within Button.workspaceClose">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
+  <Style Selector="TextBox.urlSearch /template/ TextPresenter#PART_TextPresenter">
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector=":is(SelectableTextBlock).urlPreview">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="FontSize" Value="{DynamicResource GridFontSize}" />
+  </Style>
+  <Style Selector=":is(TextBlock).mono">
+    <Setter Property="FontFamily" Value="{DynamicResource CodeFont}" />
+  </Style>
+</Styles>

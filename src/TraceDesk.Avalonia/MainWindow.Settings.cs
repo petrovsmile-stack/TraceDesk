@@ -27,6 +27,7 @@ public sealed partial class MainWindow
         public Dictionary<string, string> Shortcuts { get; init; } = new(StringComparer.Ordinal);
         public JournalColumn[] Columns { get; init; } = [];
         public JournalDurationPalette.Settings Duration { get; init; } = JournalDurationPalette.Defaults;
+        public AppearanceSettings Appearance { get; init; } = new();
         public bool TourSeen { get; init; }
     }
     private JournalConfiguration journalConfig = new();
@@ -47,6 +48,7 @@ public sealed partial class MainWindow
             if (File.Exists(JournalConfigPath))
                 journalConfig = JsonSerializer.Deserialize<JournalConfiguration>(File.ReadAllText(JournalConfigPath)) ?? new();
         });
+        if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(journalConfig.Appearance);
         ApplyFilterSet(journalConfig.Filter);
         SetJournalHostPolicy();
         ApplyColumns();
@@ -235,6 +237,29 @@ public sealed partial class MainWindow
         comparisonPage?.UpdatePalette(refreshCandidates: true);
     }
 
+    private async void EditAppearance(object? sender, RoutedEventArgs e)
+    {
+        var current = journalConfig.Appearance;
+        var font = Choices(AppearanceSettings.Fonts(code: false), current.Font, "Шрифт интерфейса");
+        var codeFont = Choices(AppearanceSettings.Fonts(code: true), current.CodeFont, "Шрифт текста запросов");
+        var sizes = AppearanceSettings.FontSizes;
+        var scales = AppearanceSettings.Scales;
+        var size = Choices(sizes.Select(value => value.ToString()).ToArray(), current.FontSize.ToString(), "Размер шрифта");
+        var scale = Choices(scales.Select(value => $"{value} %").ToArray(), $"{current.Scale} %", "Масштаб интерфейса");
+        var panel = new StackPanel
+        {
+            Width = 330, Spacing = 9,
+            Children = { Field("Шрифт интерфейса", font), Field("Шрифт текста запросов", codeFont),
+                Field("Размер шрифта", size), Field("Масштаб интерфейса", scale) }
+        };
+        if (!await Dialog("Шрифт и масштаб", panel, "Применить")) return;
+        var appearance = new AppearanceSettings((string)font.SelectedItem!, (string)codeFont.SelectedItem!,
+            sizes[size.SelectedIndex], scales[scale.SelectedIndex]);
+        journalConfig = journalConfig with { Appearance = appearance };
+        SaveJournalConfiguration();
+        if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(appearance);
+    }
+
     private async void EditGeneralSettings(object? sender, RoutedEventArgs e)
     {
         var port = Number(settings.Port, 65535);
@@ -280,6 +305,9 @@ public sealed partial class MainWindow
         UpdateCaptureStatus();
         if (pendingFolder != null) Feedback.Text = "Папка ресурсов изменится после перезапуска.";
         else if (session.Running) Feedback.Text = "Новый порт будет использован при следующем запуске захвата.";
-        static NumericUpDown Number(int value, int max) => new() { Minimum = 1, Maximum = max, Value = value, FormatString = "0" };
+        static NumericUpDown Number(int value, int max) => new()
+        {
+            Classes = { "settingsNumber" }, Minimum = 1, Maximum = max, Value = value, FormatString = "0"
+        };
     }
 }

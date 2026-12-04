@@ -27,10 +27,24 @@ internal static class ToolEditorUi
     internal static readonly string[] MatchLabels = ["Точный URL", "Маска", "Регулярное выражение"];
     internal static readonly string[] Methods = ["ANY", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
 
-    internal static Button Button(string label, Action click, bool primary = false)
+    internal static Button Button(string label, Action click, bool primary = false, string? icon = null)
     {
         var button = new Button { Content = label, Classes = { "tool" } };
+        if (icon != null)
+        {
+            button.Content = Row(new IconGlyph { Kind = icon }, Label(label));
+            AutomationProperties.SetName(button, label);
+        }
         if (primary) button.Classes.Add("primary");
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    internal static Button IconButton(string icon, string label, Action click)
+    {
+        var button = new Button { Content = new IconGlyph { Kind = icon, Width = 14, Height = 14 }, Classes = { "tool", "iconOnly" } };
+        ToolTip.SetTip(button, label);
+        AutomationProperties.SetName(button, label);
         button.Click += (_, _) => click();
         return button;
     }
@@ -70,6 +84,7 @@ internal static class ToolEditorUi
     internal static StackPanel Field(string title, Control field)
     {
         AutomationProperties.SetName(field, title);
+        if (field is ComboBox combo) combo.HorizontalAlignment = HorizontalAlignment.Stretch;
         return new StackPanel { Spacing = 3, Children = { Note(title), field } };
     }
 
@@ -137,8 +152,8 @@ internal sealed class ToolTextEditor : TextEditor
         AutomationProperties.SetName(this, name);
         IsReadOnly = !editable;
         ShowLineNumbers = lineNumbers;
-        FontFamily = new FontFamily("Consolas, Menlo, monospace");
-        FontSize = 13;
+        Bind(FontFamilyProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFont"));
+        Bind(FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFontSize"));
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         Bind(WordWrapProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ToolWordWrap"));

@@ -30,8 +30,8 @@ public sealed class DiffText : TextEditor
     {
         IsReadOnly = true;
         Options.EnableRectangularSelection = false;
-        FontFamily = new FontFamily("Consolas, Menlo, monospace");
-        FontSize = 12.5;
+        Bind(FontFamilyProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFont"));
+        Bind(FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFontSize"));
         HorizontalScrollBarVisibility = ScrollBarVisibility.Visible;
         var view = TextArea.TextView;
         view.LineTransformers.Add(new LineColors(this));

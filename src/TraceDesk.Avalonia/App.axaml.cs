@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
@@ -22,7 +23,12 @@ public sealed partial class App : Application
         ("GrayDark", "Тёмно-серая", true)
     ];
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        ApplyAppearance(new());
+        Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => ScaleContent(window));
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -57,5 +63,6 @@ public sealed partial class App : Application
             if (name == "Accent") Resources["SystemAccentColor"] = color;
         }
         RequestedThemeVariant = theme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        JournalFormat.ApplyPalette(theme.Dark, ((ISolidColorBrush)Resources["Ink"]!).Color);
     }
 }

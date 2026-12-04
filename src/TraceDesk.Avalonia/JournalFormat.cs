@@ -1,7 +1,5 @@
-using Avalonia;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
-using Avalonia.Styling;
 using System.Globalization;
 using TraceDesk.Core;
 
@@ -14,31 +12,41 @@ public sealed class JournalFormat : IValueConverter
     private static readonly IBrush successBackground = Brush.Parse("#2839A766");
     private static readonly IBrush redirectBackground = Brush.Parse("#2858BFF3");
     private static readonly IBrush failureBackground = Brush.Parse("#28EA5056");
-    private static readonly IBrush successLight = Brush.Parse("#147342");
-    private static readonly IBrush successDark = Brush.Parse("#70DCA1");
-    private static readonly IBrush blueLight = Brush.Parse("#155ABC");
-    private static readonly IBrush blueDark = Brush.Parse("#86C4FF");
-    private static readonly IBrush errorLight = Brush.Parse("#AA2838");
-    private static readonly IBrush errorDark = Brush.Parse("#FFA1AA");
-    private static bool IsDark => Application.Current?.RequestedThemeVariant == ThemeVariant.Dark;
-    private static object? Ink => Application.Current?.Resources["Ink"];
+    private static readonly SolidColorBrush ink = new(Color.Parse("#182334"));
+    private static readonly SolidColorBrush success = new(Color.Parse("#147342"));
+    private static readonly SolidColorBrush redirect = new(Color.Parse("#155ABC"));
+    private static readonly SolidColorBrush failure = new(Color.Parse("#AA2838"));
+
+    internal static void ApplyPalette(bool dark, Color text)
+    {
+        ink.Color = text;
+        success.Color = Color.Parse(dark ? "#70DCA1" : "#147342");
+        redirect.Color = Color.Parse(dark ? "#86C4FF" : "#155ABC");
+        failure.Color = Color.Parse(dark ? "#FFA1AA" : "#AA2838");
+    }
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => (parameter, value) switch
     {
-        ("Time", DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
+        ("Time", DateTimeOffset time) => FormatTime(time),
+        ("TimeSeconds", DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+        ("TimeFraction", DateTimeOffset time) => time.ToLocalTime().ToString(".fff", CultureInfo.InvariantCulture),
         ("Duration", long duration) => FormatDuration(duration),
         ("Size", long bytes) => FormatBytes(bytes),
         ("Tls", bool encrypted) => encrypted ? "TLS" : "—",
+        ("Tools", string tools) => tools.Split(" · ", StringSplitOptions.RemoveEmptyEntries).Select(tool => tool switch
+        {
+            "Подмена" => "Map", "Скрипт" => "Script", "Брейкпоинт" => "Pause", "Повтор" => "Restore", _ => "Tools"
+        }).ToArray(),
         ("Alias", Exchange entry) => string.IsNullOrEmpty(entry.Alias) ? entry.Path : entry.Alias,
-        ("MethodBrush", "GET") => IsDark ? successDark : successLight,
-        ("MethodBrush", "POST") => IsDark ? blueDark : blueLight,
-        ("MethodBrush", _) => Ink,
+        ("MethodBrush", "GET") => success,
+        ("MethodBrush", "POST") => redirect,
+        ("MethodBrush", _) => ink,
         ("StatusBrush", int status) => (status / 100) switch
         {
-            2 => IsDark ? successDark : successLight,
-            3 => IsDark ? blueDark : blueLight,
-            4 or 5 => IsDark ? errorDark : errorLight,
-            _ => Ink
+            2 => success,
+            3 => redirect,
+            4 or 5 => failure,
+            _ => ink
         },
         ("StatusBackground", int status) => (status / 100) switch
         {
@@ -49,10 +57,13 @@ public sealed class JournalFormat : IValueConverter
         },
         ("DurationBrush", Exchange entry) => DurationPalette.Indicator(entry),
         ("EndpointColor", Exchange entry) => entry.EndpointColor.Length == 7 && Color.TryParse(entry.EndpointColor, out var color)
-            ? new SolidColorBrush(color) : Ink,
+            ? new SolidColorBrush(color) : ink,
         ("Pinned", Exchange entry) => entry.Pinned,
         _ => null
     };
+
+    internal static string FormatTime(DateTimeOffset time) =>
+        time.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
 
     internal static string FormatBytes(long bytes) => bytes switch
     {

@@ -18,6 +18,7 @@
         </MenuItem>
         <MenuItem Header="_Вид">
           <MenuItem x:Name="ThemeMenu" Header="Тема оформления" />
+          <MenuItem Header="Шрифт и масштаб…" Click="EditAppearance" />
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" Click="ToggleLayout" />
         <MenuItem Header="Настроить столбцы…" Click="EditJournalColumns" />
         <MenuItem Header="Фильтры журнала…" Click="EditAdvancedFilters" />
