@@ -44,7 +44,7 @@ public sealed class DiffOverview : Control
         return (uint)next < (uint)changes.Length ? next : -1;
     }
 
-    internal void SetActive(int index)
+    private void SetActive(int index)
     {
         active = index;
         InvalidateVisual();

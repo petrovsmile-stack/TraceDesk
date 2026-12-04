@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
+using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
@@ -13,6 +14,35 @@ public sealed partial class MainWindow
 {
     private readonly HashSet<(string Host, string Path)> selectedPaths = [];
     private readonly HashSet<(string Host, string Path)> openedPaths = [];
+
+    private readonly Dictionary<string, Dictionary<string, int>> pathCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> changedPathHosts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Control> hostRows = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, StackPanel> pathPanels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TextBlock> hostGroupLabels = [];
+
+    private void TrackPath(Exchange row, int delta)
+    {
+        if (!pathCounts.TryGetValue(row.Host, out var paths))
+            pathCounts[row.Host] = paths = new(StringComparer.Ordinal);
+        if (ChangeCount(paths, row.Path, delta)) changedPathHosts.Add(row.Host);
+        if (paths.Count == 0) pathCounts.Remove(row.Host);
+    }
+
+    private void RefreshChangedPaths()
+    {
+        foreach (var host in changedPathHosts)
+            if (pathPanels.TryGetValue(host, out var panel)) PopulatePaths(host, panel);
+        changedPathHosts.Clear();
+    }
+
+    private void PopulatePaths(string host, StackPanel panel)
+    {
+        panel.Children.Clear();
+        var paths = pathCounts.TryGetValue(host, out var counts) ? counts.Keys.AsEnumerable() : [];
+        AddPaths(panel, host, "", paths.Concat(selectedPaths.Where(item => item.Host == host)
+            .Select(item => item.Path)).Distinct(StringComparer.Ordinal).ToArray(), 1);
+    }
 
     private static TextBlock SourceGroup(string label) => new() { Text = label, Classes = { "sourceGroup" } };
 
@@ -49,9 +79,14 @@ public sealed partial class MainWindow
         return row;
     }
 
-    private void PopulateHosts()
+    private void PopulateHosts(bool incremental = false)
     {
-        HostChoices.Children.Clear();
+        if (!incremental)
+        {
+            hostRows.Clear();
+            pathPanels.Clear();
+        }
+        var desired = new List<Control>();
         string search = HostSearch.Text?.Trim() ?? "";
         var pinned = journalConfig.PinnedHosts.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var all = hostCounts.Keys.Concat(hosts).Concat(pinned).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -60,13 +95,31 @@ public sealed partial class MainWindow
         AddGroup("Закреплённые", all.Where(host => pinned.Contains(host) && !hosts.Contains(host) && !selectedPaths.Any(path => path.Host == host)));
         AddGroup("В журнале", all.Where(host => !pinned.Contains(host) && !hosts.Contains(host) && !selectedPaths.Any(path => path.Host == host)));
 
+        var wanted = desired.ToHashSet();
+        for (int i = HostChoices.Children.Count - 1; i >= 0; i--)
+            if (!wanted.Contains(HostChoices.Children[i])) HostChoices.Children.RemoveAt(i);
+        var retained = HostChoices.Children.ToHashSet();
+        for (int i = 0; i < desired.Count; i++)
+            if (i >= HostChoices.Children.Count || HostChoices.Children[i] != desired[i])
+            {
+                if (retained.Contains(desired[i])) HostChoices.Children.Remove(desired[i]);
+                HostChoices.Children.Insert(i, desired[i]);
+            }
+        foreach (var host in hostRows.Keys.Where(host => !wanted.Contains(hostRows[host])).ToArray())
+        {
+            hostRows.Remove(host);
+            pathPanels.Remove(host);
+        }
+
         void AddGroup(string label, IEnumerable<string> values)
         {
             var group = values.ToArray();
             if (group.Length == 0) return;
-            HostChoices.Children.Add(SourceGroup(label));
+            if (!hostGroupLabels.TryGetValue(label, out var header)) hostGroupLabels[label] = header = SourceGroup(label);
+            desired.Add(header);
             foreach (string host in group)
             {
+                if (hostRows.TryGetValue(host, out var existing)) { desired.Add(existing); continue; }
                 var choice = SourceChoice(host, hosts.Contains(host), pinned.Contains(host) ? "Pin" : null);
                 choice.ContextMenu = CreateHttpsHostMenu(host);
                 choice.IsCheckedChanged += (_, _) =>
@@ -75,24 +128,23 @@ public sealed partial class MainWindow
                     ApplyFilters();
                     Dispatcher.UIThread.Post(RefreshSources, DispatcherPriority.Background);
                 };
-                if (!pinned.Contains(host)) { HostChoices.Children.Add(choice); continue; }
+                if (!pinned.Contains(host)) { desired.Add(hostRows[host] = choice); continue; }
                 var key = (host, "");
                 bool expanded = openedPaths.Contains(key);
-                HostChoices.Children.Add(SourceBranch(choice, expanded, () =>
+                var root = SourceBranch(choice, expanded, () =>
                 {
                     if (!openedPaths.Add(key)) openedPaths.Remove(key);
                     PopulateHosts();
-                }, expanded ? "Свернуть пути хоста" : "Показать пути хоста"));
-                if (!expanded) continue;
-                var paths = entries.Values.Where(entry => entry.Host.Equals(host, StringComparison.OrdinalIgnoreCase))
-                    .Select(entry => entry.Path).Concat(selectedPaths.Where(path => path.Host == host).Select(path => path.Path))
-                    .Distinct(StringComparer.Ordinal).ToArray();
-                AddPaths(host, "", paths, 1);
+                }, expanded ? "Свернуть пути хоста" : "Показать пути хоста");
+                if (!expanded) { desired.Add(hostRows[host] = root); continue; }
+                var panel = pathPanels[host] = new StackPanel();
+                PopulatePaths(host, panel);
+                desired.Add(hostRows[host] = new StackPanel { Children = { root, panel } });
             }
         }
     }
 
-    private void AddPaths(string host, string parent, string[] paths, int depth)
+    private void AddPaths(StackPanel panel, string host, string parent, string[] paths, int depth)
     {
         if (depth > 100) return;
         var branches = paths.Where(path => path.StartsWith(parent + "/", StringComparison.Ordinal) && path.Length > parent.Length + 1)
@@ -118,8 +170,8 @@ public sealed partial class MainWindow
                 PopulateHosts();
             }, expanded ? "Свернуть вложенные пути" : "Показать вложенные пути") : choice;
             row.Margin = new Thickness(Math.Min(86, depth * 12), 0, 0, 0);
-            HostChoices.Children.Add(row);
-            if (children && expanded) AddPaths(host, path, branch.ToArray(), depth + 1);
+            panel.Children.Add(row);
+            if (children && expanded) AddPaths(panel, host, path, branch.ToArray(), depth + 1);
         }
     }
 

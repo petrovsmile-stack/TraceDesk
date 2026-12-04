@@ -64,6 +64,16 @@ if (verify)
         await allowRemainingBody.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
         await context.Response.Body.WriteAsync(new byte[TraceSession.BodyLimit * 2 - 6]);
     });
+var interruptBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+if (verify)
+    app.MapGet("/partial-stream", async (HttpContext context) =>
+    {
+        context.Response.ContentLength = 12;
+        await context.Response.Body.WriteAsync("part"u8.ToArray());
+        await context.Response.Body.FlushAsync();
+        await interruptBody.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
+        context.Abort();
+    });
 await app.StartAsync();
 Console.WriteLine("Fixture " + string.Join("  ",app.Urls));
 if (verify)
@@ -71,7 +81,7 @@ if (verify)
     try
     {
         await SessionChecks.CheckHostFilterAsync(app.Urls.Single(u => u.StartsWith("https://")), fixtureCa.Root, dataDir);
-        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir, allowRemainingBody);
+        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir, allowRemainingBody, interruptBody);
     }
     finally
     {

@@ -15,6 +15,8 @@ public sealed class Packet
     internal Func<Packet, Stream, long?, CancellationToken, Task>? DeliverStream { get; set; }
     internal bool StreamAllowed { get; set; }
     internal bool StreamedWithoutLength { get; set; }
+    public bool? ResponseHeadersSent { get; internal set; }
+    public string? TransferError { get; internal set; }
     internal long? DeliveredBytes { get; set; }
     internal string? ClientApplication { get; set; }
     public int Status { get; set; }
@@ -32,6 +34,7 @@ public sealed class Packet
 
     internal Packet Copy(int maxBody) => new()
     {
+        ResponseHeadersSent = ResponseHeadersSent, TransferError = TransferError,
         StreamedWithoutLength = StreamedWithoutLength,
         Method = Method, Url = Url, Status = Status, HttpVersion = HttpVersion, StatusText = StatusText, Headers = [.. Headers],
         Body = Body.AsSpan(0, Math.Min(Body.Length, maxBody)).ToArray()

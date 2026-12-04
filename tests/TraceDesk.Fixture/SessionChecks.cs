@@ -47,7 +47,13 @@ internal static class SessionChecks
         Console.WriteLine("PASS  HTTPS keep-alive, selective filter change and reconnect");
     }
 
-    public static async Task RunAsync(string origin, string directory, TaskCompletionSource releaseBody)
+    public static async Task RunAsync(string origin, string directory, TaskCompletionSource releaseBody, TaskCompletionSource interruptBody)
+    {
+        await CheckClientAndSaveRules(origin, directory, releaseBody, interruptBody);
+        await CheckRestoredRules(origin, directory);
+    }
+
+    private static async Task CheckClientAndSaveRules(string origin, string directory, TaskCompletionSource releaseBody, TaskCompletionSource interruptBody)
     {
         await using var session = new TraceSession(directory);
         session.Start(0);
@@ -70,7 +76,24 @@ internal static class SessionChecks
             await stream.CopyToAsync(rest);
             Require(rest.Length + 6 == TraceSession.BodyLimit * 2, "full response delivered");
         }
+        using (var partial = await http.GetAsync(origin + "/partial-stream", HttpCompletionOption.ResponseHeadersRead))
+        {
+            using var stream = await partial.Content.ReadAsStreamAsync();
+            var prefix = new byte[4];
+            try { await stream.ReadExactlyAsync(prefix); }
+            finally { interruptBody.TrySetResult(); }
+            Require(partial.StatusCode == HttpStatusCode.OK && prefix.SequenceEqual("part"u8.ToArray()), "partial response reached client");
+            try { await stream.CopyToAsync(Stream.Null); }
+            catch (IOException) { }
+        }
         await session.StopAsync();
+        var interrupted = session.Snapshot().Single(row => row.Path == "/partial-stream");
+        Require(interrupted.Response.Status == 200 && interrupted.Response.ResponseHeadersSent == true &&
+            interrupted.Response.TransferError != null && interrupted.ResponseBytes == 4 && interrupted.Response.Text == "part",
+            "journal preserves delivered status, bytes and error after interruption");
+        var raw = HttpInspectorData.RawMessage(interrupted, response: true);
+        Require(raw.Message.Contains("Content-Length: 12\r\n") && raw.Note.Contains("Передача прервана"),
+            "raw view preserves the header sent before interruption");
         var captured = session.Snapshot().Single(row => row.Path == "/stream-check");
         Require(captured.ResponseBytes == TraceSession.BodyLimit * 2 && captured.Response.Body.Length == TraceSession.BodyLimit &&
             captured.ResponseTruncated, "streaming capture preserves original length and bounded preview after stop");
@@ -143,7 +166,10 @@ internal static class SessionChecks
         session.Rules.Save(rules);
         var map = new MapRule { Name = "fixture-map", Host = "127.0.0.1", Path="/items", Method="GET", Status=201, Headers=[new("Content-Type","application/json")] };
         session.Rules.SaveMap(map,Encoding.UTF8.GetBytes("{\"flag\":0}"));
-        await session.StopAsync();
+    }
+
+    private static async Task CheckRestoredRules(string origin, string directory)
+    {
         await using var restored = new TraceSession(directory);
         restored.Start(0);
         var settings = restored.Rules.Read();

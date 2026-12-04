@@ -1,0 +1,162 @@
+using System.Diagnostics;
+using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using TraceDesk.Avalonia;
+using TraceDesk.Core;
+
+AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+    .SetupWithoutStarting();
+AvaloniaSynchronizationContext.InstallIfNeeded();
+
+var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
+var owner = new MainWindow(directory.FullName, null);
+owner.Show();
+try
+{
+    CheckHostUpdates(owner);
+    CheckComparison(owner);
+    CheckEvictedPair(owner);
+    CheckSearchIndex();
+}
+finally
+{
+    owner.Close();
+    Wait(() => !owner.IsVisible);
+    directory.Delete(true);
+}
+
+static void CheckHostUpdates(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    void Add(string host, string path)
+    {
+        session.Import([new(new Packet { Url = "https://" + host + path }, new Packet { Status = 200 }, DateTimeOffset.Now, 0)]);
+        Call(owner, "RefreshJournal");
+    }
+
+    Add("a.test", "/first");
+    Call(owner, "TogglePinnedHost", "a.test");
+    Field<HashSet<(string, string)>>(owner, "openedPaths").Add(("a.test", ""));
+    Call(owner, "PopulateHosts", false);
+    var panels = Field<Dictionary<string, StackPanel>>(owner, "pathPanels");
+    var original = panels["a.test"].Children.Single();
+    Add("b.test", "/one");
+    Add("b.test", "/two");
+    Add("a.test", "/first");
+    Check(ReferenceEquals(original, panels["a.test"].Children.Single()), "unrelated traffic and duplicate paths preserve the expanded tree");
+    Add("a.test", "/second");
+    Check(panels["a.test"].Children.Count == 2, "new path in open host appears");
+    session.Remove(session.Snapshot().Single(x => x.Path == "/second").Id);
+    Call(owner, "RefreshJournal");
+    Check(panels["a.test"].Children.Count == 1, "last removed path disappears");
+}
+
+static void CheckComparison(MainWindow owner)
+{
+    var loads = new int[150];
+    var entries = Enumerable.Range(0, loads.Length).Select(i => new Exchange
+    {
+        Id = i + 1, Request = new Packet { Url = "https://example.test/items" },
+        Response = new Packet { Status = 200, Text = $"first{i}\n" + string.Join('\n', Enumerable.Range(1, 200).Select(n => $"same {n}")) + $"\nlast{i}" },
+        LoadDetails = () =>
+        {
+            if (Dispatcher.UIThread.CheckAccess()) throw new Exception("Journal detail loading ran on the UI thread");
+            Interlocked.Increment(ref loads[i]);
+            return i == loads.Length - 1 ? throw new JournalEntryExpiredException() : new object();
+        }
+    }).ToArray();
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 1000, Height = 500, Content = compare };
+    window.Show();
+    try
+    {
+        compare.AddEntries(entries);
+        var next = compare.FindControl<Button>("NextDifference")!;
+        var position = compare.FindControl<TextBlock>("DifferencePosition")!;
+        Wait(() => compare.FindControl<StackPanel>("DifferenceNavigation")!.IsVisible);
+        Check(loads.Take(2).All(n => n == 1) && loads.Skip(2).All(n => n == 0), "150 candidates load only the active pair");
+        void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click(next);
+        Check(position.Text == "Изменение 1 из 2", "first difference selected");
+        Click(compare.FindControl<Button>("LeftSearchButton")!);
+        var box = compare.GetVisualDescendants().OfType<TextBox>().Single(x => AutomationProperties.GetName(x) == "Найти слева");
+        box.Text = "first";
+        box.Text = "same 199";
+        Wait(() => compare.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Text == "1 из 1"));
+        Check(position.Text == "Изменение 1 из 2", "search inside a folded block preserves the difference");
+        Click(next);
+        Check(position.Text == "Изменение 2 из 2", "next difference continues from the original selection");
+        compare.AddEntries([entries[^1]], selectRight: true);
+        Wait(() => compare.FindControl<TextBlock>("Summary")!.Text?.Contains("удалены из журнала") == true);
+        Check(loads[^1] == 1, "expired candidate is reported when selected");
+    }
+    finally { compare.Stop(); window.Close(); }
+}
+
+static void CheckEvictedPair(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    session.Import(Enumerable.Range(1, 3).Select(i => new JournalImport.Entry(
+        new Packet { Url = "https://retention.test/" + i }, new Packet { Status = 200, Text = $"item {i}" }, DateTimeOffset.Now, 0)));
+    var rows = session.Snapshot().Where(row => row.Host == "retention.test").ToArray();
+    var compare = new ExchangeComparison(owner);
+    try
+    {
+        compare.AddEntries(rows);
+        var differences = compare.FindControl<StackPanel>("DifferenceNavigation")!;
+        Wait(() => differences.IsVisible);
+        foreach (var row in rows) session.Remove(row.Id);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        compare.AddEntries([rows[0]]);
+        Wait(() => differences.IsVisible);
+        Check(rows[0].Response.Text != rows[1].Response.Text, "active pair remains readable after eviction and collection");
+        compare.AddEntries([rows[2]], selectRight: true);
+        Wait(() => compare.FindControl<TextBlock>("Summary")!.Text?.Contains("удалены из журнала") == true);
+        Console.WriteLine("PASS unselected body is released after eviction");
+    }
+    finally { compare.Stop(); }
+}
+
+static void CheckSearchIndex()
+{
+    var rows = new[] { new ComparedLine(1, "no hits", 1, ""), new ComparedLine(2, new string('a', 8192), 2, "aa") };
+    var hits = DiffSearchResults.Find(rows, false, false, "aa", default);
+    Check(hits.Count == 4096 && Enumerable.Range(0, hits.Count).All(i => hits[i] == (1, 2 * i, 2)), "all offsets across sparse search anchors");
+    Check(DiffSearchResults.Find(rows, true, false, "aa", default).Count == 1, "search stays on its side");
+    try { DiffSearchResults.Find(rows, false, false, "a", new CancellationToken(true)); }
+    catch (OperationCanceledException) { Console.WriteLine("PASS canceled search"); return; }
+    throw new Exception("Search ignored cancellation");
+}
+
+static T Field<T>(object target, string name) =>
+    (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
+
+static void Call(object target, string name, params object?[] args) =>
+    target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+        .Single(x => x.Name == name && x.GetParameters().Length == args.Length).Invoke(target, args);
+
+static void Wait(Func<bool> done)
+{
+    var watch = Stopwatch.StartNew();
+    while (!done() && watch.Elapsed < TimeSpan.FromSeconds(10))
+    {
+        using var slice = new CancellationTokenSource(TimeSpan.FromMilliseconds(15));
+        Dispatcher.UIThread.MainLoop(slice.Token);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+    }
+    if (!done()) throw new TimeoutException("Timed out waiting for the UI");
+}
+
+static void Check(bool success, string label)
+{
+    if (!success) throw new Exception(label);
+    Console.WriteLine("PASS " + label);
+}

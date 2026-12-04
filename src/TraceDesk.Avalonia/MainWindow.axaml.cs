@@ -41,7 +41,7 @@ public sealed partial class MainWindow : Window
     private bool disposed;
     private readonly bool productionProfile;
 
-    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.ProfileDirectory))
+    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.SystemProxyDirectory))
     {
         productionProfile = true;
         if (App.ResourceWarning is { } warning) Feedback.Text = warning;
@@ -305,6 +305,8 @@ public sealed partial class MainWindow : Window
                 filterWork?.Cancel();
                 entries.Clear();
                 hostCounts.Clear();
+                pathCounts.Clear();
+                changedPathHosts.Clear();
                 appCounts.Clear();
             }
 
@@ -342,15 +344,19 @@ public sealed partial class MainWindow : Window
                     visibleEntries.InsertSorted(item);
                 UpdateCounts();
             }
-            if (sourcesChanged || openedPaths.Count > 0) RefreshSources();
+            if (sourcesChanged) RefreshSources(incremental: !changes.Reset);
+            RefreshChangedPaths();
             if (AutoScroll.IsChecked == true && changes.Added.Length > 0 && visibleEntries.FirstOrDefault() is { } latest)
                 Journal.ScrollIntoView(latest, null);
         }
         finally { refreshing = false; }
     }
 
-    private bool TrackSource(Exchange item, int delta) =>
-        ChangeCount(hostCounts, item.Host, delta) | ChangeCount(appCounts, item.ClientApplication ?? UnknownApplication, delta);
+    private bool TrackSource(Exchange item, int delta)
+    {
+        TrackPath(item, delta);
+        return ChangeCount(hostCounts, item.Host, delta) | ChangeCount(appCounts, item.ClientApplication ?? UnknownApplication, delta);
+    }
 
     private static bool ChangeCount(Dictionary<string, int> counts, string key, int delta)
     {
@@ -449,11 +455,13 @@ public sealed partial class MainWindow : Window
         catch (FileNotFoundException) { return 0; }
     }
 
-    private void RefreshSources()
+    private void RefreshSources() => RefreshSources(incremental: false);
+
+    private void RefreshSources(bool incremental)
     {
         if (!ready) return;
         AllHostsButton.Classes.Set("active", hosts.Count == 0 && selectedPaths.Count == 0);
-        PopulateHosts();
+        PopulateHosts(incremental);
         PopulateApplications();
         Applications.IsVisible = appCounts.Count != 0 || applications.Count != 0;
     }

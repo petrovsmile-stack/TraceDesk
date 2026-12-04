@@ -13,6 +13,7 @@ internal static class DiskJournalChecks
                 new(new Packet { Url="https://example.test/"+path, Method="POST", Headers=[new("X-Example","one"),new("X-Example","two")] },
                     new Packet { Status=200, Body=body ?? [] }, now, 12, history);
             static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
+            await CheckOwnershipAndHar(directory.FullName);
             var timer=Stopwatch.StartNew();
             await using(var session=new TraceSession(directory.FullName))
             {
@@ -82,5 +83,45 @@ internal static class DiskJournalChecks
             Console.WriteLine("PASS journal: byte quota, pin, settings, WebSocket, removal and clear across restarts");
         }
         finally { directory.Delete(true); }
+    }
+
+    private static async Task CheckOwnershipAndHar(string root)
+    {
+        string profile = Path.Combine(root, "first");
+        byte[] binary = [0xff, 0x80, 0, 0x41];
+        await using (var first = new TraceSession(profile))
+        {
+            try
+            {
+                await using var conflicting = new TraceSession(profile);
+                throw new Exception("Two writers opened the same journal");
+            }
+            catch (JournalInUseException) { }
+            await using var other = new TraceSession(Path.Combine(root, "other"));
+            var entry = new Exchange
+            {
+                Request = new Packet { Url = "https://example.test/bytes", Method = "POST", Body = binary },
+                Response = new Packet { Status = 200, Body = binary, ResponseHeadersSent = true, TransferError = "partial" },
+                RequestBytes = 17, ResponseBytes = 9
+            };
+            using var har = new MemoryStream();
+            CaptureTools.WriteHar(har, [entry]);
+            har.Position = 0;
+            first.Import(JournalImport.ReadHar(har));
+            if (other.Snapshot().Length != 0) throw new Exception("Profiles share data");
+        }
+        await using var reopened = new TraceSession(profile);
+        var row = reopened.Snapshot().Single();
+        if (!row.Request.Body.SequenceEqual(binary) || !row.Response.Body.SequenceEqual(binary) ||
+            row.RequestBytes != 17 || row.ResponseBytes != 9 || !row.RequestTruncated || !row.ResponseTruncated ||
+            row.Response.ResponseHeadersSent != true || row.Response.TransferError != "partial")
+            throw new Exception("Binary HAR roundtrip lost data or truncation metadata");
+        try { CaptureTools.Replay(row, false); }
+        catch (InvalidOperationException) when (row.RequestTruncated)
+        {
+            Console.WriteLine("PASS journal: independent writers, profile reopen, binary HAR roundtrip and replay guard");
+            return;
+        }
+        throw new Exception("Truncated request was accepted for replay");
     }
 }

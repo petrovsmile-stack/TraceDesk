@@ -13,11 +13,14 @@ public sealed record JournalLimits(int Requests = 100_000, int Megabytes = 1000)
 internal sealed record JournalPacketData(List<Header> Headers, byte[] Body);
 public sealed class JournalEntryExpiredException() : IOException("Запись уже удалена из журнала.");
 
+public sealed class JournalInUseException(string directory, IOException cause)
+    : IOException($"Журнал уже открыт в другом экземпляре TraceDesk: {directory}", cause);
+
 internal sealed class DiskJournal : IDisposable
 {
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
-        string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null);
+        string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null, bool? ResponseHeadersSent = null, string? TransferError = null);
     private sealed record Payload(JournalPacketData Request, JournalPacketData Response, string? Head,
         long RawLength, string? RawType, byte[]? SeparateRawBody, bool RawKeepAlive = false)
     {
@@ -25,6 +28,7 @@ internal sealed class DiskJournal : IDisposable
             new(Head, SeparateRawBody ?? Request.Body, RawLength, RawType ?? "", RawKeepAlive);
     }
     private sealed record Annotations(string Comment, string Color);
+    private readonly FileStream writerLease;
     private readonly JournalDatabase db;
     private readonly long pageSize;
     internal JournalLimits Limits { get; private set; }
@@ -34,7 +38,13 @@ internal sealed class DiskJournal : IDisposable
     internal DiskJournal(string directory)
     {
         Path = System.IO.Path.Combine(directory, "journal.sqlite");
-        db = new JournalDatabase(Path);
+        try { writerLease = new FileStream(Path + ".writer.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 11 or 32 or 33 or 35)
+        {
+            throw new JournalInUseException(directory, ex);
+        }
+        try { db = new JournalDatabase(Path); }
+        catch { writerLease.Dispose(); throw; }
         try
         {
             db.Execute("PRAGMA auto_vacuum=FULL");
@@ -58,7 +68,7 @@ internal sealed class DiskJournal : IDisposable
             LastId = settings.Number(2);
             pageSize = db.Number("PRAGMA page_size");
         }
-        catch { db.Dispose(); throw; }
+        catch { Dispose(); throw; }
     }
 
     internal long[] IdPage(long before, int count)
@@ -165,7 +175,7 @@ internal sealed class DiskJournal : IDisposable
             Id=m.Id, ParentId=m.Parent, Started=m.Started, DurationMs=m.Duration, RequestBytes=m.RequestBytes, StoredBodyPreview=m.BodyPreview,
             ResponseBytes=m.ResponseBytes, ClientApplication=m.App, Note=m.Note, IsTunnel=m.Tunnel,
             Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, CapturedBodyLength=m.RequestLength, LoadHeaders=()=>Headers(false), LoadBody=()=>Body(false) },
-            Response=new Packet { StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
+            Response=new Packet { ResponseHeadersSent=m.ResponseHeadersSent, TransferError=m.TransferError, StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
             ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, LoadIncoming=Incoming, LoadDetails=Load,
             Socket=m.WebSocket ? new SocketHistory(messages, previous=>ReadSocket(m.Id, previous)) : null
         };
@@ -200,7 +210,8 @@ internal sealed class DiskJournal : IDisposable
             row.Request.HttpVersion, row.Response.HttpVersion, row.Response.Status, row.Response.StatusText,
             row.RequestBytes > 0 && row.Query.Length == 0 ? Exchange.PreviewBody(row.Request.Body) : null, SplitBodies: true, RequestLength: row.Request.Body.Length,
             ResponseLength: row.Response.Body.Length, Image: HttpInspectorData.IsImageResponse(row),
-            StreamedWithoutLength: row.Response.StreamedWithoutLength, ClientKeepAlive: raw?.KeepAlive);
+            StreamedWithoutLength: row.Response.StreamedWithoutLength, ClientKeepAlive: raw?.KeepAlive,
+            ResponseHeadersSent: row.Response.ResponseHeadersSent, TransferError: row.Response.TransferError);
         var payload = new Payload(new(row.Request.Headers,row.Request.Body), new(row.Response.Headers,row.Response.Body),
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
             raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);
@@ -331,5 +342,12 @@ internal sealed class DiskJournal : IDisposable
         });
     }
     internal void Clear() { lock(db) db.Execute("DELETE FROM entries"); }
-    public void Dispose() { lock(db) db.Dispose(); }
+    public void Dispose()
+    {
+        lock (db)
+        {
+            try { db.Dispose(); }
+            finally { writerLease.Dispose(); }
+        }
+    }
 }

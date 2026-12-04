@@ -210,7 +210,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 foreach (var header in reply.Headers) TransportWire.ValidateHeader(header);
                 committed = true;
                 await DeliverResponseBody(wire, source, reply, request.Method, length, keepAlive, ct);
-                completedStream = true;
+                completedStream = reply.TransferError == null;
             };
             var response = await handle(request, token);
             if (committed) return completedStream && keepAlive;
@@ -364,30 +364,38 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         bool chunked = length == null && keepAlive && ResponseHasBody(method, response.Status);
         var head = ClientResponseHead(response, method, length, keepAlive);
         await destination.WriteAsync(Encoding.Latin1.GetBytes(head), token);
-        long total = 0;
-        if (ResponseHasBody(method, response.Status))
-        {
-            using var preview = new MemoryStream();
-            var buffer = new byte[32768];
-            int count;
-            while ((count = await content.ReadAsync(buffer, token)) != 0)
-            {
-                total += count;
-                if (total > TransportWire.BodyLimit || total > length)
-                    throw new IOException("Превышен допустимый размер ответа.");
-                int retain = (int)Math.Min(count, TraceSession.BodyLimit - preview.Length);
-                preview.Write(buffer, 0, retain);
-                if (chunked) await destination.WriteAsync(Encoding.ASCII.GetBytes($"{count:X}\r\n"), token);
-                await destination.WriteAsync(buffer.AsMemory(0, count), token);
-                if (chunked) await destination.WriteAsync("\r\n"u8.ToArray(), token);
-            }
-            if (length.HasValue && total != length) throw new EndOfStreamException();
-            if (chunked) await destination.WriteAsync("0\r\n\r\n"u8.ToArray(), token);
-            response.Body = preview.ToArray();
-        }
+        response.ResponseHeadersSent = true;
         response.StreamedWithoutLength = length == null;
-        response.DeliveredBytes = total;
-        await destination.FlushAsync(token);
+        long delivered = 0;
+        using var preview = new MemoryStream();
+        try
+        {
+            if (ResponseHasBody(method, response.Status))
+            {
+                var buffer = new byte[32768];
+                int count;
+                while ((count = await content.ReadAsync(buffer, token)) != 0)
+                {
+                    if (delivered + count > TransportWire.BodyLimit || delivered + count > length)
+                        throw new IOException("Превышен допустимый размер ответа.");
+                    if (chunked) await destination.WriteAsync(Encoding.ASCII.GetBytes($"{count:X}\r\n"), token);
+                    await destination.WriteAsync(buffer.AsMemory(0, count), token);
+                    delivered += count;
+                    int retain = (int)Math.Min(count, TraceSession.BodyLimit - preview.Length);
+                    preview.Write(buffer, 0, retain);
+                    if (chunked) await destination.WriteAsync("\r\n"u8.ToArray(), token);
+                }
+                if (length.HasValue && delivered != length) throw new EndOfStreamException();
+                if (chunked) await destination.WriteAsync("0\r\n\r\n"u8.ToArray(), token);
+            }
+            await destination.FlushAsync(token);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            response.TransferError = ex.Message;
+        }
+        response.DeliveredBytes = delivered;
+        response.Body = preview.ToArray();
     }
 
     public static string ClientResponseHead(Packet response, string method, long? bodyLength, bool keepAlive = false)

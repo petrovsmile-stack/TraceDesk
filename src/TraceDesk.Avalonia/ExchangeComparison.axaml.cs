@@ -31,7 +31,7 @@ public sealed partial class ExchangeComparison : UserControl
     private static readonly Geometry Collapse = Geometry.Parse("M5,16 L12,9 19,16");
     private readonly ObservableCollection<ComparisonCandidate> candidates = [];
     private readonly Dictionary<long, Exchange> candidatesById = [];
-    private readonly List<object> retainedDetails = [];
+    private readonly Dictionary<long, object?> retainedDetails = [];
     private MainWindow? owner;
     private CancellationTokenSource? pending;
     private ExchangeDiff? comparison;
@@ -78,8 +78,6 @@ public sealed partial class ExchangeComparison : UserControl
         {
             if (!candidatesById.TryGetValue(entry.Id, out var stored))
             {
-                try { if (entry.RetainDetails() is { } details) retainedDetails.Add(details); }
-                catch (JournalEntryExpiredException) { continue; }
                 candidatesById.Add(entry.Id, stored = entry);
                 candidates.Add(new(entry));
             }
@@ -245,6 +243,10 @@ public sealed partial class ExchangeComparison : UserControl
             SetSummary("Выберите в журнале хотя бы два запроса и нажмите «Сравнить выбранные» в контекстном меню.");
             return;
         }
+        foreach (long id in retainedDetails.Keys.Where(id => id != left.Id && id != right.Id).ToArray())
+            retainedDetails.Remove(id);
+        var leftLease = retainedDetails.GetValueOrDefault(left.Id);
+        var rightLease = retainedDetails.GetValueOrDefault(right.Id);
         using var work = new CancellationTokenSource();
         pending = work;
         var token = work.Token;
@@ -252,13 +254,17 @@ public sealed partial class ExchangeComparison : UserControl
         SetSummary("Сравнение…");
         try
         {
-            var (result, a, b) = await Task.Run(() =>
+            var (result, a, b, leases) = await Task.Run(() =>
             {
+                var leases = (Left: leftLease ?? left.RetainDetails(), Right: rightLease ?? right.RetainDetails());
+                token.ThrowIfCancellationRequested();
                 var result = ExchangeDiff.Build(left, right, options, keys, token);
                 return (result, body ? ComparisonSyntax.Scan(result.Rows, false, result.Folds, token) : ComparisonSyntax.Empty,
-                    body ? ComparisonSyntax.Scan(result.Rows, true, result.Folds, token) : ComparisonSyntax.Empty);
+                    body ? ComparisonSyntax.Scan(result.Rows, true, result.Folds, token) : ComparisonSyntax.Empty, leases);
             }, token);
             token.ThrowIfCancellationRequested();
+            retainedDetails[left.Id] = leases.Left;
+            retainedDetails[right.Id] = leases.Right;
             comparison = result;
             leftSyntax = a;
             rightSyntax = b;
@@ -274,6 +280,10 @@ public sealed partial class ExchangeComparison : UserControl
             ScheduleSearch();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (JournalEntryExpiredException) when (!token.IsCancellationRequested)
+        {
+            SetSummary("Данные выбранного запроса уже удалены из журнала. Выберите другой запрос.", "Error");
+        }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
             if (!token.IsCancellationRequested) SetSummary(ex.Message, "Error");

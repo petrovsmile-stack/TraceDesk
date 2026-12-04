@@ -15,6 +15,7 @@ public sealed partial class ExchangeComparison
 {
     private readonly HashSet<int> expandedFolds = [];
     private bool rightFocused, syncingEditors;
+    private bool keepDifferenceAfterSearch;
     private int[] sourceRows = [];
     private PaneSearch leftSearch = null!, rightSearch = null!;
 
@@ -29,7 +30,8 @@ public sealed partial class ExchangeComparison
         internal DispatcherTimer Timer { get; } = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
         internal Button Previous { get; set; } = null!;
         internal Button Next { get; set; } = null!;
-        internal List<(int Row, int Start, int Length)> Hits { get; } = [];
+        internal DiffSearchResults Hits { get; set; } = new("");
+        internal CancellationTokenSource? Pending { get; set; }
         internal int Index { get; set; } = -1;
     }
 
@@ -53,6 +55,8 @@ public sealed partial class ExchangeComparison
     {
         editor.GotFocus += (_, _) => rightFocused = editor.RightSide;
         editor.ToggleFold += ToggleFold;
+        editor.AddHandler(PointerWheelChangedEvent, (_, _) => keepDifferenceAfterSearch = false, RoutingStrategies.Tunnel);
+        editor.AddHandler(PointerPressedEvent, (_, _) => keepDifferenceAfterSearch = false, RoutingStrategies.Tunnel);
         editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
         {
             double offset = editor.TextArea.TextView.VerticalOffset;
@@ -101,6 +105,7 @@ public sealed partial class ExchangeComparison
     {
         var rows = Rows;
         Overview.Update(rows);
+        if (Overview.Active < 0) keepDifferenceAfterSearch = false;
         DifferenceNavigation.IsVisible = Overview.HasChanges;
         bool onlyChanges = Mode == ComparisonMode.Differences;
         bool fold = Mode == ComparisonMode.Context;
@@ -212,6 +217,7 @@ public sealed partial class ExchangeComparison
 
     private int? VisibleAnchor()
     {
+        if (keepDifferenceAfterSearch && Overview.Active >= 0) return null;
         var view = LeftEditor.TextArea.TextView;
         if (!view.VisualLinesValid || view.VisualLines.Count == 0) return null;
         int first = view.VisualLines[0].FirstDocumentLine.LineNumber - 1;
@@ -221,7 +227,12 @@ public sealed partial class ExchangeComparison
         return sourceRows[first];
     }
 
-    private void MoveDifference(int delta) => Overview.MoveChange(delta, VisibleAnchor());
+    private void MoveDifference(int delta)
+    {
+        int? anchor = VisibleAnchor();
+        keepDifferenceAfterSearch = false;
+        Overview.MoveChange(delta, anchor);
+    }
 
     private void UpdateDifferenceNavigation()
     {
@@ -260,8 +271,11 @@ public sealed partial class ExchangeComparison
 
     private void StopSearch()
     {
-        leftSearch.Timer.Stop();
-        rightSearch.Timer.Stop();
+        foreach (var search in new[] { leftSearch, rightSearch })
+        {
+            search.Timer.Stop();
+            search.Pending?.Cancel();
+        }
     }
 
     private void ScheduleSearch()
@@ -273,7 +287,8 @@ public sealed partial class ExchangeComparison
     private static void ScheduleSearch(PaneSearch search)
     {
         search.Timer.Stop();
-        search.Hits.Clear();
+        search.Pending?.Cancel();
+        search.Hits = new("");
         search.Index = -1;
         search.Editor.ClearSearch();
         search.Position.Text = "";
@@ -281,23 +296,22 @@ public sealed partial class ExchangeComparison
         if (search.Strip.IsVisible && !string.IsNullOrEmpty(search.Input.Text)) search.Timer.Start();
     }
 
-    private void RefreshSearch(PaneSearch search)
+    private async void RefreshSearch(PaneSearch search)
     {
         search.Timer.Stop();
         if (!search.Strip.IsVisible || search.Input.Text is not { Length: > 0 } query) return;
         var rows = Rows;
-        for (int i = 0; i < rows.Count; i++)
+        bool changesOnly = Mode == ComparisonMode.Differences;
+        using var work = new CancellationTokenSource();
+        search.Pending = work;
+        try
         {
-            var row = rows[i];
-            string? text = search.Right ? row.RightText : row.LeftText;
-            if (text == null || (Mode == ComparisonMode.Differences && !row.Changed)) continue;
-            int start = 0;
-            while ((start = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase)) >= 0)
-            {
-                search.Hits.Add((i, start, query.Length));
-                start += query.Length;
-            }
+            var hits = await Task.Run(() => DiffSearchResults.Find(rows, search.Right, changesOnly, query, work.Token), work.Token);
+            if (work.IsCancellationRequested) return;
+            search.Hits = hits;
         }
+        catch (OperationCanceledException) when (work.IsCancellationRequested) { return; }
+        finally { if (search.Pending == work) search.Pending = null; }
         if (search.Hits.Count == 0) { search.Position.Text = "Нет совпадений"; return; }
         search.Previous.IsEnabled = search.Next.IsEnabled = true;
         MoveSearch(search, 1, navigate: rightFocused == search.Right);
@@ -313,7 +327,7 @@ public sealed partial class ExchangeComparison
         search.Position.Text = $"{search.Index + 1} из {count}";
         if (!navigate) return;
         rightFocused = search.Right;
-        Overview.SetActive(row);
+        keepDifferenceAfterSearch = Overview.Active >= 0;
         RevealLine(row, search.Right, start + 1);
         UpdateDifferenceNavigation();
     }

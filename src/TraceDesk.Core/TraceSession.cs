@@ -53,28 +53,28 @@ public sealed class TraceSession : IAsyncDisposable
             var stored = JsonSerializer.Deserialize<string[]>(File.ReadAllText(hostsFile)) ?? [];
             hosts.UnionWith(stored.Select(NormalizeInspectHost));
         }
-        Rules = new(dataDir);
-        Certificates = new(systemDirectory ?? dataDir);
-        SystemProxy = new(systemDirectory ?? dataDir, systemSettings);
-        transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && Certificates.IsReady && IncludeInJournal?.Invoke(host)!=false; },
-            async (request, ct) => (await Process(request, null, ct).ConfigureAwait(false)).Wire,
-            (host, port, application) =>
-            {
-                var stamp = BeginExchange();
-                return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
-                    new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
-            });
-        transport.SocketOpened += (request, response, elapsed) => RecordSocket(request, response, elapsed, "WebSocket");
         journal = new DiskJournal(systemDirectory ?? dataDir);
-        sequence = journal.LastId;
-        void ReadIndex()
-        {
-            var stored = journal.ReadIndex();
-            lock (gate)
-                foreach (var entry in stored) byId.Add(entry.Id, rows.AddLast(entry));
-        }
         try
         {
+            Rules = new(dataDir);
+            Certificates = new(systemDirectory ?? dataDir);
+            SystemProxy = new(systemDirectory ?? dataDir, systemSettings);
+            transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && Certificates.IsReady && IncludeInJournal?.Invoke(host)!=false; },
+                async (request, ct) => (await Process(request, null, ct).ConfigureAwait(false)).Wire,
+                (host, port, application) =>
+                {
+                    var stamp = BeginExchange();
+                    return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
+                        new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
+                });
+            transport.SocketOpened += (request, response, elapsed) => RecordSocket(request, response, elapsed, "WebSocket");
+            sequence = journal.LastId;
+            void ReadIndex()
+            {
+                var stored = journal.ReadIndex();
+                lock (gate)
+                    foreach (var entry in stored) byId.Add(entry.Id, rows.AddLast(entry));
+            }
             if (backgroundIndex) IndexReady = Task.Run(ReadIndex);
             else { ReadIndex(); IndexReady = Task.CompletedTask; }
             writer = Task.Run(WriteJournalAsync);
@@ -228,6 +228,7 @@ public sealed class TraceSession : IAsyncDisposable
                 throw;
             }
         }
+        if (response.TransferError is { } error) notes.Add($"Передача прервана: {error}");
         response.Url = request.Url;
         var row = Capture(request, response, parent, start, elapsed.ElapsedMilliseconds, string.Join(" · ", notes), false, null);
         if (IncludeInJournal?.Invoke(row.Host) != false)
@@ -269,7 +270,8 @@ public sealed class TraceSession : IAsyncDisposable
         return (Interlocked.Increment(ref sequence), DateTimeOffset.Now);
     }
 
-    private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket)
+    private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
+        long? requestBytes = null, long? responseBytes = null)
     {
         var saved = request.Copy(BodyLimit);
         var incoming = request.Incoming;
@@ -278,7 +280,7 @@ public sealed class TraceSession : IAsyncDisposable
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).SequenceEqual(saved.Body) ? saved.Body :
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).ToArray() };
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
-            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = request.Body.LongLength, ResponseBytes = response.DeliveredBytes ?? response.Body.LongLength,
+            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
     private Exchange Store(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel=false, SocketHistory? socket=null)
@@ -436,7 +438,7 @@ public sealed class TraceSession : IAsyncDisposable
         lock (mutation)
         {
             var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
-                item.Milliseconds,"HAR",item.Request.Method=="CONNECT",item.Socket)));
+                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes)));
             lock (gate)
             {
                 foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }

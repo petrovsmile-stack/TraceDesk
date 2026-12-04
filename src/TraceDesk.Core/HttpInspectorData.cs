@@ -39,7 +39,11 @@ internal static class HttpInspectorData
         }
         else if (response && keepAlive.HasValue)
         {
-            head = ProxyTransport.ClientResponseHead(packet, row.Request.Method, packet.StreamedWithoutLength ? null : length, keepAlive.Value);
+            long? headerLength = packet.StreamedWithoutLength ? null : length;
+            if (headerLength.HasValue && packet.TransferError != null &&
+                long.TryParse(TransportWire.Values(packet.Headers, "Content-Length").FirstOrDefault(), out long declared))
+                headerLength = declared;
+            head = ProxyTransport.ClientResponseHead(packet, row.Request.Method, headerLength, keepAlive.Value);
             if (!ProxyTransport.ResponseHasBody(row.Request.Method, packet.Status)) { body = []; length = 0; }
         }
         else
@@ -50,6 +54,7 @@ internal static class HttpInspectorData
             head = first + "\r\n" + string.Concat(packet.Headers.Select(h => $"{h.Name}: {h.Value}\r\n")) + "\r\n";
         }
         var notes = new List<string>();
+        if (response && packet.TransferError is { } error) notes.Add($"Передача прервана: {error}");
         if (keepAlive == null) notes.Add("HTTP-представление по данным журнала.");
         if (body.LongLength < length) notes.Add($"Тело усечено: {body.Length:N0} из {length:N0} байт.");
         string? decoded = DecodeText(body, type);

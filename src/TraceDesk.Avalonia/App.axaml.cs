@@ -4,14 +4,17 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Platform.Storage;
+using TraceDesk.Core;
 using System.Xml.Linq;
 
 namespace TraceDesk.Avalonia;
 
 public sealed partial class App : Application
 {
-    internal static string ProfileDirectory { get; } = Path.Combine(
+    internal static string SystemProxyDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk.Avalonia");
+    internal static string ProfileDirectory { get; private set; } = SystemProxyDirectory;
     internal static string DataDirectory { get; private set; } = ProfileDirectory;
     internal static string? ResourceWarning { get; private set; }
 
@@ -36,16 +39,46 @@ public sealed partial class App : Application
         {
             DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
             ResourceWarning = warning;
-            string themePath = Path.Combine(DataDirectory, "theme.txt");
-            string theme = File.Exists(themePath)
-                ? File.ReadAllText(themePath).Trim()
-                : Themes[0].Key;
-            ApplyTheme(theme);
-            var window = new MainWindow();
-            desktop.MainWindow = window;
-            window.StartMcpJournal();
+            try { OpenJournal(desktop); }
+            catch (JournalInUseException ex) { desktop.MainWindow = SelectOtherProfile(desktop, ex.Message); }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private MainWindow OpenJournal(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        string themePath = Path.Combine(DataDirectory, "theme.txt");
+        ApplyTheme(File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : Themes[0].Key);
+        var window = new MainWindow();
+        desktop.MainWindow = window;
+        window.StartMcpJournal();
+        return window;
+    }
+
+    private Window SelectOtherProfile(IClassicDesktopStyleApplicationLifetime desktop, string message)
+    {
+        var status = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+        var choose = new Button { Content = "Открыть другую папку профиля…" };
+        var dialog = new Window
+        {
+            Title = "Профиль занят · TraceDesk", Width = 470, SizeToContent = SizeToContent.Height,
+            Content = new StackPanel { Margin = new Thickness(16), Spacing = 12, Children = { status, choose } }
+        };
+        choose.Click += async (_, _) =>
+        {
+            var folders = await dialog.StorageProvider.OpenFolderPickerAsync(new() { Title = "Папка отдельного профиля" });
+            if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+            try
+            {
+                ProfileDirectory = path;
+                DataDirectory = AvaloniaResourceLocation.Resolve(path, apply: true, out var warning);
+                ResourceWarning = warning;
+                OpenJournal(desktop).Show();
+                dialog.Close();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
+        };
+        return dialog;
     }
 
     internal void ApplyTheme(string key)
