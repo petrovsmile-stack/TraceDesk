@@ -53,10 +53,10 @@ internal sealed class ToolRuleList : Grid
         });
         Add(this, toolSwitch, 0);
 
-        var editButton = Button("✎ Изменить", () => { if (table.SelectedItem is Rule rule) edit(rule); });
-        var toggleButton = Button("Вкл. / выкл.", () => { if (table.SelectedItem is Rule rule) SetEnabled(rule, !rule.Enabled); });
-        var deleteButton = Button("Удалить", () => { if (table.SelectedItem is Rule rule) Remove(rule); });
-        var actions = Row(Button("+ Создать", () => edit(null)), editButton, toggleButton, deleteButton);
+        var editButton = Button("Изменить", () => { if (table.SelectedItem is Rule rule) edit(rule); }, icon: "Edit");
+        var toggleButton = Button("Вкл. / выкл.", () => { if (table.SelectedItem is Rule rule) SetEnabled(rule, !rule.Enabled); }, icon: "Check");
+        var deleteButton = Button("Удалить", () => { if (table.SelectedItem is Rule rule) Remove(rule); }, icon: "Clear");
+        var actions = Row(Button("Создать", () => edit(null), icon: "Add"), editButton, toggleButton, deleteButton);
         Add(this, actions, 1);
         Add(this, table, 2);
         Add(this, status, 3);
@@ -91,11 +91,11 @@ internal sealed class ToolRuleList : Grid
             case RuleTool.Scripts:
                 Column("Условие", nameof(ScriptRule.MatchKind), new DataGridLength(100));
                 Column("URL", nameof(ScriptRule.Pattern), new DataGridLength(1, DataGridLengthUnitType.Star));
-                var duplicate = Button("Дублировать", () => { if (table.SelectedItem is ScriptRule script) Duplicate(script); });
+                var duplicate = Button("Дублировать", () => { if (table.SelectedItem is ScriptRule script) Duplicate(script); }, icon: "Copy");
                 duplicate.IsEnabled = false;
                 table.SelectionChanged += (_, _) => duplicate.IsEnabled = table.SelectedItem is ScriptRule;
                 actions.Children.Add(duplicate);
-                actions.Children.Add(Button("Тестовые хосты…", editScriptHosts));
+                actions.Children.Add(Button("Тестовые хосты…", editScriptHosts, icon: "Hosts"));
                 InstallScriptReorder();
                 break;
         }

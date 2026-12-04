@@ -10,7 +10,7 @@
       <TabItem x:Name="BodyTab" Header="Тело" />
       <TabItem x:Name="TreeTab" Header="Дерево">
         <Panel Background="{DynamicResource Surface}">
-          <TreeView x:Name="BodyTree" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+          <TreeView x:Name="BodyTree" Classes="denseTree" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
           <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
         </Panel>
       </TabItem>

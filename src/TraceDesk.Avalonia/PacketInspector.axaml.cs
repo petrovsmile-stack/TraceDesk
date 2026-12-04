@@ -26,6 +26,7 @@ public sealed partial class PacketInspector : UserControl
     private JsonElement? jsonBody;
     private string? bodyIssue;
     private string transformCaption = "";
+    private string? transformUrl;
     private bool treeNeedsRefresh;
     private bool bodyPending;
     private bool jsonContentType;
@@ -149,7 +150,8 @@ public sealed partial class PacketInspector : UserControl
             jsonBody = parsed;
             displayedBody = parsed.ValueKind is JsonValueKind.Object or JsonValueKind.Array
                 ? JsonSerializer.Serialize(parsed, prettyJson) : text;
-            transformCaption = $"{Caption.Text}  #{exchange.Id}  ·  {exchange.Request.Method}  {exchange.Request.Url}";
+            transformCaption = $"{Caption.Text}  #{exchange.Id}  ·  {exchange.Request.Method}";
+            transformUrl = exchange.Request.Url;
         }
         else bodyIssue = "Тело не содержит полного JSON.";
 
@@ -242,6 +244,7 @@ public sealed partial class PacketInspector : UserControl
             catch (JournalEntryExpiredException) { return; }
         }
         if (jsonBody is not { } json || TopLevel.GetTopLevel(this) is not Window owner) return;
-        _ = JsonToolTransform.Show(owner, JsonSerializer.Serialize(json, prettyJson), allowApply: false, caption: transformCaption);
+        _ = JsonToolTransform.Show(owner, JsonSerializer.Serialize(json, prettyJson), allowApply: false,
+            caption: transformCaption, url: transformUrl);
     }
 }

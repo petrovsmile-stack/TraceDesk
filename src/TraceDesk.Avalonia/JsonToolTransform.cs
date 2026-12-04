@@ -13,11 +13,11 @@ internal static class JsonToolTransform
 {
     private static readonly string[] Operators = ["==", "!=", "<", "<=", ">", ">=", "contains", "starts_with", "ends_with"];
 
-    internal static Task<string?> Show(Window owner, string source, bool allowApply = true, string? caption = null)
+    internal static Task<string?> Show(Window owner, string source, bool allowApply = true, string? caption = null, string? url = null)
     {
         var dialog = new Window
         {
-            Title = "Преобразование JSON · TraceDesk", Width = 900, Height = 620, MinWidth = 640, MinHeight = 390,
+            Title = "Преобразование JSON · TraceDesk", Width = 960, Height = 650, MinWidth = 690, MinHeight = 420,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var result = new ToolTextEditor("Результат преобразования", editable: false);
@@ -35,7 +35,7 @@ internal static class JsonToolTransform
         string completeResult = "";
         var apply = Button("Применить к телу", () => dialog.Close(completeResult), primary: true);
         apply.IsVisible = allowApply;
-        var copyResult = Button("Копировать результат", async () =>
+        var copyResult = IconButton("Copy", "Копировать результат", async () =>
         {
             if (TopLevel.GetTopLevel(result)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(completeResult);
         });
@@ -49,7 +49,7 @@ internal static class JsonToolTransform
         var direction = Choices(["По возрастанию", "По убыванию"], "По возрастанию", "Порядок сортировки");
         var filterRows = new StackPanel { Spacing = 5 };
         var filters = new List<(ComboBox Field, ComboBox Comparison, TextBox Value, Control Row)>();
-        var fieldsPanel = new TreeView();
+        var fieldsPanel = new TreeView { Classes = { "denseTree" } };
         ScrollViewer.SetVerticalScrollBarVisibility(fieldsPanel, ScrollBarVisibility.Disabled);
         ScrollViewer.SetHorizontalScrollBarVisibility(fieldsPanel, ScrollBarVisibility.Disabled);
         var fields = new Dictionary<string, (CheckBox Box, TreeViewItem Node)>(StringComparer.Ordinal);
@@ -65,14 +65,23 @@ internal static class JsonToolTransform
         int previewVersion = 0;
         CancellationTokenSource? activeQuery = null;
         var timer = new global::Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        var addFilter = Button("+ Условие", AddFilter);
+        var addFilter = Button("Условие", AddFilter, icon: "Add");
+        direction.HorizontalAlignment = HorizontalAlignment.Stretch;
+        direction.IsEnabled = false;
         var side = new StackPanel
         {
-            Spacing = 7,
+            Spacing = 8,
             Children =
             {
-                Field("Массив", choice), Label("Фильтр"), filterRows, addFilter, Field("Сортировка", sort), direction,
-                Label("Поля результата"), fieldSearch, all, fieldsPanel, nothingFound, builderLimit
+                Panel(new StackPanel
+                {
+                    Spacing = 7, Children = { Field("Массив", choice), Field("Фильтр", filterRows), addFilter,
+                        Field("Сортировка", sort), direction }
+                }),
+                Panel(new StackPanel
+                {
+                    Spacing = 5, Children = { Label("Поля результата"), fieldSearch, all, fieldsPanel, nothingFound, builderLimit }
+                })
             }
         };
         var jqExamples = Button("Примеры jq", async () =>
@@ -94,38 +103,36 @@ internal static class JsonToolTransform
             await examples.ShowDialog(dialog);
         });
         jqExamples.IsVisible = false;
-        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 5 };
+        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 7 };
         Add(top, Row(languages, jqExamples), 0);
         Add(top, Row(manual, wrap), 0, 1);
         Grid.SetColumnSpan(expression, 2);
         Add(top, expression, 1);
         var resultTitle = Label("Результат");
         resultTitle.FontWeight = FontWeight.SemiBold;
-        var resultBar = new WrapPanel
-        {
-            ItemSpacing = 5, LineSpacing = 4,
-            Children =
-            {
-                resultTitle, Button("⌕", result.Find), Button("Свернуть всё", () => result.FoldAll(true)),
-                Button("Развернуть всё", () => result.FoldAll(false)), copyResult
-            }
-        };
+        var fold = IconButton("ChevronDown", "Свернуть всё", () => result.FoldAll(true));
+        var foldIcon = (IconGlyph)fold.Content!;
+        foldIcon.RenderTransformOrigin = RelativePoint.Center;
+        foldIcon.RenderTransform = new RotateTransform(180);
+        var resultBar = Row(resultTitle, IconButton("Search", "Поиск в результате", result.Find), fold,
+            IconButton("ChevronDown", "Развернуть всё", () => result.FoldAll(false)), copyResult);
         var right = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), RowSpacing = 8 };
-        Add(right, top, 0);
+        Add(right, Panel(top), 0);
         Add(right, resultBar, 1);
         Add(right, result, 2);
         Add(right, Footer(status, Button(allowApply ? "Отмена" : "Закрыть", () => dialog.Close(null)), apply), 3);
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("245,*"), ColumnSpacing = 12, Margin = new Thickness(12) };
-        Add(root, new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 0);
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("264,*"), ColumnSpacing = 12, Margin = new Thickness(12) };
+        Add(root, new ScrollViewer
+        {
+            Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        }, 0);
         Add(root, right, 0, 1);
         if (caption is null) dialog.Content = root;
         else
         {
-            var title = Note(caption);
-            title.Margin = new Thickness(12, 8, 12, 0);
-            title.TextWrapping = TextWrapping.NoWrap;
-            title.TextTrimming = TextTrimming.CharacterEllipsis;
-            ToolTip.SetTip(title, caption);
+            var title = new StackPanel { Margin = new Thickness(12, 8, 12, 0), Spacing = 3, Children = { Label(caption) } };
+            if (!string.IsNullOrEmpty(url)) title.Children.Add(new UrlPreview { Text = url });
             var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
             Add(layout, title, 0);
             Add(layout, root, 1);
@@ -173,7 +180,7 @@ internal static class JsonToolTransform
                 apply.IsEnabled = output != "Нет совпадений";
                 Message(status, output.Length > previewLimit
                     ? $"Предпросмотр: {previewLimit:N0} из {output.Length:N0} символов"
-                    : $"Символов в результате: {output.Length:N0}");
+                    : "");
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
             catch (Exception ex) when (IsEditableError(ex) || ex is TimeoutException)
@@ -192,18 +199,26 @@ internal static class JsonToolTransform
             var field = Choices(["Без фильтра", .. fields.Keys], "Без фильтра", "Поле фильтра");
             var op = Choices(Operators, Operators[0], "Оператор сравнения");
             var value = Input("", "Значение фильтра");
-            var card = new StackPanel { Spacing = 4 };
-            card.Children.Add(new DockPanel { Children = { Button("×", () =>
+            field.HorizontalAlignment = HorizontalAlignment.Stretch;
+            var card = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto"), RowSpacing = 4 };
+            var fieldsRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
+            var remove = IconButton("Close", "Удалить условие", () =>
             {
                 filters.RemoveAll(item => item.Row == card);
                 filterRows.Children.Remove(card);
                 QueuePreview();
-            }), field } });
-            card.Children.Add(op);
-            card.Children.Add(value);
+            });
+            Add(fieldsRow, field, 0);
+            Add(fieldsRow, remove, 0, 1);
+            var valuesRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 4 };
+            Add(valuesRow, op, 0);
+            Add(valuesRow, value, 0, 1);
+            Add(card, fieldsRow, 0);
+            Add(card, valuesRow, 1);
             filters.Add((field, op, value, card));
             filterRows.Children.Add(card);
-            field.SelectionChanged += (_, _) => QueuePreview();
+            valuesRow.IsEnabled = false;
+            field.SelectionChanged += (_, _) => { valuesRow.IsEnabled = field.SelectedIndex > 0; QueuePreview(); };
             op.SelectionChanged += (_, _) => QueuePreview();
             value.TextChanged += (_, _) => QueuePreview();
         }
@@ -295,7 +310,7 @@ internal static class JsonToolTransform
         };
         fieldSearch.TextChanged += (_, _) => FilterFields();
         choice.SelectionChanged += async (_, _) => { if (!rebuilding) await LoadFields(); };
-        sort.SelectionChanged += (_, _) => QueuePreview();
+        sort.SelectionChanged += (_, _) => { direction.IsEnabled = sort.SelectedIndex > 0; QueuePreview(); };
         direction.SelectionChanged += (_, _) => QueuePreview();
         manual.Click += (_, _) =>
         {

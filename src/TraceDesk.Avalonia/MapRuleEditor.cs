@@ -48,7 +48,7 @@ internal sealed class MapRuleEditor : Grid
             Message(status, ErrorText(ex) + " Введите новое тело ответа.", "Error");
         }
         body.Text = Encoding.UTF8.GetString(raw);
-        var format = Button("⟨/⟩ Форматировать JSON", () => Run(() => FormatJson(body)));
+        var format = Button("Форматировать JSON", () => Run(() => FormatJson(body)), icon: "Script");
         var transform = Button("Преобразовать JSON", async () =>
         {
             string source = body.Text;
@@ -70,8 +70,8 @@ internal sealed class MapRuleEditor : Grid
             SelectedIndex = 0
         };
         Add(this, tabs, 1);
-        var closeButton = Button(editing ? "Закрыть" : "Отмена", close);
-        Add(this, Footer(status, closeButton, Button("Сохранить", () => Run(Save), primary: true)), 2);
+        var closeButton = Button(editing ? "Закрыть" : "Отмена", close, icon: "Close");
+        Add(this, Footer(status, closeButton, Button("Сохранить", () => Run(Save), primary: true, icon: "Save")), 2);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (!IsSave(e)) return;

@@ -28,11 +28,11 @@ internal static class PacketJsonTree
             JsonValueKind.Null => ("null", "JsonNull"),
             _ => (value.GetRawText(), "TreeScalar")
         };
-        var name = new TextBlock { Text = label, FontFamily = FontFamily.Parse("Consolas, Menlo, monospace") };
+        var name = new TextBlock { Text = label, Classes = { "mono" } };
         name.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TreeKey"));
         var content = new TextBlock
         {
-            Text = description, FontFamily = name.FontFamily,
+            Text = description, Classes = { "mono" },
             MaxWidth = 480, TextTrimming = TextTrimming.CharacterEllipsis
         };
         content.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(color));

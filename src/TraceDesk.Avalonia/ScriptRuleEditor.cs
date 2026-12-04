@@ -86,7 +86,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         empty.Margin = new Thickness(12);
         empty.TextAlignment = TextAlignment.Center;
         empty.HorizontalAlignment = HorizontalAlignment.Center;
-        var clear = Button("Очистить", () => console.Text = "");
+        var clear = Button("Очистить", () => console.Text = "", icon: "Clear");
         clear.IsEnabled = false;
         console.TextChanged += (_, _) =>
         {
@@ -198,7 +198,8 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         {
             Validate(ReadRule());
             Message(status, "Синтаксис проверен", "SocketOutgoing");
-        })), Button("Пробный запуск…", Preview), Button("Закрыть", close), Button("Сохранить", Save, primary: true)), 3);
+        }), icon: "Check"), Button("Пробный запуск…", Preview, icon: "Play"),
+            Button("Закрыть", close, icon: "Close"), Button("Сохранить", Save, primary: true, icon: "Save")), 3);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (!IsSave(e)) return;
