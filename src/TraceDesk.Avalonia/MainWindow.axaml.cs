@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
@@ -56,6 +58,27 @@ public sealed partial class MainWindow : Window
         this.systemProxy = systemProxy;
         using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon");
         if (icon != null && !OperatingSystem.IsMacOS()) Icon = new WindowIcon(icon);
+        if (OperatingSystem.IsWindows())
+        {
+            ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
+            ExtendClientAreaTitleBarHeightHint = 32;
+            ExtendClientAreaToDecorationsHint = true;
+            if (icon != null)
+            {
+                icon.Position = 0;
+                CaptionIcon.Source = new Bitmap(icon);
+            }
+            Opened += (_, _) =>
+            {
+                CaptionBrand.IsVisible = CaptionDragArea.IsVisible = CaptionButtons.IsVisible = IsExtendedIntoWindowDecorations;
+                UpdateCaptionMaximizeButton();
+            };
+            PropertyChanged += (_, change) =>
+            {
+                if (change.Property == WindowStateProperty || change.Property == CanResizeProperty)
+                    UpdateCaptionMaximizeButton();
+            };
+        }
         bool newJournal = !File.Exists(Path.Combine(directory, "journal.sqlite"));
         session = new TraceSession(directory, backgroundIndex: !newJournal);
         if (newJournal)
@@ -106,6 +129,33 @@ public sealed partial class MainWindow : Window
         ArrangeInspector();
         timer.Start();
         Closing += CloseSession;
+    }
+
+    private void CaptionPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;
+        if (e.ClickCount == 2 && CanResize)
+            ToggleMaximizedWindow(this, e);
+        else
+            BeginMoveDrag(e);
+        e.Handled = true;
+    }
+
+    private void MinimizeWindow(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void ToggleMaximizedWindow(object? sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseWindow(object? sender, RoutedEventArgs e) => Close();
+
+    private void UpdateCaptionMaximizeButton()
+    {
+        bool maximized = WindowState == WindowState.Maximized;
+        string label = maximized ? "Восстановить размер окна" : "Развернуть окно";
+        CaptionMaximizeIcon.Kind = maximized ? "RestoreSize" : "Maximize";
+        CaptionMaximizeButton.IsEnabled = CanResize || maximized;
+        ToolTip.SetTip(CaptionMaximizeButton, label);
+        AutomationProperties.SetName(CaptionMaximizeButton, label);
     }
 
     private void LoadPreferences()

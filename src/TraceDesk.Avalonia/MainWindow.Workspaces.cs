@@ -8,7 +8,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private sealed record WorkTab(Control Page, string Key, StackPanel Header, Button Title, Button Close, Control? ReturnTo, Action? Cleanup);
+    private sealed record WorkTab(Control Page, string Key, Border Header, Button Title, Button Close, Control? ReturnTo, Action? Cleanup);
 
     private readonly List<WorkTab> workTabs = [];
     private Control? activeWorkspace;
@@ -24,12 +24,16 @@ public sealed partial class MainWindow
     private void AddWorkspace(Control page, string title, string key, Action? cleanup = null, bool activate = true)
     {
         var label = ToolEditorUi.Button(title, () => ShowWorkspace(page));
-        label.Classes.Add("workspaceTab");
+        label.Classes.Add("workspaceTitle");
         label.MaxWidth = 340;
-        var close = ToolEditorUi.Button("×", () => CloseWorkspace(page));
-        close.Classes.Add("workspaceTab");
-        close.Padding = new Thickness(5, 2);
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, close } };
+        var close = ToolEditorUi.IconButton("Close", "Закрыть вкладку", () => CloseWorkspace(page));
+        close.Classes.Add("workspaceClose");
+        Grid.SetColumn(close, 1);
+        var header = new Border
+        {
+            Classes = { "workspacePill" },
+            Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,25"), Children = { label, close } }
+        };
         workTabs.Add(new(page, key, header, label, close, activeWorkspace, cleanup));
         RenameWorkspace(page, title);
         page.IsVisible = false;
@@ -67,8 +71,7 @@ public sealed partial class MainWindow
         {
             bool selected = tab.Page == page;
             tab.Page.IsVisible = selected;
-            tab.Title.Classes.Set("current", selected);
-            tab.Close.Classes.Set("current", selected);
+            tab.Header.Classes.Set("current", selected);
         }
     }
 

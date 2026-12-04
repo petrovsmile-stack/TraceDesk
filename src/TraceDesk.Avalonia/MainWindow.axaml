@@ -8,8 +8,18 @@
     <local:JournalFormat x:Key="JournalFormat" />
   </Window.Resources>
   <Grid RowDefinitions="Auto,Auto,*,Auto">
-    <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-      <Menu MinHeight="31" Background="Transparent" Foreground="{DynamicResource Ink}">
+    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+      <Border Grid.ColumnSpan="4" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+              BorderThickness="0,0,0,1" IsHitTestVisible="False" />
+      <StackPanel x:Name="CaptionBrand" IsVisible="False" Orientation="Horizontal" Spacing="6"
+                  Margin="8,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+        <Image x:Name="CaptionIcon" Width="16" Height="16" />
+        <TextBlock Text="TraceDesk" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+      </StackPanel>
+      <Border x:Name="CaptionDragArea" Grid.ColumnSpan="3" IsVisible="False" Background="Transparent"
+              PointerPressed="CaptionPointerPressed" />
+      <Menu Grid.Column="1" x:Name="CaptionMenu" MinHeight="32" Background="Transparent"
+            Foreground="{DynamicResource Ink}" AutomationProperties.Name="Главное меню">
         <MenuItem Header="_Файл">
           <MenuItem Header="Загрузить HAR…" Click="ImportHar" />
           <MenuItem Header="Экспорт HAR…" Click="ExportHar" />
@@ -54,7 +64,18 @@
         <MenuItem Header="Знакомство с TraceDesk…" Click="OpenTour" />
         </MenuItem>
       </Menu>
-    </Border>
+      <StackPanel Grid.Column="3" x:Name="CaptionButtons" IsVisible="False" Orientation="Horizontal">
+        <Button Classes="captionAction" Click="MinimizeWindow" ToolTip.Tip="Свернуть окно" AutomationProperties.Name="Свернуть окно">
+          <local:IconGlyph Kind="Minimize" Width="13" Height="13" />
+        </Button>
+        <Button x:Name="CaptionMaximizeButton" Classes="captionAction" Click="ToggleMaximizedWindow">
+          <local:IconGlyph x:Name="CaptionMaximizeIcon" Kind="Maximize" Width="13" Height="13" />
+        </Button>
+        <Button Classes="captionAction captionClose" Click="CloseWindow" ToolTip.Tip="Закрыть окно" AutomationProperties.Name="Закрыть окно">
+          <local:IconGlyph Kind="Close" Width="13" Height="13" />
+        </Button>
+      </StackPanel>
+    </Grid>
 
     <Border Grid.Row="1" x:Name="WorkspaceTabs" IsVisible="False" Background="{DynamicResource Canvas}"
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="5,3">

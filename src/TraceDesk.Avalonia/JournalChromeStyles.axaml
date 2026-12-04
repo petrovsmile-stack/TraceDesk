@@ -1,0 +1,162 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:TraceDesk.Avalonia">
+  <Style Selector="DataGrid.compactJournal DataGridRow">
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridCell">
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridColumnHeader">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+  <Style Selector="Button.tool.command">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="MinWidth" Value="29" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Padding" Value="6,3" />
+  </Style>
+  <Style Selector="Button.tool.command:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+  </Style>
+  <Style Selector="Button.tool.command.active">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Button.tool.command.inline">
+    <Setter Property="MinWidth" Value="23" />
+    <Setter Property="MinHeight" Value="23" />
+    <Setter Property="Padding" Value="3,0" />
+  </Style>
+  <Style Selector="Button.tool.command.captureMain">
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Button.tool.command.captureOptions">
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="Padding" Value="4,3" />
+  </Style>
+  <Style Selector="Button.captionAction">
+    <Setter Property="Width" Value="44" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="Button.captionAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Button.captionAction.captionClose:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#C42B36" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button.tool.filterTag">
+    <Setter Property="Padding" Value="5,1" />
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.sourceAction">
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="MinHeight" Value="27" />
+    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.sourceAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SideHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+  </Style>
+  <Style Selector="Button.sourceAction.active">
+    <Setter Property="Background" Value="{DynamicResource SideActive}" />
+  </Style>
+  <Style Selector="TextBlock.sourceGroup">
+    <Setter Property="Foreground" Value="{DynamicResource SideMuted}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Margin" Value="5,6,0,3" />
+  </Style>
+  <Style Selector="Expander.sources">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid RowDefinitions="Auto,*">
+          <ToggleButton Classes="sourceSection"
+                        IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                        AutomationProperties.Name="{TemplateBinding Header}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <local:IconGlyph Kind="ChevronDown" Width="12" Height="12" Foreground="{DynamicResource SideInk}" />
+              <ContentPresenter Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                Foreground="{DynamicResource SideInk}" VerticalContentAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
+          <ContentPresenter Grid.Row="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            IsVisible="{TemplateBinding IsExpanded}" HorizontalContentAlignment="Stretch" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ToggleButton.sourceSection">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="MinHeight" Value="27" />
+  </Style>
+  <Style Selector="ToggleButton.sourceSection /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+  </Style>
+  <Style Selector="ToggleButton.sourceSection:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SideHover}" />
+  </Style>
+  <Style Selector="ToggleButton.sourceSection:not(:checked) local|IconGlyph">
+    <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice">
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="MinHeight" Value="27" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="SourceBackground" Background="Transparent" CornerRadius="4"
+                BorderThickness="1" BorderBrush="Transparent" Padding="5,2">
+          <Grid ColumnDefinitions="14,*" ColumnSpacing="7">
+            <Border BorderBrush="{DynamicResource SideLine}" BorderThickness="1" CornerRadius="3"
+                    Width="14" Height="14" VerticalAlignment="Center">
+              <local:IconGlyph x:Name="SourceCheck" Kind="Check" Width="11" Height="11" IsVisible="False"
+                               Foreground="{DynamicResource SideInk}" />
+            </Border>
+            <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:pointerover /template/ Border#SourceBackground">
+    <Setter Property="Background" Value="{DynamicResource SideHover}" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:checked /template/ Border#SourceBackground">
+    <Setter Property="Background" Value="{DynamicResource SideActive}" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:checked /template/ local|IconGlyph#SourceCheck">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:focus-visible /template/ Border#SourceBackground">
+    <Setter Property="BorderBrush" Value="{DynamicResource SideLine}" />
+  </Style>
+</Styles>
