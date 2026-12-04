@@ -106,8 +106,8 @@ public sealed partial class MainWindow : Window
             return item;
         }).ToArray();
 
-        RequestInspector.Configure(false);
-        ResponseInspector.Configure(true);
+        RequestInspector.Configure(false, journal: true);
+        ResponseInspector.Configure(true, journal: true);
         Journal.ContextMenu = CreateJournalMenu();
         StartJournalActions();
         StartRuleTools();
@@ -553,9 +553,9 @@ public sealed partial class MainWindow : Window
         try
         {
             selectedDetails = null;
-            ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}   {entry.Request.Method}   {entry.Response.Status}";
+            ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}";
             ExchangeUrl.Text = entry?.Request.Url;
-            ToolTip.SetTip(ExchangeTitle, ExchangeTitle.Text);
+            ToolTip.SetTip(ExchangeTitle, entry == null ? null : $"#{entry.Id} · {entry.Request.Method} · {entry.Response.Status}");
             RequestInspector.Show(entry);
             ResponseInspector.Show(entry);
         }

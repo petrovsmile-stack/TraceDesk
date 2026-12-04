@@ -334,19 +334,21 @@
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
           <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
-            <Border Background="{DynamicResource Selection}" Padding="9,7" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-              <DockPanel>
-                <Button DockPanel.Dock="Right" x:Name="SelectedMapButton" Classes="tool" Click="EditSelectedMap">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <local:IconGlyph Kind="Map" Width="14" Height="14" />
-                    <TextBlock Text="Подмена…" />
-                  </StackPanel>
+            <Border Background="{DynamicResource SurfaceAlt}" Padding="8,4" BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,1">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="7">
+                <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="journalBadge" DataContext="{Binding #Journal.SelectedItem}"
+                        Background="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
+                  <TextBlock Text="{ReflectionBinding Request.Method}" FontSize="{DynamicResource SecondaryFontSize}"
+                             Foreground="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+                </Border>
+                <Border Grid.Column="2" CornerRadius="5" Background="{DynamicResource Surface}" Padding="5,2" VerticalAlignment="Center">
+                  <local:UrlPreview x:Name="ExchangeUrl" FontFamily="{DynamicResource CodeFont}" Foreground="{DynamicResource JournalText}" />
+                </Border>
+                <Button Grid.Column="3" x:Name="SelectedMapButton" Classes="tool" Click="EditSelectedMap" ToolTip.Tip="Подмена…" AutomationProperties.Name="Подмена…">
+                  <local:IconGlyph Kind="Map" Width="14" Height="14" />
                 </Button>
-                <StackPanel VerticalAlignment="Center" Spacing="3" Margin="0,0,8,0">
-                  <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" Foreground="{DynamicResource SelectionInk}" />
-                  <local:UrlPreview x:Name="ExchangeUrl" Foreground="{DynamicResource SelectionInk}" />
-                </StackPanel>
-              </DockPanel>
+              </Grid>
             </Border>
             <Grid Grid.Row="1" x:Name="PacketRegion">
               <local:PacketInspector x:Name="RequestInspector" />

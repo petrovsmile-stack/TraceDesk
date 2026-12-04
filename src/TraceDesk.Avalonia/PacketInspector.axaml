@@ -1,9 +1,37 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:TraceDesk.Avalonia"
+             xmlns:core="using:TraceDesk.Core"
              x:Class="TraceDesk.Avalonia.PacketInspector">
   <Panel>
     <TabControl x:Name="Tabs">
-      <TabItem x:Name="HeadersTab" Header="Заголовки" />
+      <TabItem x:Name="HeadersTab" Header="Заголовки">
+        <Panel>
+          <ScrollViewer x:Name="HeaderScroll" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="HeaderRows" Margin="9,4">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="core:Header">
+                  <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource JournalDivider}" Padding="3,4">
+                    <Grid ColumnDefinitions="1*,2*" ColumnSpacing="10">
+                      <DockPanel VerticalAlignment="Center">
+                        <local:IconGlyph Kind="Lock" Width="11" Height="11" Margin="0,0,4,0" Foreground="{DynamicResource JournalText}"
+                                         IsVisible="{Binding Name, Converter={x:Static local:HeaderValue.SensitiveName}}" />
+                        <SelectableTextBlock Text="{Binding Name}" Foreground="{DynamicResource JournalText}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                      </DockPanel>
+                      <local:HeaderValue Grid.Column="1" Text="{Binding Value}" FontFamily="{DynamicResource CodeFont}"
+                                         Foreground="{DynamicResource Ink}" ToolTip.Tip="{Binding Value}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <DockPanel x:Name="HeaderSearchView" IsVisible="False" Background="{DynamicResource Surface}">
+            <Button DockPanel.Dock="Bottom" HorizontalAlignment="Left" Classes="tool" Content="К таблице заголовков" Click="CloseHeaderSearch" />
+            <ContentControl x:Name="HeaderSearchHost" />
+          </DockPanel>
+        </Panel>
+      </TabItem>
       <TabItem x:Name="ParametersTab" Header="Параметры">
         <TextBox x:Name="Parameters" Classes="packet" />
       </TabItem>
@@ -47,6 +75,8 @@
         <ScrollViewer><StackPanel x:Name="TimingRows" Margin="10,8" Spacing="5" /></ScrollViewer>
       </TabItem>
     </TabControl>
+    <TextBlock x:Name="Caption" Foreground="{DynamicResource JournalText}" FontSize="{DynamicResource SecondaryFontSize}"
+               Margin="7,6,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"
                 HorizontalAlignment="Right" VerticalAlignment="Top">
       <Button x:Name="TransformButton" Classes="tool inspectorAction"
@@ -55,7 +85,7 @@
         <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
               Data="M3,3 H9 V9 H3 Z M15,15 H21 V21 H15 Z M12,4 H20 V11 M19,8 L22,11 19,14 M12,20 H4 V13 M5,16 L2,13 5,10" />
       </Button>
-      <TextBlock x:Name="Caption" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" Margin="0,5,0,0" IsHitTestVisible="False" />
+      <TextBlock x:Name="LegacyCaption" Text="{Binding #Caption.Text}" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" Margin="0,5,0,0" IsVisible="False" IsHitTestVisible="False" />
     </StackPanel>
   </Panel>
 </UserControl>

@@ -23,6 +23,7 @@ public sealed partial class PacketInspector : UserControl
     private readonly ToolTextEditor headers = new("Заголовки", editable: false, language: "");
     private readonly ToolTextEditor body = new("Тело", editable: false);
     private bool response;
+    private bool journalLayout;
     private JsonElement? jsonBody;
     private string? bodyIssue;
     private string transformCaption = "";
@@ -34,7 +35,6 @@ public sealed partial class PacketInspector : UserControl
     public PacketInspector()
     {
         InitializeComponent();
-        AttachEditor(HeadersTab, headers, json: false);
         AttachEditor(BodyTab, body, json: true);
         SetupPreviews();
         Tabs.SelectionChanged += (_, e) =>
@@ -51,6 +51,18 @@ public sealed partial class PacketInspector : UserControl
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.F || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
+            if (journalLayout && Tabs.SelectedItem == HeadersTab)
+            {
+                if (!HeaderSearchView.IsVisible)
+                {
+                    headers.LoadInspectorText(string.Join(newline, (HeaderRows.ItemsSource as IEnumerable<Header> ?? []).Select(h => $"{h.Name}: {h.Value}")));
+                    HeaderScroll.IsVisible = false;
+                    HeaderSearchView.IsVisible = true;
+                }
+                headers.Find();
+                e.Handled = true;
+                return;
+            }
             var editor = Tabs.SelectedItem == SocketTab ? socketBody : (Tabs.SelectedItem as TabItem)?.Content as ToolTextEditor;
             if (editor is null || editor.IsKeyboardFocusWithin) return;
             editor.Find();
@@ -58,9 +70,27 @@ public sealed partial class PacketInspector : UserControl
         }, RoutingStrategies.Tunnel);
     }
 
-    internal void Configure(bool isResponse)
+    private void CloseHeaderSearch(object? sender, RoutedEventArgs e)
+    {
+        if (!HeaderSearchView.IsVisible) return;
+        HeaderSearchView.IsVisible = false;
+        HeaderScroll.IsVisible = true;
+        headers.LoadInspectorText("");
+    }
+
+    internal void Configure(bool isResponse, bool journal = false)
     {
         response = isResponse;
+        journalLayout = journal;
+        Caption.IsVisible = journal;
+        if (journal)
+        {
+            Tabs.Classes.Add("packetTabs");
+            Tabs.Items.Remove(QueryTab);
+            headers.UseInspectorSearch();
+            HeaderSearchHost.Content = headers;
+        }
+        else AttachEditor(HeadersTab, headers, json: false);
         Caption.Text = response ? "Ответ" : "Запрос";
         AutomationProperties.SetName(headers, $"{Caption.Text} · Заголовки");
         AutomationProperties.SetName(body, $"{Caption.Text} · Тело");
@@ -68,9 +98,12 @@ public sealed partial class PacketInspector : UserControl
         if (response)
         {
             Tabs.Items.Remove(ParametersTab);
-            QueryTab.IsVisible = true;
             TimingTab.IsVisible = true;
-            SetupJsonQueries();
+            if (!journal)
+            {
+                QueryTab.IsVisible = true;
+                SetupJsonQueries();
+            }
             Tabs.SelectedIndex = 1;
         }
     }
@@ -93,11 +126,21 @@ public sealed partial class PacketInspector : UserControl
             .Contains("json", StringComparison.OrdinalIgnoreCase);
         UpdatePreviews(exchange);
         RefreshTimings();
-        ResetJsonQueries(exchange);
+        var fields = exchange == null ? null : (response ? exchange.Response : exchange.Request).Headers;
+        if (journalLayout)
+        {
+            CloseHeaderSearch(null, new RoutedEventArgs());
+            HeaderRows.ItemsSource = fields;
+            HeaderScroll.Offset = default;
+        }
+        else
+        {
+            headers.LoadInspectorText(string.Join(newline, (fields ?? []).Select(h => $"{h.Name}: {h.Value}")));
+            ResetJsonQueries(exchange);
+        }
         UpdateHeading();
         if (exchange is null)
         {
-            headers.LoadInspectorText("");
             body.LoadInspectorText("");
             Parameters.Text = "";
             RefreshTree();
@@ -105,8 +148,6 @@ public sealed partial class PacketInspector : UserControl
         }
 
         var packet = response ? exchange.Response : exchange.Request;
-        string headerText = string.Join(newline, packet.Headers.Select(h => $"{h.Name}: {h.Value}"));
-        headers.LoadInspectorText(headerText);
         if (!response && Uri.TryCreate(packet.Url, UriKind.Absolute, out var url))
             Parameters.Text = string.Join(newline, url.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(pair => pair.Split('=', 2))
@@ -222,9 +263,15 @@ public sealed partial class PacketInspector : UserControl
 
     private void UpdateHeading()
     {
+        bool canTransform = jsonBody.HasValue || bodyPending && jsonContentType;
+        if (journalLayout)
+        {
+            TransformButton.IsVisible = canTransform;
+            return;
+        }
         int extra = (QueryTab.IsVisible ? 60 : 0) + (TimingTab.IsVisible ? 75 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
-        Caption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
-        TransformButton.IsVisible = (jsonBody.HasValue || bodyPending && jsonContentType) && Bounds.Width >= (response ? 206 : 278) + extra;
+        LegacyCaption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
+        TransformButton.IsVisible = canTransform && Bounds.Width >= (response ? 206 : 278) + extra;
     }
 
     private void RefreshTree()

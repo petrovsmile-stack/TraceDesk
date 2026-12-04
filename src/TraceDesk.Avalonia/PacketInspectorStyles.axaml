@@ -8,6 +8,33 @@
   <Style Selector="TextBox.packet#Raw:pointerover /template/ Border#PART_BorderElement, TextBox.packet#Raw:focus /template/ Border#PART_BorderElement">
     <Setter Property="Background" Value="{DynamicResource Surface}" />
   </Style>
+  <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
+    <Setter Property="Margin" Value="55,2,34,2" />
+  </Style>
+  <Style Selector="TabControl.packetTabs StackPanel#TimingRows TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
+  </Style>
+  <Style Selector="TabControl.packetTabs TabItem">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5">
+          <ContentPresenter Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
+                            VerticalAlignment="Center" HorizontalAlignment="Center" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="TabControl.packetTabs TabItem:selected">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="TabControl.packetTabs TabItem:focus-visible">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
   <Style Selector="Button.inspectorAction">
     <Setter Property="Padding" Value="5,2" />
     <Setter Property="MinHeight" Value="23" />
