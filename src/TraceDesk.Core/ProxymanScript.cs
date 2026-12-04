@@ -1,4 +1,4 @@
-using System.Net;
+ using System.Net;
 using System.Text.Json;
 using Jint;
 
@@ -93,7 +93,7 @@ internal static class ProxymanScript
         Action<string>? log, CancellationTokenSource deadline)
     {
         var uri = new Uri(request.Url);
-        if (!IsTestOrigin(uri)) return null;
+        //if (!IsTestOrigin(uri)) return null;
         var originalQuery = uri.Query.Length == 0 ? "" : uri.Query[1..];
         engine.SetValue("inputJson", JsonSerializer.Serialize(new
         {
