@@ -30,6 +30,7 @@ VENDORED_NOTICES = {
     "Avalonia.AvaloniaEdit/11.4.1": ("AvaloniaEdit-LICENSE.txt",),
     "MicroCom.Runtime/0.11.0": ("MicroCom.Runtime-LICENSE.txt",),
     "Tmds.DBus.Protocol/0.21.3": ("Tmds.DBus.Protocol-LICENSE.txt",),
+    "Net.Codecrete.QrCodeGenerator/3.2.1": ("Net.Codecrete.QrCodeGenerator-LICENSE.txt",),
     "Acornima/1.9.1": ("Acornima.txt",),
     "Jint/4.18.1": ("Jint.txt",),
     "JmesPath.Net/1.1.0": ("JmesPath.Net.txt",),

@@ -57,8 +57,12 @@ public sealed partial class MainWindow
     private async void ShowFullHelp(object? sender, RoutedEventArgs e)
     {
         var sections = new StackPanel { Width = 510, Spacing = 7, Margin = new Thickness(0, 0, 12, 0) };
+        var phone = ("Как установить сертификат на телефон", "1. В «Настройки → Общие… → Доступ по локальной сети» выберите IPv4 компьютера и запустите захват. Укажите адрес из нижней строки TraceDesk в настройках прокси Wi-Fi на телефоне.\n"
+            + "2. Откройте «Настройки → Сертификат HTTPS… → Установить на телефон…». Отсканируйте QR-код или откройте ссылку в браузере телефона.\n"
+            + "3. Android: скачайте .crt и установите как сертификат CA. iPhone: скачайте .mobileconfig в Safari, установите профиль и включите доверие в «Основные → Об этом устройстве → Доверие сертификатам».\n"
+            + "4. Добавьте тестовый хост в список HTTPS-хостов TraceDesk и повторите запрос на телефоне.");
         var stop = ("Как остановить захват", "Нажмите «Остановить захват». Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы оставить ручной захват, отключите системный прокси через меню рядом с кнопкой.");
-        foreach (var (title, text) in CaptureGuide.Append(stop).Concat(JournalGuide))
+        foreach (var (title, text) in CaptureGuide.Append(phone).Append(stop).Concat(JournalGuide))
         {
             sections.Children.Add(Label(title));
             var detail = Note(text);

@@ -3,10 +3,57 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using TraceDesk.Core;
 
 internal static class SessionChecks
 {
+    public static async Task CheckPhoneCertificate()
+    {
+        var directory = Directory.CreateTempSubdirectory("tracedesk-phone-certificate-");
+        try
+        {
+            await using var session = new TraceSession(directory.FullName);
+            session.Start(0);
+            using var phone = new HttpClient(new SocketsHttpHandler { Proxy = new AlwaysProxy(session.Port) })
+                { Timeout = TimeSpan.FromSeconds(10) };
+            const string page = TraceSession.PhoneCertificateUrl;
+            const string certificate = page + "/TraceDesk-HTTPS.crt";
+            const string profile = page + "/TraceDesk-HTTPS.mobileconfig";
+            using var unavailable = await phone.GetAsync(page);
+            Require(unavailable.StatusCode == HttpStatusCode.ServiceUnavailable && !session.Certificates.HasStoredAuthority,
+                "the phone URL cannot create a certificate authority");
+            if (session.Certificates.RequiresPassphrase) session.UnlockCertificates(TransportChecks.NewTestPassphrase());
+            byte[] expected = session.Certificates.Root.RawData;
+            session.Rules.SaveMap(new MapRule { Method = "GET", Host = "tracedesk.test", Path = "/certificate", Status = 422 },
+                "not the certificate page"u8.ToArray());
+            using var landing = await phone.GetAsync(page);
+            string html = await landing.Content.ReadAsStringAsync();
+            Require(landing.IsSuccessStatusCode && landing.Headers.CacheControl?.NoStore == true &&
+                html.Contains("TraceDesk-HTTPS.crt") && html.Contains("TraceDesk-HTTPS.mobileconfig"),
+                "the local page offers both downloads and is independent of override rules");
+            using var android = await phone.GetAsync(certificate);
+            using var root = X509CertificateLoader.LoadCertificate(await android.Content.ReadAsByteArrayAsync());
+            Require(android.Content.Headers.ContentType?.MediaType == "application/x-x509-ca-cert" &&
+                root.RawData.SequenceEqual(expected) && !root.HasPrivateKey, "Android receives the public root certificate");
+            using var apple = await phone.GetAsync(profile);
+            var plist = XDocument.Parse(await apple.Content.ReadAsStringAsync());
+            var payload = plist.Root?.Element("dict")?.Element("array")?.Elements("dict").Single();
+            Require(apple.Content.Headers.ContentType?.MediaType == "application/x-apple-aspen-config" &&
+                payload?.Elements("string").Any(item => item.Value == "com.apple.security.root") == true &&
+                Convert.FromBase64String(payload.Element("data")!.Value).SequenceEqual(expected),
+                "iPhone gets a profile containing only the public root certificate payload");
+            using var head = new HttpRequestMessage(HttpMethod.Head, certificate);
+            using var headers = await phone.SendAsync(head);
+            Require(headers.IsSuccessStatusCode && headers.Content.Headers.ContentLength == expected.Length &&
+                (await headers.Content.ReadAsByteArrayAsync()).Length == 0, "HEAD provides download headers without a body");
+            using var post = await phone.PostAsync(page, null);
+            Require(post.StatusCode == HttpStatusCode.MethodNotAllowed, "other methods cannot use the certificate route");
+            Console.WriteLine("PASS phone certificate page, Android CRT and iPhone configuration profile via the proxy");
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     public static async Task CheckHostFilterAsync(string origin, X509Certificate2 originRoot, string directory)
     {
         string hostDirectory = Path.Combine(directory, "host-filter");

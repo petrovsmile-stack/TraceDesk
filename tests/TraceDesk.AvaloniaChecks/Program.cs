@@ -65,6 +65,7 @@ try
     }
     modes.Hide();
     CheckCertificatePrompt(owner);
+    CheckPhoneCertificateUi(owner);
     var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var timingTab = responseInspector.FindControl<TabItem>("TimingTab")!;
     Check(timingTab.IsVisible && !owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<TabItem>("TimingTab")!.IsVisible,
@@ -230,6 +231,28 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before);
 }
 
+static void CheckPhoneCertificateUi(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    if (session.Certificates.RequiresPassphrase && !session.Certificates.IsReady)
+        session.UnlockCertificates(Guid.NewGuid().ToString("N"));
+    Call(owner, "OpenHttpsCertificates", null, new RoutedEventArgs());
+    var certificates = owner.OwnedWindows.Single(w => w.Title == "Сертификат HTTPS");
+    certificates.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Установить на телефон…"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var phone = certificates.OwnedWindows.Single(w => w.Title == "Установить сертификат на телефон");
+    Check(phone.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsReadOnly && box.Text == TraceSession.PhoneCertificateUrl) &&
+        phone.GetVisualDescendants().OfType<Image>().Any(image => image.Source is global::Avalonia.Media.Imaging.Bitmap),
+        "phone certificate dialog shows a QR image and a selectable download URL");
+    phone.Close();
+    certificates.Close();
+
+    Call(owner, "ShowFullHelp", null, new RoutedEventArgs());
+    var help = owner.OwnedWindows.Single(w => w.Title == "Справка TraceDesk");
+    Check(help.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Как установить сертификат на телефон"),
+        "application help includes the phone certificate instructions");
+    help.Close();
+}
 
 static void CheckCertificatePrompt(MainWindow owner)
 {

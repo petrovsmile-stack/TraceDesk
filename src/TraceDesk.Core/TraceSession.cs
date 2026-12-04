@@ -225,12 +225,14 @@ public sealed class TraceSession : IAsyncDisposable
         Packet response;
         try
         {
-            bool capture=IncludeInJournal?.Invoke(new Uri(request.Url).Host)!=false;
+            var url = new Uri(request.Url);
+            bool capture = IncludeInJournal?.Invoke(url.Host) != false;
             var timing = timingSettings;
             if (capture && timing.Mode != TimingMode.Off) request.Clock = new(timing.Diagnostics);
             request.StreamAllowed = !capture;
-            response=capture ? await Rules.ProcessAsync(request,ForwardAsync,notes.Add,token).ConfigureAwait(false)
-                : await ForwardAsync(request,token).ConfigureAwait(false);
+            response = PhoneCertificatePage.TryServe(url, request.Method, Certificates)
+                ?? (capture ? await Rules.ProcessAsync(request, ForwardAsync, notes.Add, token).ConfigureAwait(false)
+                    : await ForwardAsync(request, token).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -267,6 +269,7 @@ public sealed class TraceSession : IAsyncDisposable
     }
 
     public const string SampleUrl = "http://tracedesk.test/items";
+    public const string PhoneCertificateUrl = "http://tracedesk.test" + PhoneCertificatePage.Path;
 
     internal static bool IsSampleOrigin(Uri url) =>
         url.Scheme == Uri.UriSchemeHttp && url.IsDefaultPort && url.Host == "tracedesk.test";

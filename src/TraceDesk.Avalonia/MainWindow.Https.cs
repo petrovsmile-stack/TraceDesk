@@ -1,11 +1,16 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Net.Codecrete.QrCodeGenerator;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using TraceDesk.Core;
 
 namespace TraceDesk.Avalonia;
 
@@ -87,10 +92,12 @@ public sealed partial class MainWindow
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var unlock = new Button { Classes = { "tool" } };
         var export = new Button { Content = "Экспортировать открытый сертификат…", Classes = { "tool" } };
+        var phone = new Button { Content = "Установить на телефон…", Classes = { "tool" } };
         var form = new StackPanel { Width = 460, Spacing = 8 };
         form.Children.Add(status);
         if (certificates.RequiresPassphrase) form.Children.Add(unlock);
         form.Children.Add(export);
+        form.Children.Add(phone);
         if (OperatingSystem.IsWindows())
         {
             var install = new Button { Content = "Установить доверие для текущего пользователя", Classes = { "tool" } };
@@ -115,6 +122,7 @@ public sealed partial class MainWindow
             unlock.Content = certificates.HasStoredAuthority ? "Разблокировать сертификат…" : "Создать сертификат…";
             unlock.IsVisible = !ready;
             export.IsEnabled = ready;
+            phone.IsEnabled = ready;
             status.Text = ready
                 ? "Для просмотра HTTPS доверьте открытый сертификат TraceDesk в тестовом клиенте."
                 : "Разблокируйте сертификат для просмотра HTTPS. Ключ хранится в зашифрованном виде.";
@@ -174,8 +182,52 @@ public sealed partial class MainWindow
                 SetMessage(ex.Message, true);
             }
         };
+        phone.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(form) is not Window owner) return;
+            try { await ShowPhoneCertificate(owner); }
+            catch (Exception ex) when (ex is CryptographicException or InvalidOperationException or UnauthorizedAccessException or IOException or System.ComponentModel.Win32Exception)
+            {
+                SetMessage(ex.Message, true);
+            }
+        };
         Refresh();
         await Dialog("Сертификат HTTPS", form);
+    }
+
+    private async Task ShowPhoneCertificate(Window owner)
+    {
+        // Prepare the authority here so opening the download URL never creates a key.
+        _ = session.Certificates.Root;
+        const string url = TraceSession.PhoneCertificateUrl;
+        var qr = QrCode.EncodeText(url, QrCode.Ecc.Medium);
+        using var png = new MemoryStream(qr.ToPngBitmap(6, 4), writable: false);
+        using var bitmap = new Bitmap(png);
+        var image = new Image { Source = bitmap, Width = 222, Height = 222, HorizontalAlignment = HorizontalAlignment.Center };
+        AutomationProperties.SetName(image, "QR-код ссылки на сертификат TraceDesk");
+        var link = new TextBox { Text = url, IsReadOnly = true, Classes = { "input" } };
+        AutomationProperties.SetName(link, "Ссылка на сертификат TraceDesk");
+        var status = ToolEditorUi.Note();
+        status.IsVisible = false;
+        var copy = ToolEditorUi.Button("Скопировать ссылку", async () =>
+        {
+            try
+            {
+                if (owner.Clipboard is not { } clipboard) return;
+                await clipboard.SetTextAsync(url);
+                ToolEditorUi.Message(status, "Ссылка скопирована.", "Muted");
+            }
+            catch (Exception ex) { ToolEditorUi.Message(status, ex.Message, "Error"); }
+        });
+        var proxyHint = NetworkProxyAddress is { } address
+            ? $"Укажите {address} в настройках прокси Wi-Fi на телефоне."
+            : "Включите «Доступ по локальной сети» в общих настройках и запустите захват. Затем настройте прокси Wi-Fi на телефоне.";
+        var pane = new StackPanel { Width = 410, Spacing = 8, Children =
+        {
+            ToolEditorUi.Note(proxyHint), image,
+            ToolEditorUi.Note("Отсканируйте QR-код или откройте ссылку на телефоне."), link, copy, status
+        }};
+        await Dialog("Установить сертификат на телефон", pane, owner: owner);
     }
 
     private async Task<bool> StartCaptureWithHttps(Window? owner = null)
