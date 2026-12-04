@@ -11,6 +11,7 @@ namespace TraceDesk.Avalonia;
 internal sealed class ComparisonCandidate(Exchange entry) : INotifyPropertyChanged
 {
     public Exchange Exchange { get; } = entry;
+    public string Time => JournalFormat.FormatTime(Exchange.Started);
     public bool Left { get; private set; }
     public bool Right { get; private set; }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -300,12 +301,11 @@ public sealed partial class ExchangeComparison : UserControl
         SetUrl(RightUrl, shared ? null : right);
 
         static string Details(Exchange? entry, string label) => entry == null ? label :
-            $"{label} · #{entry.Id} · {entry.Request.Method} · {entry.Response.Status} · {entry.Started.ToLocalTime():HH:mm:ss.fff} · {JournalFormat.FormatDuration(entry.DurationMs)}";
-        static void SetUrl(TextBlock label, string? url)
+            $"{label} · #{entry.Id} · {entry.Request.Method} · {entry.Response.Status} · {JournalFormat.FormatTime(entry.Started)} · {JournalFormat.FormatDuration(entry.DurationMs)}";
+        static void SetUrl(UrlPreview label, string? url)
         {
             label.Text = url;
             label.IsVisible = !string.IsNullOrEmpty(url);
-            ToolTip.SetTip(label, url);
         }
     }
 }

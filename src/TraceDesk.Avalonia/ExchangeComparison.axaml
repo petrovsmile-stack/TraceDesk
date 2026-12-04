@@ -60,9 +60,22 @@
         </DataGridTemplateColumn>
         <DataGridTextColumn Header="№" Binding="{ReflectionBinding Exchange.Id}" Width="55" />
         <DataGridTextColumn Header="Метод" Binding="{ReflectionBinding Exchange.Request.Method}" Width="84" />
-        <DataGridTextColumn Header="URL" Binding="{ReflectionBinding Exchange.Request.Url}" Width="*" MinWidth="90" />
+        <DataGridTemplateColumn Header="URL" SortMemberPath="Exchange.Request.Url" Width="*" MinWidth="90">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="local:ComparisonCandidate">
+              <local:UrlPreview Margin="6,0" VerticalAlignment="Center" Text="{Binding Exchange.Request.Url}"
+                                MaxLines="1" TextWrapping="NoWrap" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
         <DataGridTextColumn Header="Статус" Binding="{ReflectionBinding Exchange.Response.Status}" Width="87" />
-        <DataGridTextColumn Header="Время" Binding="{ReflectionBinding Exchange.Started, Converter={StaticResource JournalFormat}, ConverterParameter=Time}" Width="112" />
+        <DataGridTemplateColumn Header="Время" SortMemberPath="Exchange.Started" Width="112">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="local:ComparisonCandidate">
+              <TextBlock Classes="mono" Text="{Binding Time}" ToolTip.Tip="{Binding Time}" />
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
         <DataGridTemplateColumn Header="Длительность" SortMemberPath="Exchange.DurationMs" Width="130">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate x:DataType="local:ComparisonCandidate">
@@ -119,11 +132,11 @@
       </Button>
       <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
       <Button x:Name="PreviousDifference" Classes="tool diffAction" Content="↑" Click="MoveDifference"
-              AutomationProperties.Name="Предыдущая группа изменений" ToolTip.Tip="Предыдущая группа изменений (S)" />
+              AutomationProperties.Name="Предыдущее отличие" ToolTip.Tip="Предыдущее отличие (S)" />
       <Button x:Name="NextDifference" Classes="tool diffAction" Content="↓" Click="MoveDifference"
-              AutomationProperties.Name="Следующая группа изменений" ToolTip.Tip="Следующая группа изменений (J)" />
+              AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)" />
     </WrapPanel>
-    <TextBlock x:Name="SharedUrl" Grid.Row="1" Margin="7,0,7,5" IsVisible="False" Classes="muted" TextTrimming="CharacterEllipsis" />
+    <local:UrlPreview x:Name="SharedUrl" Grid.Row="1" Margin="7,0,7,5" IsVisible="False" />
     <Grid Grid.Row="2" ColumnDefinitions="*,1,*,18" Background="{DynamicResource SurfaceAlt}">
       <StackPanel x:Name="LeftPane">
         <DockPanel Margin="6,2">
@@ -134,7 +147,7 @@
           </Button>
           <StackPanel VerticalAlignment="Center">
             <TextBlock x:Name="LeftDetails" Text="Слева" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="LeftUrl" IsVisible="False" Classes="muted" TextTrimming="CharacterEllipsis" />
+            <local:UrlPreview x:Name="LeftUrl" IsVisible="False" />
           </StackPanel>
         </DockPanel>
       </StackPanel>
@@ -148,7 +161,7 @@
           </Button>
           <StackPanel VerticalAlignment="Center">
             <TextBlock x:Name="RightDetails" Text="Справа" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="RightUrl" IsVisible="False" Classes="muted" TextTrimming="CharacterEllipsis" />
+            <local:UrlPreview x:Name="RightUrl" IsVisible="False" />
           </StackPanel>
         </DockPanel>
       </StackPanel>

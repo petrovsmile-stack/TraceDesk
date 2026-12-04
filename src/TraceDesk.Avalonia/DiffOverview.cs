@@ -9,7 +9,6 @@ namespace TraceDesk.Avalonia;
 public sealed class DiffOverview : Control
 {
     private int[] changes = [];
-    private int[] groups = [];
     private IReadOnlyList<ComparedLine> lines = [];
     private int active = -1;
 
@@ -21,23 +20,20 @@ public sealed class DiffOverview : Control
         if (ReferenceEquals(rows, lines)) return;
         lines = rows;
         changes = Enumerable.Range(0, rows.Count).Where(i => rows[i].Changed).ToArray();
-        groups = changes.Where((line, i) => i == 0 || StartsGroup(changes[i - 1], line)).ToArray();
         active = -1;
         InvalidateVisual();
     }
 
-    private bool StartsGroup(int previous, int next)
-    {
-        int scope = lines[next].ElementScope;
-        return scope != lines[previous].ElementScope || (scope < 0 && next != previous + 1);
-    }
+    internal int Active => active;
 
-    internal void MoveGroup(int delta)
+    internal void MoveChange(int delta, int? visibleAnchor = null)
     {
-        if (groups.Length == 0) return;
-        int position = Array.BinarySearch(groups, active);
-        if (position < 0) position = delta > 0 ? ~position - 1 : ~position;
-        Select(groups[(position + delta + groups.Length) % groups.Length]);
+        if (changes.Length == 0) return;
+        int position = Array.BinarySearch(changes, visibleAnchor ?? active);
+        int next = position >= 0 ? position + (visibleAnchor.HasValue && delta > 0 ? 0 : delta)
+            : ~position - (delta < 0 ? 1 : 0);
+        if (active < 0 && !visibleAnchor.HasValue && delta < 0) next = changes.Length - 1;
+        if ((uint)next < (uint)changes.Length) Select(changes[next]);
     }
 
     internal void SetActive(int index)
@@ -94,10 +90,7 @@ public sealed class DiffOverview : Control
     {
         base.OnKeyDown(e);
         if (changes.Length == 0 || e.Key is not (Key.Up or Key.Down)) return;
-        int index = Array.BinarySearch(changes, active);
-        bool previous = e.Key == Key.Up;
-        int next = index >= 0 ? index + (previous ? -1 : 1) : ~index - (previous ? 1 : 0);
-        Select(changes[(next + changes.Length) % changes.Length]);
+        MoveChange(e.Key == Key.Up ? -1 : 1);
         e.Handled = true;
     }
 

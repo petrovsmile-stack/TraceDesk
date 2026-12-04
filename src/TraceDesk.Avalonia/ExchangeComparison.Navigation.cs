@@ -186,7 +186,36 @@ public sealed partial class ExchangeComparison
         (right ? RightEditor : LeftEditor).GoToRow(VisibleIndex(row), column);
     }
 
-    private void MoveDifference(object? sender, RoutedEventArgs e) => Overview.MoveGroup(sender == PreviousDifference ? -1 : 1);
+    private void MoveDifference(object? sender, RoutedEventArgs e) => MoveDifference(sender == PreviousDifference ? -1 : 1);
+
+    private void MoveDifference(int delta)
+    {
+        var view = LeftEditor.TextArea.TextView;
+        if (!view.VisualLinesValid || view.VisualLines.Count == 0)
+        {
+            Overview.MoveChange(delta);
+            return;
+        }
+
+        int first = view.VisualLines[0].FirstDocumentLine.LineNumber - 1;
+        int last = view.VisualLines[^1].LastDocumentLine.LineNumber - 1;
+        int visibleActive = Overview.Active >= 0 ? VisibleIndex(Rows[Overview.Active]) : -1;
+        if (visibleActive >= first && visibleActive <= last)
+        {
+            Overview.MoveChange(delta);
+            return;
+        }
+
+        foreach (var line in LeftEditor.Rows.Skip(first))
+        {
+            if (line.IsFold) { Overview.MoveChange(delta, line.FoldStart); return; }
+            if (line.GroupLabel != null) continue;
+            for (int i = 0; i < Rows.Count; i++)
+                if (ReferenceEquals(Rows[i], line)) { Overview.MoveChange(delta, i); return; }
+            break;
+        }
+        Overview.MoveChange(delta);
+    }
     private void OpenSearch(object? sender, RoutedEventArgs e) => OpenSearch(sender == RightSearchButton ? rightSearch : leftSearch);
 
     private void OpenSearch(PaneSearch search)
@@ -282,7 +311,7 @@ public sealed partial class ExchangeComparison
             MoveSearch(search, e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
         else if ((owner?.Shortcut(e, "previous") == true || owner?.Shortcut(e, "next") == true) &&
                  Overview.HasChanges && !Side.IsDropDownOpen && !Section.IsDropDownOpen && !visuals.Any(item => item is TextBox))
-            Overview.MoveGroup(owner?.Shortcut(e, "previous") == true ? -1 : 1);
+            MoveDifference(owner?.Shortcut(e, "previous") == true ? -1 : 1);
         else return;
         e.Handled = true;
     }
