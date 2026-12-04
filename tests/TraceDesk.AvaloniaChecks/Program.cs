@@ -32,6 +32,14 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    Call(owner, "ShowAbout", null, new RoutedEventArgs());
+    var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
+    var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+        .InformationalVersion.Split('+', 2)[0];
+    Check(about.GetVisualDescendants().OfType<SelectableTextBlock>().Any(label => label.Text == $"Версия {version}"),
+        "About shows the application release version");
+    about.Close();
+
     Call(owner, "OpenTour", null, new RoutedEventArgs());
     var tour = owner.OwnedWindows.Single(w => w.Title == "Знакомство с TraceDesk");
     if (!OperatingSystem.IsMacOS())

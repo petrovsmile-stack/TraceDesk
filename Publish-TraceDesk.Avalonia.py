@@ -60,8 +60,7 @@ def publish(args, rid, stage):
     return output, [Path(folder) for folder in restore["packageFolders"]]
 
 
-def add_notices(publish_dir, package_folders, rid, destination):
-    manifest = json.loads((publish_dir / f"{PROJECT}.deps.json").read_text(encoding="utf-8-sig"))
+def add_notices(manifest, package_folders, rid, destination):
     if not manifest["runtimeTarget"]["name"].endswith("/" + rid):
         raise ValueError(f"Unexpected runtime in the publish manifest for {rid}")
     dependencies = manifest["libraries"]
@@ -132,15 +131,16 @@ def add_windows_jq(publish_dir, stage):
     shutil.copyfile(jq, publish_dir / "jq.exe")
 
 
-def add_mac_metadata(contents):
+def add_mac_metadata(contents, version):
     resources = contents / "Resources"
     resources.mkdir(exist_ok=True)
+    numeric_version = version.split("+", 1)[0].split("-", 1)[0]
     with (contents / "Info.plist").open("wb") as file:
         plistlib.dump({
             "CFBundleDisplayName": "TraceDesk", "CFBundleName": "TraceDesk",
             "CFBundleExecutable": PROJECT, "CFBundleIdentifier": "org.tracedesk.TraceDesk",
             "CFBundleIconFile": "TraceDesk.icns", "CFBundlePackageType": "APPL",
-            "CFBundleVersion": "1.0.0", "CFBundleShortVersionString": "1.0.0",
+            "CFBundleVersion": numeric_version, "CFBundleShortVersionString": numeric_version,
             "NSHighResolutionCapable": True,
         }, file)
     ico = (ROOT / "src/TraceDesk.Desktop/TraceDesk.ico").read_bytes()
@@ -181,6 +181,9 @@ def write_zip(bundle, archive_path, executable, licenses):
 
 def build(args, rid, stage):
     published, packages = publish(args, rid, stage)
+    manifest = json.loads((published / f"{PROJECT}.deps.json").read_text(encoding="utf-8-sig"))
+    version, = (component.split("/", 1)[1] for component, details in manifest["libraries"].items()
+                if details["type"] == "project" and component.startswith(f"{PROJECT}/"))
     name = f"TraceDesk-Avalonia-{rid}"
     if rid == "win-x64":
         bundle = stage / name
@@ -196,14 +199,14 @@ def build(args, rid, stage):
         binaries = contents / "MacOS"
         published.rename(binaries)
         (binaries / "jq.exe").unlink(missing_ok=True)
-        add_mac_metadata(contents)
+        add_mac_metadata(contents, version)
         executable = binaries / PROJECT
         licenses = contents / "Resources" / "licenses"
         runtime = binaries / "libcoreclr.dylib"
     if not executable.is_file() or not runtime.is_file():
         raise FileNotFoundError(f"Incomplete self-contained publish for {rid}")
-    add_notices(executable.parent, packages, rid, licenses)
-    archive_path = stage / f"{name}.zip"
+    add_notices(manifest, packages, rid, licenses)
+    archive_path = stage / f"TraceDesk-Avalonia-{version}-{rid}.zip"
     write_zip(bundle, archive_path, executable, licenses)
     return archive_path
 

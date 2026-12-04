@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using System.Reflection;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
@@ -38,6 +39,20 @@ public sealed partial class MainWindow
         ("Сравните или повторите", "Выделите две записи и нажмите D для сравнения. Клавиша R открывает редактор выбранного запроса."),
         ("Проверьте правила", "Брейкпоинты, локальные подмены и скрипты находятся в меню «Инструменты». Начните с локального тестового обмена.")
     ];
+
+    private async void ShowAbout(object? sender, RoutedEventArgs e)
+    {
+        var assembly = typeof(MainWindow).Assembly;
+        string? version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion.Split('+', 2)[0] ?? assembly.GetName().Version?.ToString(3);
+        var name = Label("TraceDesk Avalonia");
+        name.FontSize = 18;
+        await Dialog("О программе", new StackPanel { Width = 300, Spacing = 8, Children =
+        {
+            name,
+            new SelectableTextBlock { Text = $"Версия {version}" }
+        }});
+    }
 
     private async void ShowFullHelp(object? sender, RoutedEventArgs e)
     {

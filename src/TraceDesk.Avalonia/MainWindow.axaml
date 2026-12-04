@@ -68,6 +68,8 @@
         <MenuItem Header="_Справка">
           <MenuItem Header="Справка TraceDesk" local:IconGlyph.MenuIcon="Help" Click="ShowFullHelp" InputGesture="F1" />
           <MenuItem Header="Знакомство с TraceDesk…" local:IconGlyph.MenuIcon="Help" Click="OpenTour" />
+          <Separator />
+          <MenuItem Header="О программе…" local:IconGlyph.MenuIcon="Help" Click="ShowAbout" />
         </MenuItem>
       </Menu>
       <StackPanel Grid.Column="3" x:Name="CaptionButtons" IsVisible="False" Orientation="Horizontal">
