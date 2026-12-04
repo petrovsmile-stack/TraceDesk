@@ -19,8 +19,6 @@ public sealed partial class MainWindow : Window
     private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false, bool AutoScroll = true);
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
     private const string UnknownApplication = "Источник неизвестен";
-    private static readonly Geometry PlayIcon = Geometry.Parse("M7,4.5 L20,12 7,19.5 Z");
-    private static readonly Geometry StopIcon = Geometry.Parse("M6,5.5 H18 V18.5 H6 Z");
     private readonly string directory;
     private readonly TraceSession session;
     private readonly SystemProxyConnection? systemProxy;
@@ -240,6 +238,7 @@ public sealed partial class MainWindow : Window
             await RestoreOwnedSystemProxy();
             await session.StopAsync();
         }
+        else if (systemProxy != null) await ChangeSystemProxy();
         else session.Start(settings.Port);
     });
 
@@ -253,7 +252,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ChangeCapture(Func<Task> action)
     {
-        CaptureButton.IsEnabled = SystemProxyButton.IsEnabled = false;
+        CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = false;
         try
         {
             Feedback.Text = "";
@@ -263,7 +262,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             UpdateCaptureStatus();
-            CaptureButton.IsEnabled = SystemProxyButton.IsEnabled = true;
+            CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = true;
         }
     }
 
@@ -272,11 +271,15 @@ public sealed partial class MainWindow : Window
     private void UpdateCaptureStatus()
     {
         bool running = session.Running;
-        string label = running ? "Остановить захват" : "Начать захват";
+        bool needsRestore = systemProxy?.HasRecovery == true;
+        string label = running ? "Остановить захват" : systemProxy == null ? "Начать захват"
+            : needsRestore ? "Восстановить прокси" : $"Подключить {systemProxy.PlatformName}";
+        CaptureIcon.Kind = running ? "Stop" : systemProxy == null ? "Play" : needsRestore ? "Restore" : "Connect";
         CaptureLabel.Text = label;
-        CaptureIcon.Data = running ? StopIcon : PlayIcon;
+        ToolTip.SetTip(CaptureButton, !running && systemProxy != null && !needsRestore
+            ? $"{label} и начать захват" : label);
         AutomationProperties.SetName(CaptureButton, label);
-        CaptureButton.Classes.Set("primary", !running);
+        CaptureButton.Classes.Set("active", running);
         CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         Listener.Content = Address;
@@ -650,14 +653,6 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
-
-    private async void ShowCaptureHelp(object? sender, RoutedEventArgs e) =>
-        await Dialog("Как начать захват", new TextBlock
-        {
-            Text = (systemProxy == null ? "" : $"Нажмите «Подключить {systemProxy.PlatformName}» для захвата приложений с системным прокси.\n\n")
-                + $"Для ручного подключения нажмите «Начать захват» и укажите {Address} в тестовом клиенте.",
-            TextWrapping = TextWrapping.Wrap, MaxWidth = 420
-        });
 
     private Task<bool> Dialog(string title, Control content, string? action = null, Window? owner = null, Func<bool>? validate = null)
     {

@@ -9,9 +9,27 @@ namespace TraceDesk.Avalonia;
 public sealed partial class MainWindow
 {
     private bool tourOpen;
-    private static readonly (string Title, string Text)[] Guide =
+    private async void SendSampleRequest(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
+    {
+        if (!session.Running) session.Start(settings.Port);
+        ShowSentExchange(await session.SendAsync(new Packet { Url = TraceSession.SampleUrl }));
+    });
+    private (string Title, string Text)[] CaptureGuide =>
     [
-        ("Начните захват", "Нажмите «Начать захват». Задайте адрес прокси в тестовом клиенте или воспользуйтесь кнопкой системного подключения."),
+        ("Как начать захват", systemProxy is { } proxy
+            ? $"Для браузера с системным прокси нажмите «Подключить {proxy.PlatformName}». TraceDesk запустит захват и настроит системный прокси одним действием.\n\n"
+                + $"Если приложение использует свой прокси, откройте меню стрелкой рядом с кнопкой, выберите «Начать захват вручную» и укажите {Address} в приложении."
+            : $"Нажмите «Начать захват» и укажите {Address} в настройках прокси тестового приложения."),
+        ("Как настроить HTTPS", "1. Откройте «Настройки → Сертификат HTTPS…». "
+            + (OperatingSystem.IsWindows()
+                ? "Нажмите «Установить доверие для текущего пользователя». Если клиент использует собственное хранилище, экспортируйте открытый сертификат .crt и доверьте его в клиенте."
+                : "Создайте или разблокируйте сертификат, экспортируйте открытый файл .crt и добавьте его в доверенные сертификаты тестового клиента.")
+            + "\n2. Откройте «Настройки → Список HTTPS-хостов…» и добавьте точное имя тестового хоста без схемы, порта и пути.\n"
+            + "3. Обновите страницу или переподключите клиент. В журнале станут доступны заголовки и тело HTTPS-обмена."),
+    ];
+
+    private static readonly (string Title, string Text)[] JournalGuide =
+    [
         ("Найдите запрос", "Введите часть URL или выберите хост слева. Для нескольких условий откройте «Фильтры» и сохраните набор."),
         ("Откройте детали", "Выберите строку в журнале. В инспекторе доступны заголовки, тело, дерево JSON и Raw. Ctrl+F или ⌘F ищет по текущему тексту."),
         ("Сравните или повторите", "Выделите две записи и нажмите D для сравнения. Клавиша R открывает редактор выбранного запроса."),
@@ -20,14 +38,20 @@ public sealed partial class MainWindow
 
     private async void ShowFullHelp(object? sender, RoutedEventArgs e)
     {
-        var sections = new StackPanel { Width = 480, Spacing = 8 };
-        foreach (var (title, text) in Guide)
+        var sections = new StackPanel { Width = 510, Spacing = 7, Margin = new Thickness(0, 0, 12, 0) };
+        var stop = ("Как остановить захват", "Нажмите «Остановить захват». Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы оставить ручной захват, отключите системный прокси через меню рядом с кнопкой.");
+        foreach (var (title, text) in CaptureGuide.Append(stop).Concat(JournalGuide))
         {
             sections.Children.Add(Label(title));
-            sections.Children.Add(Note(text));
+            var detail = Note(text);
+            detail.Margin = new Thickness(0, 0, 0, 6);
+            sections.Children.Add(detail);
         }
-        sections.Children.Add(Note("Для HTTPS настройте сертификат TraceDesk и добавьте нужный хост в список просмотра HTTPS. Клавиши меняются в настройках."));
-        await Dialog("Справка TraceDesk", sections);
+        await Dialog("Справка TraceDesk", new ScrollViewer
+        {
+            Content = sections, MaxHeight = 510,
+            HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        });
     }
 
     private async void OpenTour(object? sender, RoutedEventArgs e)
@@ -36,6 +60,7 @@ public sealed partial class MainWindow
         tourOpen = true;
         try
         {
+            var guide = CaptureGuide.Concat(JournalGuide).ToArray();
             int step = 0;
             var title = Label("");
             title.FontSize = 17;
@@ -66,7 +91,7 @@ public sealed partial class MainWindow
             previous.Click += (_, _) => { step--; Refresh(); };
             next.Click += (_, _) =>
             {
-                if (step == Guide.Length - 1) tour.Close();
+                if (step == guide.Length - 1) tour.Close();
                 else { step++; Refresh(); }
             };
             Refresh();
@@ -76,12 +101,12 @@ public sealed partial class MainWindow
 
             void Refresh()
             {
-                title.Text = Guide[step].Title;
-                text.Text = Guide[step].Text;
-                position.Text = $"{step + 1} из {Guide.Length}";
+                title.Text = guide[step].Title;
+                text.Text = guide[step].Text;
+                position.Text = $"{step + 1} из {guide.Length}";
                 previous.IsEnabled = step > 0;
-                next.Content = step == Guide.Length - 1 ? "Готово" : "Далее";
-                check.IsVisible = step == Guide.Length - 1;
+                next.Content = step == guide.Length - 1 ? "Готово" : "Далее";
+                check.IsVisible = step == guide.Length - 1;
             }
         }
         finally { tourOpen = false; }

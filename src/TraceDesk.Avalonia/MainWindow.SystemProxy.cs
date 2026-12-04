@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using TraceDesk.Core;
 
@@ -6,7 +7,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private async void ToggleSystemProxy(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
+    private async Task ChangeSystemProxy()
     {
         if (systemProxy == null) return;
         if (systemProxy.HasRecovery)
@@ -32,7 +33,34 @@ public sealed partial class MainWindow
             if (started && !systemProxy.OwnsRecovery) await session.StopAsync();
             throw;
         }
-    });
+    }
+
+    private void OpenCaptureOptions(object? sender, RoutedEventArgs e)
+    {
+        if (systemProxy == null) return;
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        if (session.Running)
+        {
+            string label;
+            string icon;
+            if (systemProxy.ActiveTarget != null)
+                (label, icon) = ($"Отключить {systemProxy.PlatformName}", "Disconnect");
+            else if (systemProxy.HasRecovery)
+                (label, icon) = ("Восстановить прокси", "Restore");
+            else
+                (label, icon) = ($"Подключить {systemProxy.PlatformName}", "Connect");
+            menu.Items.Add(Command(label, () => RunCaptureAction(ChangeSystemProxy), toggle: false, icon: icon));
+        }
+        else
+        {
+            menu.Items.Add(Command("Начать захват вручную", () => RunCaptureAction(() =>
+            {
+                session.Start(settings.Port);
+                return Task.CompletedTask;
+            }), toggle: false, icon: "Play"));
+        }
+        menu.ShowAt(CaptureOptionsButton);
+    }
 
     private async Task<SystemProxyTarget?> SelectProxyTarget(IReadOnlyList<SystemProxyTarget> targets)
     {
@@ -58,14 +86,8 @@ public sealed partial class MainWindow
 
     private void UpdateSystemProxyState()
     {
-        SystemProxyButton.IsVisible = systemProxy != null;
-        if (systemProxy == null) return;
-        var active = systemProxy.ActiveTarget;
-        string label = active != null ? $"Отключить {systemProxy.PlatformName}"
-            : systemProxy.HasRecovery ? "Восстановить прокси"
-            : $"Подключить {systemProxy.PlatformName}";
-        SystemProxyButton.Content = label;
-        ToolTip.SetTip(SystemProxyButton, active != null ? $"{label} · {active.Name}" : label);
-        if (session.Running && active != null) CaptureState.Text = $"Захват включён · {systemProxy.PlatformName}";
+        CaptureOptionsButton.IsVisible = CaptureOptionsDivider.IsVisible = systemProxy != null;
+        if (session.Running && systemProxy?.ActiveTarget != null)
+            CaptureState.Text = $"Захват включён · {systemProxy.PlatformName}";
     }
 }
