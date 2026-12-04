@@ -42,6 +42,7 @@ public sealed partial class PacketInspector : UserControl
             if (e.Source != Tabs) return;
             RefreshSelectedBody();
             RefreshTree();
+            RefreshTimings();
             RefreshRaw();
             RefreshSocket();
             RenderImage();
@@ -68,6 +69,7 @@ public sealed partial class PacketInspector : UserControl
         {
             Tabs.Items.Remove(ParametersTab);
             QueryTab.IsVisible = true;
+            TimingTab.IsVisible = true;
             SetupJsonQueries();
             Tabs.SelectedIndex = 1;
         }
@@ -90,6 +92,7 @@ public sealed partial class PacketInspector : UserControl
         jsonContentType = exchange != null && HttpInspectorData.ContentType(response ? exchange.Response : exchange.Request)
             .Contains("json", StringComparison.OrdinalIgnoreCase);
         UpdatePreviews(exchange);
+        RefreshTimings();
         ResetJsonQueries(exchange);
         UpdateHeading();
         if (exchange is null)
@@ -219,7 +222,7 @@ public sealed partial class PacketInspector : UserControl
 
     private void UpdateHeading()
     {
-        int extra = (QueryTab.IsVisible ? 60 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
+        int extra = (QueryTab.IsVisible ? 60 : 0) + (TimingTab.IsVisible ? 75 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
         Caption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
         TransformButton.IsVisible = (jsonBody.HasValue || bodyPending && jsonContentType) && Bounds.Width >= (response ? 206 : 278) + extra;
     }

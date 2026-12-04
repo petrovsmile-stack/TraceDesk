@@ -320,11 +320,16 @@ public sealed class RuleEngine
             }
         }
         token.ThrowIfCancellationRequested();
+        var clock = request.Clock;
+
         Packet prepared = await ScriptRunner.RunAsync(script, request, "Request", note, token,
             line => ScriptConsole?.Invoke(script!.Id, line)).ConfigureAwait(false);
+        clock?.Switch(TimingStage.Proxy);
         var breakpoint = rules.BreakpointsEnabled ? rules.Breakpoints.FirstOrDefault(r =>
             r.Matches(prepared, new Uri(prepared.Url)) && r.Stage is "Both" or "Request") : null;
+        if (breakpoint != null) clock?.Switch(TimingStage.RequestPause);
         prepared = await PauseAsync(breakpoint, "Request", prepared, prepared, note, token).ConfigureAwait(false);
+        clock?.Switch(TimingStage.Proxy);
         request.Method = prepared.Method;
         request.Url = prepared.Url;
         request.Headers = prepared.Headers;
@@ -343,6 +348,7 @@ public sealed class RuleEngine
         if (map is null) response = await forward(request, token).ConfigureAwait(false);
         else
         {
+            clock?.Switch(TimingStage.Map);
             note("Локальная подмена: " + map.Name);
             try
             {
@@ -357,8 +363,10 @@ public sealed class RuleEngine
                 response = new Packet { Status = 502, Text = error, Headers = [new("Content-Type", "text/plain; charset=utf-8")] };
             }
         }
+        clock?.Switch(TimingStage.Proxy);
         response = await ScriptRunner.RunAsync(script, response, "Response", note, token,
             line => ScriptConsole?.Invoke(script!.Id, line), request).ConfigureAwait(false);
+        clock?.Switch(responseBreak != null ? TimingStage.ResponsePause : TimingStage.Proxy);
         return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
     }
 

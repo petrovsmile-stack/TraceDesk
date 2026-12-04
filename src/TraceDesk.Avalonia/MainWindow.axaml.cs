@@ -16,7 +16,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow : Window
 {
-    private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false, bool AutoScroll = true);
+    private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false, bool AutoScroll = true, TimingMode Timings = TimingMode.Basic);
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
     private const string UnknownApplication = "Источник неизвестен";
     private readonly string directory;
@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
             });
         session.JournalWriteFailed += OnJournalError;
         LoadPreferences();
+        session.Timings = Enum.IsDefined(settings.Timings) ? settings.Timings : TimingMode.Basic;
 
         ThemeMenu.ItemsSource = App.Themes.Select(theme =>
         {

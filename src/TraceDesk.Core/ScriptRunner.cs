@@ -71,6 +71,7 @@ internal static class ScriptRunner
         bool proxyman = rule.Format == ScriptRule.ProxymanFormat;
         var code = proxyman ? rule.ProxymanCode : stage == "Request" ? rule.RequestCode : rule.ResponseCode;
         if (string.IsNullOrWhiteSpace(code)) return original;
+        (request ?? original).Clock?.Switch(stage == "Request" ? TimingStage.RequestScript : TimingStage.ResponseScript);
         token.ThrowIfCancellationRequested();
         try
         {

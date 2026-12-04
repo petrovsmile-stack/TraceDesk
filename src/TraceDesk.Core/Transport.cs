@@ -37,6 +37,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, string?, Action<long>> beginTunnel)
         : this(certificates, inspectHost, handle, beginTunnel, new SocketsHttpHandler
         {
+            ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(20), PooledConnectionLifetime = TimeSpan.FromMinutes(5)
@@ -320,12 +321,17 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         if (outbound.Content is not null) outbound.Content.Headers.ContentLength = request.Body.LongLength;
 
         HttpResponseMessage received;
+        var clock = request.Clock;
+        clock?.Switch(TimingStage.Headers);
+        clock?.Diagnostics?.SetActive(clock);
         try
         {
             received = await upstream.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         }
         finally
         {
+            clock?.Diagnostics?.SetActive(null);
+            clock?.Switch(TimingStage.Proxy);
             // HttpClient may add negotiated Accept-Encoding; capture after its handlers run.
             var sent = Flatten(outbound.Headers.NonValidated).ToList();
             if (outbound.Content is not null) sent.AddRange(Flatten(outbound.Content.Headers.NonValidated));
@@ -333,6 +339,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         }
         using var response = received;
         var normalized = Flatten(response.Headers.NonValidated).Concat(Flatten(response.Content.Headers.NonValidated)).ToList();
+        clock?.Switch(TimingStage.Body);
         using var content = await response.Content.ReadAsStreamAsync(token);
         var packet = new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
             StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized) };

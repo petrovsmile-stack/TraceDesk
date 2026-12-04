@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using TraceDesk.Core;
 
+if (args.Contains("--benchmark-timings")) { await TimingBenchmark.Run(args.Contains("--forward-only"), args.Contains("--tls")); return; }
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
 if (args.Contains("--verify-https")) { await TransportChecks.RunAsync(); return; }
 if (args.Contains("--verify-system-proxy")) { SystemProxyChecks.Run(); return; }

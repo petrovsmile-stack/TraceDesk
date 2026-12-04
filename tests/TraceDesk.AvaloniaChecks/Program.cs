@@ -28,6 +28,29 @@ try
         t.Text?.Contains("127.0.0.1:18123") == true && t.Text.Contains("Порт прослушивания")),
         "guide shows the configured port and where to change it");
     tour.Close();
+    var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var timingTab = responseInspector.FindControl<TabItem>("TimingTab")!;
+    Check(timingTab.IsVisible && !owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<TabItem>("TimingTab")!.IsVisible,
+        "timings tab belongs to the response inspector");
+    Check(Field<TraceSession>(owner, "session").Timings == TimingMode.Basic, "existing preferences default to basic timings");
+    responseInspector.FindControl<TabControl>("Tabs")!.SelectedItem = timingTab;
+    responseInspector.Show(new Exchange { Request = new() { Url = "http://localhost/" }, Response = new(),
+        Timings = new([new(TimingStage.Headers, 1600)], true, new(null, null, null, true)) });
+    Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.OfType<TextBlock>()
+        .Any(t => t.Text?.Contains("использовано открытое") == true), "warm connection is identified");
+    responseInspector.Show(null);
+    Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.Count == 0, "selection clears timings");
+    foreach (var mode in new[] { TimingMode.Diagnostic, TimingMode.Off, TimingMode.Basic })
+    {
+        Call(owner, "EditGeneralSettings", null, new RoutedEventArgs());
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
+        dialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = (int)mode;
+        dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => Field<TraceSession>(owner, "session").Timings == mode);
+        using var preferences = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "window.json")));
+        Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
+    }
     CheckHostUpdates(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);

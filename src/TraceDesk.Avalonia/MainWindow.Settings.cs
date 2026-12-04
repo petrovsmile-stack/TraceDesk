@@ -435,6 +435,11 @@ public sealed partial class MainWindow
     private async void EditGeneralSettings(object? sender, RoutedEventArgs e)
     {
         var port = Number(settings.Port, 65535);
+        var timing = new ComboBox
+        {
+            ItemsSource = new[] { "Выключены", "Базовые", "Диагностика соединений (DNS, TCP, TLS)" },
+            SelectedIndex = (int)session.Timings
+        };
         var limits = session.JournalLimits;
         var requests = Number(limits.Requests, int.MaxValue);
         var megabytes = Number(limits.Megabytes, int.MaxValue);
@@ -455,7 +460,7 @@ public sealed partial class MainWindow
         var pane = new StackPanel { Width = 430, Spacing = 6, Children =
         {
             Field("Порт прослушивания", port), Field("Лимит запросов", requests), Field("Размер журнала, МБ", megabytes),
-            Note("Папка ресурсов"), resource, browse
+            Field("Тайминги новых запросов", timing), Note("Папка ресурсов"), resource, browse
         }};
         if (!await Dialog("Общие настройки", pane, "Сохранить", validate: () =>
         {
@@ -470,7 +475,8 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(resource, ex.Message, "Error"); return false; }
         })) return;
-        settings = settings with { Port = (int)port.Value!.Value };
+        session.Timings = (TimingMode)timing.SelectedIndex;
+        settings = settings with { Port = (int)port.Value!.Value, Timings = session.Timings };
         SavePreferences();
         RefreshJournal();
         UpdateCounts();

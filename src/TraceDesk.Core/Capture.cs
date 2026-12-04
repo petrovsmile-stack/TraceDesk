@@ -7,6 +7,7 @@ public sealed record IncomingHttpRequest(string Head, byte[] Body, long Length, 
 
 public sealed class Packet
 {
+    internal TimingRecorder? Clock { get; set; }
     public string Method { get; set; } = "GET";
     public string Url { get; set; } = "";
     public string HttpVersion { get; set; } = "HTTP/1.1";
@@ -101,6 +102,7 @@ public sealed class Exchange
     public long? ParentId { get; init; }
     public DateTimeOffset Started { get; init; }
     public long DurationMs { get; init; }
+    public ExchangeTimings? Timings { get; init; }
     public long RequestBytes { get; init; }
     public long ResponseBytes { get; init; }
     public Packet Request { get; init; } = new();

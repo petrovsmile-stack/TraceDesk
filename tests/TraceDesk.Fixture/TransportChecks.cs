@@ -146,6 +146,7 @@ internal static class TransportChecks
             },
             SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = Trust(originCA.Root) }
         };
+        using var diagnostics = new ConnectionDiagnostics();
         ProxyTransport? proxy = null;
         using var clientProcess = System.Diagnostics.Process.GetCurrentProcess();
         void CheckSource(string? name) => Check(!OperatingSystem.IsWindows() || name == clientProcess.ProcessName, "local client process");
@@ -156,7 +157,11 @@ internal static class TransportChecks
                 Interlocked.Increment(ref captured);
                 CheckSource(packet.ClientApplication);
                 if (packet.Url == "http://fixture.test/chunk") return new Packet { Status = 200, Body = packet.Body };
-                return await proxy!.ForwardAsync(packet, ct);
+                packet.Clock = new(diagnostics);
+                var result = await proxy!.ForwardAsync(packet, ct);
+                Check(packet.Clock.Finish().Connection is { TlsUs: > 0, TcpUs: not null },
+                    "TLS and TCP timings of the local test origin");
+                return result;
             }, (host, port, application) => _ =>
             {
                 CheckSource(application);
@@ -315,7 +320,7 @@ internal static class TransportChecks
         }
     }
 
-    private static X509ChainPolicy Trust(X509Certificate2 root)
+    internal static X509ChainPolicy Trust(X509Certificate2 root)
     {
         var policy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
         policy.CustomTrustStore.Add(root);

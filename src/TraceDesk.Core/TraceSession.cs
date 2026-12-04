@@ -38,6 +38,23 @@ public sealed class TraceSession : IAsyncDisposable
     private CancellationTokenSource? lifetime;
     public bool Running => lifetime is { IsCancellationRequested: false };
     public int Port => transport.Port;
+    private sealed record TimingSettings(TimingMode Mode, ConnectionDiagnostics? Diagnostics);
+    private volatile TimingSettings timingSettings = new(TimingMode.Basic, null);
+    public TimingMode Timings
+    {
+        get => timingSettings.Mode;
+        set
+        {
+            if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+            lock (gate)
+            {
+                var old = timingSettings;
+                if (old.Mode == value) return;
+                timingSettings = new(value, value == TimingMode.Diagnostic ? new ConnectionDiagnostics() : null);
+                old.Diagnostics?.Dispose();
+            }
+        }
+    }
     public HashSet<string> InspectHosts { get { lock (gate) return new(hosts, hosts.Comparer); } }
     public RuleEngine Rules { get; }
     public Certificates Certificates { get; }
@@ -206,6 +223,8 @@ public sealed class TraceSession : IAsyncDisposable
         try
         {
             bool capture=IncludeInJournal?.Invoke(new Uri(request.Url).Host)!=false;
+            var timing = timingSettings;
+            if (capture && timing.Mode != TimingMode.Off) request.Clock = new(timing.Diagnostics);
             request.StreamAllowed = !capture;
             response=capture ? await Rules.ProcessAsync(request,ForwardAsync,notes.Add,token).ConfigureAwait(false)
                 : await ForwardAsync(request,token).ConfigureAwait(false);
@@ -273,6 +292,7 @@ public sealed class TraceSession : IAsyncDisposable
     private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
         long? requestBytes = null, long? responseBytes = null)
     {
+        var timings = request.Clock?.Finish();
         var saved = request.Copy(BodyLimit);
         var incoming = request.Incoming;
         if (incoming != null)
@@ -280,6 +300,7 @@ public sealed class TraceSession : IAsyncDisposable
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).SequenceEqual(saved.Body) ? saved.Body :
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).ToArray() };
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
+            Timings = timings,
             ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
@@ -507,6 +528,7 @@ public sealed class TraceSession : IAsyncDisposable
     {
         await StopAsync().ConfigureAwait(false);
         await transport.DisposeAsync().ConfigureAwait(false);
+        Timings = TimingMode.Off;
         Certificates.Dispose();
         writes.Writer.TryComplete();
         await writer.ConfigureAwait(false);

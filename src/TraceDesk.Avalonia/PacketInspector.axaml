@@ -43,6 +43,9 @@
           <TextBlock x:Name="ImageInfo" Grid.Row="1" Classes="muted" TextWrapping="Wrap" Margin="8" />
         </Grid>
       </TabItem>
+      <TabItem x:Name="TimingTab" Header="Тайминги" IsVisible="False">
+        <ScrollViewer><StackPanel x:Name="TimingRows" Margin="10,8" Spacing="5" /></ScrollViewer>
+      </TabItem>
     </TabControl>
     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"
                 HorizontalAlignment="Right" VerticalAlignment="Top">
