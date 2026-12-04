@@ -75,6 +75,7 @@ try
     }
     CheckAppearanceMenu(owner);
     CheckHostUpdates(owner);
+    CheckRawInspectors(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
@@ -328,6 +329,39 @@ static void CheckEvictedPair(MainWindow owner)
         Console.WriteLine("PASS unselected body is released after eviction");
     }
     finally { compare.Stop(); }
+}
+
+static void CheckRawInspectors(MainWindow owner)
+{
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    journal.SelectedItem = journal.ItemsSource.Cast<Exchange>().First();
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper");
+    journal.SelectedItem = null;
+}
+
+static void CheckRawBackground(MainWindow owner, PacketInspector inspector, string theme)
+{
+    var app = (App)Application.Current!;
+    app.ApplyTheme(theme);
+    inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("RawTab");
+    var raw = inspector.FindControl<TextBox>("Raw")!;
+    Wait(() => raw.Bounds.Width > 0 && raw.IsEffectivelyVisible);
+    var border = raw.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+    var surface = ((Avalonia.Media.ISolidColorBrush)app.Resources["Surface"]!).Color;
+    bool MatchesSurface() => border.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == surface;
+
+    owner.MouseMove(raw.TranslatePoint(new Rect(raw.Bounds.Size).Center, owner)!.Value);
+    Wait(() => raw.IsPointerOver);
+    Check(MatchesSurface(), $"Raw hover uses inspector surface ({theme})");
+    owner.Activate();
+    Check(raw.Focus(), $"Raw receives keyboard focus ({theme})");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    owner.MouseMove(journal.TranslatePoint(new Point(10, 10), owner)!.Value);
+    Wait(() => !raw.IsPointerOver);
+    Check(raw.IsFocused, $"Raw retains keyboard focus ({theme})");
+    Check(MatchesSurface() && border.BorderThickness.Top > 0 && border.BorderBrush != null,
+        $"Raw focus keeps inspector surface and focus border ({theme})");
 }
 
 static void CheckSearchIndex()
