@@ -56,6 +56,24 @@
     <Setter Property="Padding" Value="9,3,2,3" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
+  <Style Selector="ToggleButton.quickFilter">
+    <Setter Property="MinWidth" Value="38" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="9,2" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ToggleButton.quickFilter:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+  </Style>
+  <Style Selector="ToggleButton.quickFilter:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
   <Style Selector="ComboBox:pointerover /template/ Border#Background">
     <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
     <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />

@@ -127,9 +127,9 @@
                     Background="{DynamicResource Line}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
       <Grid Grid.Column="2" RowDefinitions="Auto,*">
-        <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+        <Border Background="{DynamicResource Surface}">
           <Grid RowDefinitions="Auto,Auto">
-            <Grid Margin="8,3" MinHeight="36" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+            <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="8,0" Height="29" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
               <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                 <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
                         BorderThickness="1" CornerRadius="5">
@@ -154,7 +154,7 @@
                   <local:IconGlyph Kind="Clear" />
                 </Button>
               </StackPanel>
-              <Grid Grid.Column="1">
+              <Grid Grid.Column="1" Height="25" VerticalAlignment="Center">
                 <TextBox x:Name="UrlSearch" Classes="input journalSearch urlSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL" Padding="28,0,53,0"
                          VerticalContentAlignment="Center"
                          AutomationProperties.Name="Поиск по URL" TextChanged="UrlSearchChanged" />
@@ -176,7 +176,7 @@
                         ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
                   <StackPanel Orientation="Horizontal" Spacing="5">
                     <local:IconGlyph Kind="Filter" />
-                    <TextBlock x:Name="FilterLabel" Text="Фильтры…" />
+                    <TextBlock x:Name="FilterLabel" Text="Фильтры…" VerticalAlignment="Center" />
                   </StackPanel>
                 </Button>
                 <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
@@ -196,6 +196,7 @@
                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
               <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="4" />
             </ScrollViewer>
+            <Border Grid.RowSpan="2" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource Line}" IsHitTestVisible="False" />
           </Grid>
         </Border>
 

@@ -384,13 +384,15 @@ public sealed partial class MainWindow : Window
         return previous == 0 || next == 0;
     }
 
-    private Func<Exchange, bool> CreateFilter()
+    private Func<Exchange, bool> CreateFilter(JournalFilterSet? draft = null)
     {
         var hostNames = new HashSet<string>(hosts, hosts.Comparer);
         var paths = selectedPaths.ToArray();
         var apps = new HashSet<string>(applications, applications.Comparer);
-        var groups = filterGroups;
-        int method = selectedMethod, status = selectedStatus;
+        var groups = draft?.Groups ?? filterGroups;
+        int method = draft?.Method ?? selectedMethod;
+        var statuses = draft?.ReadStatuses() ?? selectedStatuses;
+        var protocols = draft == null ? selectedProtocols : draft.Protocols ?? [];
         string search = UrlSearch.Text?.Trim() ?? "";
         return item =>
         {
@@ -402,7 +404,8 @@ public sealed partial class MainWindow : Window
                     (apps.Count == 0 || apps.Contains(item.ClientApplication ?? UnknownApplication)) &&
                     (method == 0 || FilterMethods[method] == item.Request.Method ||
                         FilterMethods[method] == "WSS" && item.Socket != null) &&
-                    (status == 0 || status == item.StatusClass) &&
+                    (protocols.Length == 0 || protocols.Contains(ProtocolOf(item))) &&
+                    (statuses.Length == 0 || statuses.Contains(item.StatusClass)) &&
                     (search.Length == 0 || item.UrlContains(search)) &&
                     groups.All(group => group.Matches(item));
             }

@@ -87,6 +87,12 @@ try
     var address = owner.FindControl<Button>("Listener")!.GetVisualDescendants().OfType<TextBlock>().Single();
     var indicator = owner.FindControl<Avalonia.Controls.Shapes.Ellipse>("CaptureLight")!;
     double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value.Y;
+    var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
+    var toolbarActions = toolbar.GetVisualDescendants().OfType<Control>()
+        .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel")).ToArray();
+    Check(toolbar.Bounds.Height == 29 && toolbarActions.Length > 6 && toolbarActions.All(c =>
+        c.Bounds.Height > 0 && c.Bounds.Height <= 29 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
+        "journal toolbar is 29 pixels high and centers its labels, search field and actions");
     Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
         && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
         "capture indicator, status and proxy address align on the same line");
@@ -96,6 +102,7 @@ try
     CheckComparison(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
+    CheckJournalFilterEditor(owner);
     CheckProxymanImport(owner, directory.FullName);
 }
 finally
@@ -104,6 +111,80 @@ finally
     Wait(() => !owner.IsVisible);
     directory.Delete(true);
 }
+
+static void CheckJournalFilterEditor(MainWindow owner)
+{
+    Window Open()
+    {
+        Call(owner, "EditAdvancedFilters", null, new RoutedEventArgs());
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала");
+        Wait(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(b => AutomationProperties.GetName(b) == "Значение условия"));
+        return dialog;
+    }
+    static void Press(Window window, string label)
+    {
+        Button? button = null;
+        Wait(() => (button = window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => Equals(b.Content, label)))?.IsEffectivelyVisible == true);
+        button!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    static TextBox[] Values(Window w) => w.GetVisualDescendants().OfType<TextBox>().Where(b => AutomationProperties.GetName(b) == "Значение условия").ToArray();
+    static bool HasText(Window w, string text) => w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains(text) == true);
+    static Avalonia.Controls.Primitives.ToggleButton Chip(Window w, string label) =>
+        w.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => AutomationProperties.GetName(b) == label);
+    var session = Field<TraceSession>(owner, "session");
+    var samples = new[] { ("https", "alpha", 404), ("https", "beta", 503), ("https", "alpha", 200),
+        ("http", "beta", 400), ("ws", "alpha", 403), ("wss", "beta", 502) };
+    session.Import(samples.Select(s => new JournalImport.Entry(new Packet { Method = "POST", Url = $"{s.Item1}://filter-preview.test/{s.Item2}" },
+        new Packet { Status = s.Item3 }, DateTimeOffset.Now, 1)).ToArray());
+    Call(owner, "RefreshJournal");
+    var dialog = Open();
+    Values(dialog).Single().Text = "/alpha";
+    Press(dialog, "Добавить условие");
+    Values(dialog)[1].Text = "/beta";
+    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса").SelectedItem = "POST";
+    Press(dialog, "Добавить группу условий");
+    Values(dialog)[2].Text = "filter-preview.test";
+    Wait(() => HasText(dialog, "POST И (URL содержит «/alpha» ИЛИ URL содержит «/beta») И URL содержит «filter-preview.test»"));
+    Chip(dialog, "4xx").IsChecked = true;
+    Chip(dialog, "5xx").IsChecked = true;
+    Chip(dialog, "WS").IsChecked = true;
+    Press(dialog, "Проверить");
+    Wait(() => HasText(dialog, "Совпадений: 2 из"));
+    Chip(dialog, "HTTPS").IsChecked = true;
+    Press(dialog, "Проверить");
+    Wait(() => HasText(dialog, "Совпадений: 4 из"));
+    Chip(dialog, "WS").IsChecked = false;
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    int before = journal.ItemsSource.Cast<Exchange>().Count();
+    Press(dialog, "Проверить");
+    Wait(() => HasText(dialog, "Совпадений: 2 из"));
+    Check(before > 2 && before == journal.ItemsSource.Cast<Exchange>().Count(), "filter preview uses draft groups without changing the journal");
+    var expander = dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true);
+    expander.IsExpanded = true;
+    Press(dialog, "Сохранить как новый набор…");
+    var naming = dialog.OwnedWindows.Single();
+    Wait(() => naming.GetVisualDescendants().OfType<TextBox>().Any());
+    naming.GetVisualDescendants().OfType<TextBox>().Single().Text = "API";
+    Press(naming, "Сохранить");
+    Wait(() => HasText(dialog, "Набор «API» сохранён"));
+    Press(dialog, "Отмена");
+    dialog = Open();
+    Check(Values(dialog).Single().Text is null or "", "cancel discards filter edits");
+    dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true).IsExpanded = true;
+    Wait(() => dialog.GetVisualDescendants().OfType<ComboBox>().Any(b => AutomationProperties.GetName(b) == "Загрузить сохранённый набор" && b.IsEffectivelyVisible));
+    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Загрузить сохранённый набор").SelectedItem = "API";
+    Check(Chip(dialog, "HTTPS").IsChecked == true && Chip(dialog, "4xx").IsChecked == true && Chip(dialog, "5xx").IsChecked == true &&
+        Chip(dialog, "WS").IsChecked == false, "quick filter chips survive saving and loading a preset");
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
+    Check(journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Url.StartsWith("https://filter-preview.test/") && e.Response.Status is 404 or 503),
+        "saved filter applies the same rows as the preview");
+    dialog = Open();
+    Press(dialog, "Сбросить фильтр");
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before);
+}
+
 
 static void CheckCertificatePrompt(MainWindow owner)
 {
