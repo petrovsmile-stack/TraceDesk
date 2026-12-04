@@ -76,6 +76,7 @@ try
     CheckAppearanceMenu(owner);
     CheckHostUpdates(owner);
     CheckRawInspectors(owner);
+    CheckDurationEditor(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
@@ -373,6 +374,46 @@ static void CheckSearchIndex()
     try { DiffSearchResults.Find(rows, false, false, "a", new CancellationToken(true)); }
     catch (OperationCanceledException) { Console.WriteLine("PASS canceled search"); return; }
     throw new Exception("Search ignored cancellation");
+}
+
+static void CheckDurationEditor(MainWindow owner)
+{
+    (Window Dialog, DurationPaletteEditor Editor) Open()
+    {
+        Call(owner, "EditDurationSettings", null, new RoutedEventArgs());
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Цвета длительности");
+        return (dialog, dialog.GetVisualDescendants().OfType<DurationPaletteEditor>().Single());
+    }
+    static void Press(Window window, string label) =>
+        window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var (dialog, editor) = Open();
+    var picker = editor.GetVisualDescendants().OfType<Button>().First(b => b.Flyout is Flyout);
+    var palette = (Flyout)picker.Flyout!;
+    palette.ShowAt(picker);
+    var blue = ((Panel)palette.Content!).Children.OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Синий");
+    blue.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var draft = editor.Read()!;
+    var sample = editor.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Classes.Contains("durationBadge"));
+    Check(draft.Intervals[0].Color == "#5488D4" && sample.Background is Avalonia.Media.ISolidColorBrush brush
+        && brush.Color == Avalonia.Media.Color.Parse("#5488D4"), "palette selection updates interval and journal preview");
+    var limit = editor.GetVisualDescendants().OfType<TextBox>().First(b => AutomationProperties.GetName(b) == "Верхняя граница, мс");
+    limit.Text = "0";
+    Press(dialog, "Сохранить");
+    Check(dialog.IsVisible && editor.Read() == null, "invalid duration threshold keeps the editor open");
+    limit.Text = "75";
+    Press(dialog, "Сохранить");
+    Wait(() => !dialog.IsVisible);
+    (dialog, editor) = Open();
+    Check(editor.Read()!.Intervals[0] == new JournalDurationPalette.Interval(75, "#5488D4"), "saved duration settings reopen");
+    Press(dialog, "+ Интервал");
+    Check(editor.Read()!.Intervals.Length == draft.Intervals.Length + 1, "new interval follows the last threshold");
+    Press(dialog, "По умолчанию");
+    Check(editor.Read()!.Intervals.SequenceEqual(JournalDurationPalette.Defaults.Intervals), "restore duration defaults in draft");
+    Press(dialog, "Отмена");
+    (dialog, editor) = Open();
+    Check(editor.Read()!.Intervals[0].BelowMs == 75, "cancel preserves saved duration settings");
+    Press(dialog, "Отмена");
 }
 
 static T Field<T>(object target, string name) =>

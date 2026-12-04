@@ -377,34 +377,11 @@ public sealed partial class MainWindow
 
     private async void EditDurationSettings(object? sender, RoutedEventArgs e)
     {
-        var settings = journalConfig.Duration;
-        var intervals = new HeaderEditor(settings.Intervals.Select(item => new Header(item.BelowMs.ToString(), item.Color)), "интервала");
-        var overflow = Input(settings.Overflow);
-        var timeout = Input(settings.Timeout);
-        var message = Note("Введите границы в миллисекундах по возрастанию и цвета в формате #RRGGBB.");
-        var pane = new StackPanel { Width = 460, Spacing = 6, Children =
-        {
-            message, new Border { Height = 245, Child = intervals },
-            Field("Все остальные значения", overflow), Field("Таймаут 408 / 504", timeout),
-            Button("По умолчанию", () =>
-            {
-                var defaults = JournalDurationPalette.Defaults;
-                intervals.Reset(defaults.Intervals.Select(item => new Header(item.BelowMs.ToString(), item.Color)));
-                overflow.Text = defaults.Overflow; timeout.Text = defaults.Timeout;
-            })
-        }};
-        if (!await Dialog("Цвета длительности", pane, "Сохранить", validate: () =>
-        {
-            try
-            {
-                settings = new(intervals.Read().Select(row => new JournalDurationPalette.Interval(long.Parse(row.Name), row.Value.Trim())).ToArray(),
-                    overflow.Text?.Trim() ?? "", timeout.Text?.Trim() ?? "");
-                JournalFormat.DurationPalette = new(settings);
-                return true;
-            }
-            catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
-            { Message(message, ex.Message, "Error"); return false; }
-        })) return;
+        var editor = new DurationPaletteEditor(journalConfig.Duration);
+        JournalDurationPalette.Settings? settings = null;
+        if (!await Dialog("Цвета длительности", editor, "Сохранить", validate: () => (settings = editor.Read()) != null)
+            || settings == null) return;
+        JournalFormat.DurationPalette = new(settings);
         journalConfig = journalConfig with { Duration = settings };
         SaveJournalConfiguration();
         ApplyFilters();

@@ -278,11 +278,10 @@
                 <DataGridTemplateColumn Header="◷" SortMemberPath="DurationMs" Width="90" MinWidth="70">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
-                      <StackPanel Orientation="Horizontal" Margin="6,0" ToolTip.Tip="{Binding DurationMs, StringFormat='{}{0} мс'}">
-                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
-                                 Fill="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}" />
-                        <TextBlock Text="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}" />
-                      </StackPanel>
+                      <ContentControl Classes="durationBadge" Margin="5,0"
+                                      Background="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}"
+                                      Content="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}"
+                                      ToolTip.Tip="{Binding DurationMs, StringFormat='{}{0} мс'}" />
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

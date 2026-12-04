@@ -4,6 +4,28 @@
   <Style Selector="DataGrid.compactJournal DataGridRow">
     <Setter Property="MinHeight" Value="0" />
   </Style>
+  <Style Selector="Border.journalBadge">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Padding" Value="7,0" />
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
+  <Style Selector="ContentControl.durationBadge">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Panel>
+          <Border CornerRadius="12" Background="{TemplateBinding Background}" Opacity="0.14" />
+          <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0">
+            <Ellipse Width="6" Height="6" Fill="{TemplateBinding Background}" VerticalAlignment="Center" />
+            <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource Ink}"
+                       FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" Margin="0" />
+          </StackPanel>
+        </Panel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style Selector="DataGrid.compactJournal DataGridCell">
     <Setter Property="MinHeight" Value="0" />
   </Style>

@@ -9,8 +9,8 @@ internal sealed class JournalDurationPalette
     internal sealed record Interval(long BelowMs, string Color);
     internal sealed record Settings(Interval[] Intervals, string Overflow, string Timeout);
     internal static Settings Defaults => new([
-        new(80, "#58BFF3"), new(150, "#A8DF81"), new(300, "#39A766"), new(1000, "#F59A35"), new(2000, "#EA5056")
-        ], "#901D46", "#9099A4");
+        new(80, "#52B8AF"), new(150, "#6BC38D"), new(300, "#A5BA6A"), new(1000, "#E4AF58"), new(2000, "#DE875B")
+        ], "#D66972", "#9099A4");
     private readonly (long BelowMs, IBrush Color)[] intervals;
     private readonly IBrush overflow, timeout;
 
