@@ -130,6 +130,17 @@ public sealed partial class App : Application
         Resources["MenuFlyoutItemForegroundPointerOver"] = Resources["Ink"];
         Resources["MenuFlyoutItemKeyboardAcceleratorTextForeground"] = Resources["Muted"];
         Resources["MenuFlyoutSubItemChevron"] = Resources["Muted"];
+        Resources["ExpanderHeaderBackground"] = Resources["SurfaceAlt"];
+        Resources["ExpanderHeaderBackgroundPointerOver"] = Resources["Hover"];
+        Resources["ExpanderHeaderBackgroundPressed"] = Resources["Selection"];
+        Resources["ExpanderHeaderForeground"] = Resources["Ink"];
+        Resources["ExpanderHeaderForegroundPointerOver"] = Resources["Ink"];
+        Resources["ExpanderHeaderForegroundPressed"] = Resources["SelectionInk"];
+        Resources["ExpanderHeaderBorderBrush"] = Resources["Line"];
+        Resources["ExpanderHeaderBorderBrushPointerOver"] = Resources["InputLine"];
+        Resources["ExpanderHeaderBorderBrushPressed"] = Resources["InputLine"];
+        Resources["ExpanderContentBackground"] = Resources["Surface"];
+        Resources["ExpanderContentBorderBrush"] = Resources["Line"];
         Resources["ComboBoxDropDownBackground"] = Resources["SurfaceAlt"];
         Resources["ComboBoxDropDownBorderBrush"] = Resources["Line"];
         Resources["ComboBoxItemBackgroundPointerOver"] = Resources["Hover"];

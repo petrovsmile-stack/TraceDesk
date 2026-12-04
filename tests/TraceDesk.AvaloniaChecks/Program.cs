@@ -194,6 +194,15 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(before > 2 && before == journal.ItemsSource.Cast<Exchange>().Count(), "filter preview uses draft groups without changing the journal");
     var expander = dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true);
     expander.IsExpanded = true;
+    var app = (App)Application.Current!;
+    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        var header = expander.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First();
+        Wait(() => Equals(header.Background, app.Resources["SurfaceAlt"]) &&
+            expander.GetVisualDescendants().OfType<Border>().Any(b => b.TemplatedParent == expander && Equals(b.Background, app.Resources["Surface"])));
+        Check(Equals(header.Foreground, app.Resources["Ink"]), $"saved filter presets use the active palette ({theme})");
+    }
     Press(dialog, "Сохранить как новый набор…");
     var naming = dialog.OwnedWindows.Single();
     Wait(() => naming.GetVisualDescendants().OfType<TextBox>().Any());
