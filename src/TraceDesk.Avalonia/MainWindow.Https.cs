@@ -11,13 +11,6 @@ public sealed partial class MainWindow
 {
     private static readonly FilePickerFileType CertificateFile = new("Сертификат X.509") { Patterns = ["*.crt"] };
 
-    private void UpdateHttpsState()
-    {
-        int hosts = session.InspectHosts.Count;
-        HttpsState.IsVisible = hosts > 0;
-        HttpsState.Content = session.Certificates.IsReady ? $"HTTPS · {hosts}" : "HTTPS · сертификат заблокирован";
-    }
-
     private async void EditHttpsHosts(object? sender, RoutedEventArgs e)
     {
         var editor = new TextBox
@@ -41,7 +34,7 @@ public sealed partial class MainWindow
                 error
             }
         };
-        if (await Dialog("HTTPS-хосты", fields, "Сохранить", validate: () =>
+        await Dialog("HTTPS-хосты", fields, "Сохранить", validate: () =>
         {
             try
             {
@@ -55,17 +48,15 @@ public sealed partial class MainWindow
                 error.IsVisible = true;
                 return false;
             }
-        }))
-            UpdateHttpsState();
+        });
     }
 
     private ContextMenu CreateHttpsHostMenu(string host)
     {
-        var command = new MenuItem();
-        var pin = Command("Закрепить хост", () => { TogglePinnedHost(host); return Task.CompletedTask; });
-        var include = Command("Включить хост в журнал", () => { MarkJournalHost(host, true); return Task.CompletedTask; });
-        var exclude = Command("Исключить хост из журнала", () => { MarkJournalHost(host, false); return Task.CompletedTask; });
-        var menu = new ContextMenu { ItemsSource = new[] { pin, include, exclude, command } };
+        var pin = Command("Закрепить хост", () => TogglePinnedHost(host), "Pin");
+        var include = Command("Включить хост в журнал", () => MarkJournalHost(host, true), "Add");
+        var exclude = Command("Исключить хост из журнала", () => MarkJournalHost(host, false), "Close");
+        var menu = new ContextMenu();
         menu.Opening += (_, _) =>
         {
             pin.Header = journalConfig.PinnedHosts.Contains(host, StringComparer.OrdinalIgnoreCase) ? "Открепить хост" : "Закрепить хост";
@@ -73,16 +64,18 @@ public sealed partial class MainWindow
                 ? "Убрать хост из списка включения" : "Включить хост в журнал";
             exclude.Header = journalConfig.ExcludeHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
                 ? "Убрать хост из списка исключения" : "Исключить хост из журнала";
-            command.Header = session.InspectHosts.Contains(host)
-                ? "Выключить просмотр HTTPS для хоста"
-                : "Включить просмотр HTTPS для хоста";
+            menu.ItemsSource = new Control[] { pin, include, exclude, new Separator(), InspectHostCommand(host) };
         };
-        command.Click += (_, _) => Run(() =>
+        return menu;
+    }
+
+    private MenuItem InspectHostCommand(string host)
+    {
+        bool enabled = session.InspectHosts.Contains(host);
+        return Command(enabled ? "Выключить просмотр HTTPS для хоста" : "Включить просмотр HTTPS для хоста", () => Run(() =>
         {
             session.SetInspectHost(host, !session.InspectHosts.Contains(host));
-            UpdateHttpsState();
-        });
-        return menu;
+        }), enabled ? "Lock" : "Unlock");
     }
 
     private async void OpenHttpsCertificates(object? sender, RoutedEventArgs e)
@@ -123,7 +116,6 @@ public sealed partial class MainWindow
             status.Text = ready
                 ? "Для просмотра HTTPS доверьте открытый сертификат TraceDesk в тестовом клиенте."
                 : "Разблокируйте сертификат для просмотра HTTPS. Ключ хранится в зашифрованном виде.";
-            UpdateHttpsState();
         }
 
         void SetTrust(Action change, string confirmation)

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -13,6 +14,8 @@ public sealed partial class MainWindow
     private static readonly string[] FilterFields = ["URL", "Хост", "Путь", "Метод", "Статус", "Алиас",
         "Тело запроса", "Тело ответа", "Заголовки запроса", "Заголовки ответа", "Всё"];
     private static readonly string[] FilterOperators = ["содержит", "не содержит", "равно", "не равно"];
+    private static readonly string[] FilterMethods = ["Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS"];
+    private static readonly string[] FilterStatuses = ["Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx"];
     private sealed record JournalCondition(string Name, string Field, string Operator, string Value, bool Enabled)
     {
         internal bool Active => Enabled && !string.IsNullOrWhiteSpace(Value);
@@ -47,7 +50,7 @@ public sealed partial class MainWindow
     private sealed record JournalFilterSet(int Method, int Status, FilterGroup[] Groups);
     private FilterGroup[] filterGroups = [];
     private readonly DispatcherTimer urlDebounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
-    private bool loadingFilters;
+    private int selectedMethod, selectedStatus;
 
     private void ScheduleUrlSearch()
     {
@@ -61,25 +64,81 @@ public sealed partial class MainWindow
         urlDebounce.Stop();
         UpdateFilterLabel();
         ApplyFilters();
-        if (!ready || loadingFilters) return;
-        journalConfig = journalConfig with { Filter = new(MethodFilter.SelectedIndex, StatusFilter.SelectedIndex, filterGroups) };
+        if (!ready) return;
+        journalConfig = journalConfig with { Filter = new(selectedMethod, selectedStatus, filterGroups) };
         SaveJournalConfiguration();
     }
 
     private void UpdateFilterLabel()
     {
         int count = filterGroups.Sum(group => group.Conditions.Count(condition => condition.Active)) +
-            (MethodFilter.SelectedIndex > 0 ? 1 : 0) + (StatusFilter.SelectedIndex > 0 ? 1 : 0);
-        FilterButton.Content = count == 0 ? "Фильтры…" : $"Фильтры · {count}";
+            (selectedMethod > 0 ? 1 : 0) + (selectedStatus > 0 ? 1 : 0);
+        FilterLabel.Text = count == 0 ? "Фильтры…" : $"Фильтры · {count}";
+        FilterButton.Classes.Set("active", count != 0);
+        FilterTags.Children.Clear();
+        if (selectedMethod > 0) AddFilterTag(FilterMethods[selectedMethod], true, "Метод",
+            () => { selectedMethod = 0; FinishFilterChange(); });
+        if (selectedStatus > 0) AddFilterTag(FilterStatuses[selectedStatus], true, "Статус",
+            () => { selectedStatus = 0; FinishFilterChange(); });
+        for (int groupIndex = 0; groupIndex < filterGroups.Length; groupIndex++)
+        {
+            int group = groupIndex;
+            var conditions = filterGroups[group].Conditions;
+            for (int conditionIndex = 0; conditionIndex < conditions.Length; conditionIndex++)
+            {
+                int index = conditionIndex;
+                var condition = conditions[index];
+                if (string.IsNullOrWhiteSpace(condition.Value)) continue;
+                string caption = string.IsNullOrWhiteSpace(condition.Name) ? condition.Value : condition.Name;
+                AddFilterTag(caption, condition.Enabled, $"{condition.Field} {condition.Operator} {condition.Value}",
+                    () => ChangeCondition(group, index, remove: true), () => ChangeCondition(group, index, remove: false));
+            }
+        }
+        FilterTagStrip.IsVisible = FilterTags.Children.Count != 0;
+        UpdateSearchCommands();
+    }
+
+    private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action? toggle = null)
+    {
+        var text = new TextBlock { Text = caption, FontSize = 11, MaxWidth = 140,
+            TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis };
+        if (!enabled) text.TextDecorations = global::Avalonia.Media.TextDecorations.Strikethrough;
+        var tag = Button("", toggle ?? (() => { }));
+        tag.Content = text;
+        tag.Classes.Add("filterTag");
+        ToolTip.SetTip(tag, hint);
+        AutomationProperties.SetName(tag, caption);
+        var close = Button("", remove);
+        close.Content = new IconGlyph { Kind = "Close", Width = 11, Height = 11 };
+        close.Classes.Add("filterTag");
+        AutomationProperties.SetName(close, $"Удалить фильтр «{caption}»");
+        ToolTip.SetTip(close, "Удалить фильтр");
+        FilterTags.Children.Add(Row(tag, close));
+    }
+
+    private void ChangeCondition(int groupIndex, int conditionIndex, bool remove)
+    {
+        var group = filterGroups[groupIndex];
+        var condition = group.Conditions[conditionIndex];
+        var updated = remove ? group.Conditions.Where((_, index) => index != conditionIndex).ToArray()
+            : group.Conditions.Select((item, index) => index == conditionIndex ? condition with { Enabled = !condition.Enabled } : item).ToArray();
+        filterGroups = filterGroups.Select((item, index) => index == groupIndex ? group with { Conditions = updated } : item).ToArray();
+        FinishFilterChange();
+    }
+
+    private void UpdateSearchCommands()
+    {
+        if (ClearUrlSearchButton == null || ClearFiltersButton == null) return;
+        ClearUrlSearchButton.IsVisible = !string.IsNullOrEmpty(UrlSearch.Text);
+        ClearFiltersButton.IsEnabled = ClearUrlSearchButton.IsVisible || selectedMethod > 0 || selectedStatus > 0 ||
+            filterGroups.Any(group => group.Conditions.Length > 0);
     }
 
     private void ApplyFilterSet(JournalFilterSet set)
     {
-        loadingFilters = true;
-        MethodFilter.SelectedIndex = Math.Clamp(set.Method, 0, MethodFilter.ItemCount - 1);
-        StatusFilter.SelectedIndex = Math.Clamp(set.Status, 0, StatusFilter.ItemCount - 1);
+        selectedMethod = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
+        selectedStatus = Math.Clamp(set.Status, 0, FilterStatuses.Length - 1);
         filterGroups = set.Groups;
-        loadingFilters = false;
         FinishFilterChange();
     }
 
@@ -115,14 +174,11 @@ public sealed partial class MainWindow
 
     private async void EditAdvancedFilters(object? sender, RoutedEventArgs e)
     {
-        FilterButton.Flyout?.Hide();
         var draft = new List<Func<FilterGroup>>();
         var groups = new StackPanel { Spacing = 8 };
         var setName = Input("", "Название набора");
-        var methods = MethodFilter.ItemsSource!.Cast<string>().ToArray();
-        var statuses = StatusFilter.ItemsSource!.Cast<string>().ToArray();
-        var method = Choices(methods, methods[Math.Max(0, MethodFilter.SelectedIndex)], "Метод");
-        var status = Choices(statuses, statuses[Math.Max(0, StatusFilter.SelectedIndex)], "Статус");
+        var method = Choices(FilterMethods, FilterMethods[selectedMethod], "Метод");
+        var status = Choices(FilterStatuses, FilterStatuses[selectedStatus], "Статус");
         var names = new ComboBox { MinWidth = 210, PlaceholderText = "Сохранённые наборы" };
         var message = Note();
         Dictionary<string, JournalFilterSet> sets = new(journalConfig.FilterSets, StringComparer.OrdinalIgnoreCase);
@@ -134,8 +190,8 @@ public sealed partial class MainWindow
         }
         void ShowSet(JournalFilterSet set)
         {
-            method.SelectedIndex = Math.Clamp(set.Method, 0, methods.Length - 1);
-            status.SelectedIndex = Math.Clamp(set.Status, 0, statuses.Length - 1);
+            method.SelectedIndex = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
+            status.SelectedIndex = Math.Clamp(set.Status, 0, FilterStatuses.Length - 1);
             groups.Children.Clear();
             draft.Clear();
             foreach (var group in set.Groups) AddGroup(group);
@@ -213,7 +269,7 @@ public sealed partial class MainWindow
             new ScrollViewer { MaxHeight = 380, Content = groups }, message
         }};
         RefreshNames();
-        ShowSet(new(MethodFilter.SelectedIndex, StatusFilter.SelectedIndex, filterGroups));
+        ShowSet(new(selectedMethod, selectedStatus, filterGroups));
         if (!await Dialog("Фильтры журнала · список наборов", pane, "Применить")) return;
         journalConfig = journalConfig with { FilterSets = sets };
         ApplyFilterSet(Read());

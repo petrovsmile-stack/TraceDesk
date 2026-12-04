@@ -21,13 +21,19 @@ public sealed partial class MainWindow
         ("Лаймовый", "#86A928"), ("Серый", "#9099A4")
     ];
 
-    private sealed record JournalCommand(MenuItem Item, Func<int, Exchange?, bool> Visible);
-    private static MenuItem Command(string title, Func<Task> action, bool toggle = false)
+    private bool journalHeaderContext;
+    private DataGridColumn? journalContextColumn;
+
+    private static MenuItem Command(string title, Func<Task> action, bool toggle = false, string icon = "")
     {
         var item = new MenuItem { Header = title, ToggleType = toggle ? MenuItemToggleType.CheckBox : MenuItemToggleType.None };
+        if (icon.Length != 0) IconGlyph.SetMenuIcon(item, icon);
         item.Click += async (_, _) => await action();
         return item;
     }
+
+    private static MenuItem Command(string title, Action action, string icon) =>
+        Command(title, () => { action(); return Task.CompletedTask; }, icon: icon);
 
     private async Task CopyText(string value)
     {
@@ -48,77 +54,149 @@ public sealed partial class MainWindow
         };
         Journal.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (!e.GetCurrentPoint(Journal).Properties.IsRightButtonPressed ||
-                e.Source is not Visual source || source.FindAncestorOfType<DataGridRow>(includeSelf: true)?.DataContext is not Exchange row)
-                return;
+            if (!e.GetCurrentPoint(Journal).Properties.IsRightButtonPressed || e.Source is not Visual source) return;
+            journalHeaderContext = source.FindAncestorOfType<DataGridColumnHeader>(includeSelf: true) != null;
+            journalContextColumn = null;
+            if (source.FindAncestorOfType<DataGridRow>(includeSelf: true) is not { DataContext: Exchange row } container) return;
             if (!Journal.SelectedItems.Contains(row)) Journal.SelectedItem = row;
+            if (source.FindAncestorOfType<DataGridCell>(includeSelf: true) is { } cell)
+                journalContextColumn = Journal.Columns.FirstOrDefault(column =>
+                    column.GetCellContent(container)?.FindAncestorOfType<DataGridCell>(includeSelf: true) == cell);
         }, RoutingStrategies.Tunnel);
     }
 
-    private JournalCommand[] RequestCommands()
+    private ContextMenu CreateJournalMenu()
     {
-        async Task WithEntry(Func<Exchange, Task> action)
+        var menu = new ContextMenu();
+        menu.Opening += (_, e) =>
         {
-            if (Journal.SelectedItem is not Exchange entry) return;
-            try { await action(entry); }
-            catch (Exception ex) { Feedback.Text = ex.Message; }
-        }
-        static bool Single(int count, Exchange? _) => count == 1;
-        static bool Http(int count, Exchange? entry) =>
-            count == 1 && entry is { IsTunnel: false, Socket: null } &&
-            Uri.TryCreate(entry.Request.Url, UriKind.Absolute, out var url) && url.Scheme is "http" or "https";
+            var rows = Journal.SelectedItems.OfType<Exchange>().ToArray();
+            if (journalHeaderContext)
+                menu.ItemsSource = new[] { Command("Настроить столбцы…", () => EditJournalColumns(null, new RoutedEventArgs()), "Columns") };
+            else if (rows.Length == 0) e.Cancel = true;
+            else menu.ItemsSource = JournalCommands(rows);
+            journalHeaderContext = false;
+        };
+        return menu;
+    }
 
-        var curlAuth = Command("Сохранить исходные Authorization и Cookie", () => Task.CompletedTask, true);
-        var repeatAuth = Command("Сохранить исходные Authorization и Cookie", () => Task.CompletedTask, true);
-        var curl = new MenuItem { Header = "Копировать как cURL", ItemsSource = new[]
+    private Control[] JournalCommands(Exchange[] rows)
+    {
+        MenuItem Delete() => ShortcutItem("delete", Command("Удалить из журнала", () => Run(() =>
         {
-            curlAuth,
-            Command("Скопировать команду Bash", () => WithEntry(entry => CopyText(CaptureTools.CurlBash(entry, curlAuth.IsChecked)))),
-            Command("Скопировать команду PowerShell", () => WithEntry(entry => CopyText(CaptureTools.Curl(entry, curlAuth.IsChecked))))
-        }};
-        var repeat = new MenuItem { Header = "Повторить", ItemsSource = new[]
+            session.Remove(rows.Select(row => row.Id));
+            RefreshJournal();
+        }), "Clear"));
+        MenuItem Export() => Command(rows.Length == 1 ? "Экспортировать запрос в HAR" : "Экспортировать выбранные запросы в HAR",
+            () => ExportHarRows(rows), icon: "Export");
+        MenuItem Compare() => ShortcutItem("compare", Command(rows.Length == 1 ? "Добавить в сравнение" : "Сравнить запросы",
+            () => CompareJournalSelection(fromShortcut: false), "Compare"));
+        if (rows.Length > 1)
         {
-            repeatAuth, Command("Отправить повторно", () => WithEntry(entry => RepeatRequest(entry, repeatAuth.IsChecked)))
-        }};
-        var pin = Command("Закрепить запрос", () => WithEntry(entry =>
+            var multi = new List<Control>();
+            if (rows.Length == 2) multi.Add(Compare());
+            multi.Add(Command("Копировать URL выбранных запросов",
+                () => CopyText(string.Join(Environment.NewLine, rows.Select(row => row.Request.Url))), icon: "Copy"));
+            multi.Add(Export());
+            multi.Add(Delete());
+            return multi.ToArray();
+        }
+
+        var entry = rows[0];
+        var cell = journalContextColumn ?? Journal.CurrentColumn;
+        bool http = CanSeedRule(entry) && entry.Socket == null && entry.Request.Method != "WSS";
+        bool truncated = http && entry.RequestTruncated;
+        bool hasCredentials = http && entry.Request.Headers.Any(header => CaptureTools.IsCredential(header.Name));
+        MenuItem CredentialOption() => new()
         {
-            AnnotateEntry(entry, !entry.Pinned, entry.Comment, entry.Color);
-            return Task.CompletedTask;
-        }));
-        var colors = new MenuItem { Header = "Выделить цветом", ItemsSource = JournalColors.Append(("Сбросить", ""))
-            .Select(color => Command(color.Item1, () => WithEntry(entry =>
+            Header = "Сохранить исходные Authorization и Cookie", ToggleType = MenuItemToggleType.CheckBox,
+            StaysOpenOnClick = true, IsEnabled = hasCredentials
+        };
+        var curlAuth = CredentialOption();
+        var repeatAuth = CredentialOption();
+        var curl = Submenu("Копировать как cURL", "Script", curlAuth,
+            Command("Скопировать команду PowerShell", () => CopyCurl(CaptureTools.Curl), icon: "Copy"),
+            Command("Скопировать команду Bash", () => CopyCurl(CaptureTools.CurlBash), icon: "Copy"));
+        curl.IsEnabled = http && !truncated;
+        if (truncated)
+        {
+            ToolTip.SetShowOnDisabled(curl, true);
+            ToolTip.SetTip(curl, "Тело усечено. Для команды cURL потребуется полное тело.");
+        }
+        var repeat = Submenu("Повторить", "Restore", repeatAuth,
+            Command("Отправить", () => RepeatRequest(entry, repeatAuth.IsChecked), icon: "Send"));
+        repeat.IsEnabled = http;
+        var editReplay = ShortcutItem("replay", Command("Изменить и повторить", () => OpenRequestEditor(entry), "Edit"));
+        editReplay.IsEnabled = http;
+        var tools = CreateJournalRuleMenu(entry);
+        tools.IsEnabled = http;
+
+        var items = new List<Control>
+        {
+            ShortcutItem("alias", Command("Алиас метода…", () => EditEntryAlias(entry), icon: "Edit")),
+            Command("Показать полный URL…", async () => await UrlPreview.ShowFull(this, entry.Request.Url), icon: "Eye"),
+            Command("Копировать URL", () => CopyText(entry.Request.Url), icon: "Copy"),
+            Command("Копировать значение ячейки", () => CopyText(CellValue(entry, cell)), icon: "Copy"),
+            ColorMenu("Цвет алиаса, URL и пути", color =>
             {
-                AnnotateEntry(entry, entry.Pinned, entry.Comment, color.Item2);
-                return Task.CompletedTask;
-            }))).ToArray() };
-        var endpointColors = new MenuItem { Header = "Цвет алиаса, URL и пути", ItemsSource = JournalColors.Append(("Сбросить", ""))
-            .Select(color => Command(color.Item1, () => WithEntry(entry =>
-            {
-                SetAlias(journalConfig.EndpointColors, entry.EndpointKey, color.Item2);
+                SetAlias(journalConfig.EndpointColors, entry.EndpointKey, color);
                 SaveJournalConfiguration();
                 RefreshAliases();
-                return Task.CompletedTask;
-            }))).ToArray() };
-        return
-        [
-            new(Command("Копировать значение ячейки", () => CopyText(SelectedCell())), Single),
-            new(Command("Алиас метода…", () => WithEntry(EditEntryAlias)), Single),
-            new(curl, (count, entry) => Http(count, entry) && entry?.RequestTruncated == false),
-            new(repeat, Http),
-            new(Command("Изменить и повторить", () => WithEntry(entry => { OpenRequestEditor(entry); return Task.CompletedTask; })), Http),
-            new(pin, (count, entry) => { pin.Header = entry?.Pinned == true ? "Открепить запрос" : "Закрепить запрос"; return count == 1; }),
-            new(Command("Добавить комментарий", () => WithEntry(EditEntryComment)), Single),
-            new(colors, Single),
-            new(endpointColors, Single),
-            new(Command("Экспортировать выбранные запросы в HAR", () => ExportHarRows(Journal.SelectedItems.OfType<Exchange>().ToArray())),
-                (count, _) => count > 0),
-        ];
+            }),
+            Compare()
+        };
+        if (comparisonPage?.Left is { } first && first.Id != entry.Id)
+            items.Add(Command($"Сравнить с #{first.Id}", () => ComparePair(first, entry), "Compare"));
+        items.Add(curl);
+        items.Add(new Separator());
+        items.AddRange([repeat, editReplay, tools, new Separator(),
+            Command(entry.Pinned ? "Открепить запрос" : "Закрепить запрос", () => AnnotateEntry(entry, !entry.Pinned, entry.Comment, entry.Color), "Pin"),
+            ShortcutItem("comment", Command("Добавить комментарий", () => EditEntryComment(entry), icon: "Comment")),
+            ColorMenu("Выделить цветом", color => AnnotateEntry(entry, entry.Pinned, entry.Comment, color)), Export()]);
+        if (entry.Encrypted && entry.Host.Length != 0)
+            items.Add(InspectHostCommand(entry.Host));
+        items.Add(Delete());
+        return items.ToArray();
+
+        async Task CopyCurl(Func<Exchange, bool, string> format)
+        {
+            try { await CopyText(format(entry, curlAuth.IsChecked)); }
+            catch (Exception ex) { Feedback.Text = ex.Message; }
+        }
+    }
+
+    private MenuItem ShortcutItem(string name, MenuItem item)
+    {
+        item.InputGesture = gestures.GetValueOrDefault(name);
+        return item;
+    }
+
+    private static MenuItem Submenu(string name, string icon, params Control[] children)
+    {
+        var item = new MenuItem { Header = name, ItemsSource = children };
+        IconGlyph.SetMenuIcon(item, icon);
+        return item;
+    }
+
+    private static MenuItem ColorMenu(string title, Action<string> change)
+    {
+        var items = JournalColors.Select(color =>
+        {
+            var item = Command(color.Name, () => change(color.Value), "");
+            item.Icon = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(3), Background = Brush.Parse(color.Value) };
+            return (Control)item;
+        }).Append(new Separator()).Append(Command("Сбросить", () => change(""), "Restore")).ToArray();
+        return Submenu(title, "Palette", items);
     }
 
     private string SelectedCell()
     {
         if (Journal.SelectedItem is not Exchange entry) return "";
-        return (Journal.CurrentColumn?.Header as string) switch
+        return CellValue(entry, Journal.CurrentColumn);
+    }
+
+    private static string CellValue(Exchange entry, DataGridColumn? column) =>
+        (column?.Header as string) switch
         {
             "Время" => entry.Started.ToLocalTime().ToString("HH:mm:ss.fff"),
             "Метод" => entry.Request.Method,
@@ -138,7 +216,6 @@ public sealed partial class MainWindow
             "Комментарий" => entry.Comment,
             _ => entry.Request.Url
         };
-    }
 
     private void AnnotateEntry(Exchange row, bool pinned, string comment, string color)
     {
@@ -158,6 +235,8 @@ public sealed partial class MainWindow
 
     private async void JournalShortcuts(object? sender, KeyEventArgs e)
     {
+        journalHeaderContext = false;
+        journalContextColumn = null;
         if (e.Handled || Journal.SelectedItems.Count == 0 || e.Source is TextBox) return;
         if (Shortcut(e, "compare")) { e.Handled = true; CompareJournalSelection(fromShortcut: true); return; }
         if (Shortcut(e, "delete"))

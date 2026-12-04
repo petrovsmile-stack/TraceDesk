@@ -26,6 +26,8 @@ public sealed partial class MainWindow
         public string[] PinnedHosts { get; init; } = [];
         public string[] IncludeHosts { get; init; } = [];
         public string[] ExcludeHosts { get; init; } = [];
+        public bool IncludeHostsEnabled { get; init; } = true;
+        public bool ExcludeHostsEnabled { get; init; } = true;
         public Dictionary<string, string> LocalAliases { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> GlobalAliases { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> EndpointColors { get; init; } = new(StringComparer.Ordinal);

@@ -21,8 +21,6 @@ public sealed partial class MainWindow : Window
     private const string UnknownApplication = "Источник неизвестен";
     private static readonly Geometry PlayIcon = Geometry.Parse("M7,4.5 L20,12 7,19.5 Z");
     private static readonly Geometry StopIcon = Geometry.Parse("M6,5.5 H18 V18.5 H6 Z");
-    private static readonly Geometry RightLayoutIcon = Geometry.Parse("M3,4.5 H21 V19.5 H3 Z M14,4.5 V19.5");
-    private static readonly Geometry BottomLayoutIcon = Geometry.Parse("M3,4.5 H21 V19.5 H3 Z M3,13 H21");
     private readonly string directory;
     private readonly TraceSession session;
     private readonly SystemProxyConnection? systemProxy;
@@ -37,7 +35,7 @@ public sealed partial class MainWindow : Window
     private HashSet<long>? filterUpdates;
     private bool refreshing;
     private Preferences settings = new();
-    private GridLength sidebarWidth = new(190);
+    private GridLength sidebarWidth = new(235);
     private object? selectedDetails;
     private Task? captureTransition;
     private bool ready;
@@ -111,8 +109,6 @@ public sealed partial class MainWindow : Window
         StartJournalActions();
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
-        MethodFilter.ItemsSource = new[] { "Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS" };
-        StatusFilter.ItemsSource = new[] { "Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx" };
         StartJournalConfiguration();
         AutoScroll.IsChecked = settings.AutoScroll;
         AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
@@ -284,7 +280,6 @@ public sealed partial class MainWindow : Window
         CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         Listener.Content = Address;
-        UpdateHttpsState();
         UpdateSystemProxyState();
     }
 
@@ -370,8 +365,7 @@ public sealed partial class MainWindow : Window
         var paths = selectedPaths.ToArray();
         var apps = new HashSet<string>(applications, applications.Comparer);
         var groups = filterGroups;
-        string? method = MethodFilter.SelectedIndex > 0 ? MethodFilter.SelectedItem as string : null;
-        int status = StatusFilter.SelectedIndex;
+        int method = selectedMethod, status = selectedStatus;
         string search = UrlSearch.Text?.Trim() ?? "";
         return item =>
         {
@@ -381,9 +375,9 @@ public sealed partial class MainWindow : Window
                     paths.Any(path => path.Host.Equals(item.Host, StringComparison.OrdinalIgnoreCase) &&
                         (item.Path == path.Path || item.Path.StartsWith(path.Path + "/", StringComparison.Ordinal)))) &&
                     (apps.Count == 0 || apps.Contains(item.ClientApplication ?? UnknownApplication)) &&
-                    (method == null || method == item.Request.Method ||
-                        method == "WSS" && item.Socket != null) &&
-                    (status <= 0 || status == item.StatusClass) &&
+                    (method == 0 || FilterMethods[method] == item.Request.Method ||
+                        FilterMethods[method] == "WSS" && item.Socket != null) &&
+                    (status == 0 || status == item.StatusClass) &&
                     (search.Length == 0 || item.UrlContains(search)) &&
                     groups.All(group => group.Matches(item));
             }
@@ -455,6 +449,7 @@ public sealed partial class MainWindow : Window
     private void RefreshSources()
     {
         if (!ready) return;
+        AllHostsButton.Classes.Set("active", hosts.Count == 0 && selectedPaths.Count == 0);
         PopulateHosts();
         PopulateApplications();
         Applications.IsVisible = appCounts.Count != 0 || applications.Count != 0;
@@ -474,12 +469,10 @@ public sealed partial class MainWindow : Window
         {
             var group = sources.ToArray();
             if (group.Length == 0) return;
-            panel.Children.Add(new TextBlock { Text = label, Classes = { "muted" }, FontSize = 11, Margin = new Thickness(5, 6, 0, 0) });
+            panel.Children.Add(SourceGroup(label));
             foreach (string source in group)
             {
-                var name = new TextBlock { Text = source, TextTrimming = TextTrimming.CharacterEllipsis };
-                var choice = new CheckBox { Content = name, IsChecked = selection.Contains(source), MinHeight = 29 };
-                ToolTip.SetTip(choice, source);
+                var choice = SourceChoice(source, selection.Contains(source));
                 choice.IsCheckedChanged += (_, _) =>
                 {
                     if (choice.IsChecked == true) selection.Add(source);
@@ -493,20 +486,16 @@ public sealed partial class MainWindow : Window
     }
 
     private void HostSearchChanged(object? sender, TextChangedEventArgs e) => RefreshSources();
-    private void UrlSearchChanged(object? sender, TextChangedEventArgs e) => ScheduleUrlSearch();
-    private void ClearUrlSearch(object? sender, RoutedEventArgs e) => UrlSearch.Clear();
-    private void SimpleFilterChanged(object? sender, SelectionChangedEventArgs e)
+    private void UrlSearchChanged(object? sender, TextChangedEventArgs e)
     {
-        if (!ready || loadingFilters) return;
-        FinishFilterChange();
+        UpdateSearchCommands();
+        ScheduleUrlSearch();
     }
-
+    private void ClearUrlSearch(object? sender, RoutedEventArgs e) => UrlSearch.Clear();
     private void ClearSimpleFilters(object? sender, RoutedEventArgs e)
     {
-        MethodFilter.SelectedIndex = StatusFilter.SelectedIndex = 0;
-        filterGroups = [];
         UrlSearch.Clear();
-        FinishFilterChange();
+        ApplyFilterSet(new(0, 0, []));
     }
 
     private void ClearHosts(object? sender, RoutedEventArgs e)
@@ -520,11 +509,11 @@ public sealed partial class MainWindow : Window
     private void ToggleSidebar(object? sender, RoutedEventArgs e)
     {
         var frame = (Grid)HostSidebar.Parent!;
-        bool collapse = HostSearch.IsVisible;
+        bool collapse = HostSearchRegion.IsVisible;
         if (collapse) sidebarWidth = frame.ColumnDefinitions[0].Width;
         frame.ColumnDefinitions[0].Width = collapse ? new GridLength(42) : sidebarWidth;
-        HostHeading.IsVisible = HostSearch.IsVisible = SourcesScroll.IsVisible = SidebarSplitter.IsVisible = !collapse;
-        HostToggle.Content = collapse ? "›" : "‹";
+        HostHeading.IsVisible = HostSearchRegion.IsVisible = SourcesScroll.IsVisible = SidebarSplitter.IsVisible = !collapse;
+        HostToggleIcon.Kind = collapse ? "Expand" : "Collapse";
         string label = collapse ? "Развернуть панель хостов" : "Свернуть панель хостов";
         ToolTip.SetTip(HostToggle, label);
         AutomationProperties.SetName(HostToggle, label);
@@ -537,7 +526,8 @@ public sealed partial class MainWindow : Window
         try
         {
             selectedDetails = null;
-            ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}   {entry.Request.Method}   {entry.Response.Status}   {entry.Request.Url}";
+            ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}   {entry.Request.Method}   {entry.Response.Status}";
+            ExchangeUrl.Text = entry?.Request.Url;
             ToolTip.SetTip(ExchangeTitle, ExchangeTitle.Text);
             RequestInspector.Show(entry);
             ResponseInspector.Show(entry);
@@ -563,9 +553,10 @@ public sealed partial class MainWindow : Window
             || PacketRegion.RowDefinitions.Count != (right ? 3 : 1);
         string label = right ? "Детали снизу" : "Детали справа";
         LayoutMenu.Header = label;
-        LayoutIcon.Data = right ? BottomLayoutIcon : RightLayoutIcon;
+        LayoutIcon.Kind = right ? "LayoutBottom" : "LayoutRight";
         ToolTip.SetTip(LayoutButton, label);
         AutomationProperties.SetName(LayoutButton, label);
+        IconGlyph.SetMenuIcon(LayoutMenu, LayoutIcon.Kind);
         Inspector.IsVisible = InspectorSplitter.IsVisible = show;
         if (!reflow) return;
 
@@ -601,53 +592,6 @@ public sealed partial class MainWindow : Window
         RequestInspector.SetWrap(settings.Wrap);
         ResponseInspector.SetWrap(settings.Wrap);
         if (Application.Current is { } app) app.Resources["ToolWordWrap"] = settings.Wrap;
-    }
-
-    private ContextMenu CreateJournalMenu()
-    {
-        var copy = new MenuItem { Header = "Копировать URL" };
-        copy.Click += CopySelectedUrl;
-        var delete = new MenuItem { Header = "Удалить из журнала" };
-        delete.Click += (_, _) => Run(() =>
-        {
-            session.Remove(Journal.SelectedItems.OfType<Exchange>().Select(entry => entry.Id).ToArray());
-            RefreshJournal();
-        });
-        var compare = new MenuItem { Header = "Добавить в сравнение", InputGesture = new KeyGesture(Key.D) };
-        compare.Click += (_, _) => CompareJournalSelection(fromShortcut: false);
-        var comparePair = new MenuItem { IsVisible = false };
-        comparePair.Click += (_, _) =>
-        {
-            if (comparisonPage?.Left is { } first && Journal.SelectedItem is Exchange second && first.Id != second.Id)
-                ComparePair(first, second);
-        };
-        var tools = CreateJournalRuleMenu();
-        var commands = new List<MenuItem> { copy, compare, comparePair, tools };
-        var extra = RequestCommands();
-        commands.AddRange(extra.Select(command => command.Item));
-        commands.Add(delete);
-        var menu = new ContextMenu { ItemsSource = commands };
-        menu.Opening += (_, _) =>
-        {
-            int count = Journal.SelectedItems.Count;
-            tools.IsVisible = count == 1 && Journal.SelectedItem is Exchange toolEntry && CanSeedRule(toolEntry);
-            copy.IsVisible = count > 0;
-            copy.Header = count > 1 ? "Копировать URL выбранных запросов" : "Копировать URL";
-            delete.IsEnabled = compare.IsEnabled = count > 0;
-            delete.InputGesture = gestures.GetValueOrDefault("delete");
-            compare.InputGesture = gestures.GetValueOrDefault("compare");
-            compare.Header = count > 1 ? "Сравнить запросы" : "Добавить в сравнение";
-            var first = comparisonPage?.Left;
-            comparePair.IsVisible = count == 1 && first != null && Journal.SelectedItem is Exchange entry && entry.Id != first.Id;
-            comparePair.Header = first == null ? "" : $"Сравнить с #{first.Id}";
-            foreach (var command in extra) command.Item.IsVisible = command.Visible(count, Journal.SelectedItem as Exchange);
-        };
-        return menu;
-    }
-
-    private async void CopySelectedUrl(object? sender, RoutedEventArgs e)
-    {
-        await CopyText(string.Join(Environment.NewLine, Journal.SelectedItems.OfType<Exchange>().Select(entry => entry.Request.Url)));
     }
 
     private async void CopyAddress(object? sender, RoutedEventArgs e)
@@ -718,7 +662,12 @@ public sealed partial class MainWindow : Window
     private Task<bool> Dialog(string title, Control content, string? action = null, Window? owner = null, Func<bool>? validate = null)
     {
         var close = new Button { Content = action == null ? "Закрыть" : "Отмена", Classes = { "tool" }, IsCancel = true };
-        var buttons = new StackPanel { Orientation = global::Avalonia.Layout.Orientation.Horizontal, Spacing = 6, Children = { close } };
+        var buttons = new StackPanel
+        {
+            Orientation = global::Avalonia.Layout.Orientation.Horizontal,
+            HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Right,
+            Spacing = 6, Children = { close }
+        };
         var dialog = new Window
         {
             Title = title, CanResize = false, MinWidth = 310, SizeToContent = SizeToContent.WidthAndHeight,

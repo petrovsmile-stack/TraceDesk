@@ -140,21 +140,12 @@ public sealed partial class MainWindow
     private static bool CanSeedRule(Exchange entry) => !entry.IsTunnel &&
         Uri.TryCreate(entry.Request.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https";
 
-    private MenuItem CreateJournalRuleMenu()
+    private MenuItem CreateJournalRuleMenu(Exchange entry)
     {
-        var breaks = new MenuItem { Header = "Создать брейкпоинт…" };
-        var maps = new MenuItem { Header = "Локальная подмена…" };
-        var scripts = new MenuItem { Header = "Создать скрипт…" };
-        breaks.Click += (_, _) =>
-        {
-            if (Journal.SelectedItem is Exchange entry) _ = EditBreakpoint(null, entry);
-        };
-        maps.Click += EditSelectedMap;
-        scripts.Click += (_, _) =>
-        {
-            if (Journal.SelectedItem is Exchange entry) Run(() => OpenScriptEditor(entry: entry));
-        };
-        return new MenuItem { Header = "Инструменты", ItemsSource = new[] { breaks, maps, scripts } };
+        return Submenu("Инструменты", "Tools",
+            Command("Создать брейкпоинт…", () => EditBreakpoint(null, entry), icon: "Pause"),
+            Command("Создать локальную подмену…", () => Run(() => OpenMapEditor(entry: entry)), "Map"),
+            Command("Создать скрипт…", () => Run(() => OpenScriptEditor(entry: entry)), "Script"));
     }
 
     private void OpenMapEditor(MapRule? current = null, Exchange? entry = null)
