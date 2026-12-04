@@ -203,8 +203,8 @@
           <Grid x:Name="JournalRegion">
             <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
                       RowHeight="{DynamicResource JournalRowHeight}" ColumnHeaderHeight="{DynamicResource JournalHeaderHeight}" FontSize="{DynamicResource GridFontSize}"
-                      Background="{DynamicResource Surface}" GridLinesVisibility="Horizontal"
-                      HorizontalGridLinesBrush="{DynamicResource Line}" BorderThickness="0"
+                      Margin="5,0" Background="{DynamicResource Surface}" GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{DynamicResource JournalDivider}" BorderThickness="0"
                       HorizontalScrollBarVisibility="Auto"
                       SelectionChanged="JournalSelectionChanged" SelectionMode="Extended"
                       CanUserResizeColumns="True" CanUserReorderColumns="True" CanUserSortColumns="True">
@@ -224,17 +224,19 @@
                 <DataGridTemplateColumn Header="Метод" SortMemberPath="Request.Method" Width="76" MinWidth="62">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
-                      <TextBlock Text="{Binding Request.Method}" FontWeight="SemiBold"
-                                 Foreground="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+                      <Border Classes="journalBadge" Background="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
+                        <TextBlock Text="{Binding Request.Method}" Margin="0" FontWeight="SemiBold"
+                                   Foreground="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+                      </Border>
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTemplateColumn Header="Статус" SortMemberPath="Response.Status" Width="73" MinWidth="62">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
-                      <Border Padding="2,1" Margin="6,0" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Center"
+                      <Border Classes="journalBadge"
                               Background="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBackground}">
-                        <TextBlock Text="{Binding Response.Status}" FontSize="{DynamicResource SecondaryFontSize}"
+                        <TextBlock Text="{Binding Response.Status}" Margin="0" FontSize="{DynamicResource SecondaryFontSize}"
                                    Foreground="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBrush}" />
                       </Border>
                     </DataTemplate>

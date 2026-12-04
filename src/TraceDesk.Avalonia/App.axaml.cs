@@ -111,6 +111,11 @@ public sealed partial class App : Application
             if (name == "Accent") Resources["SystemAccentColor"] = color;
         }
         RequestedThemeVariant = theme.Dark ? ThemeVariant.Dark : ThemeVariant.Light;
-        JournalFormat.ApplyPalette(theme.Dark, ((ISolidColorBrush)Resources["Ink"]!).Color);
+        var secondary = theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
+        Resources["JournalText"] = new SolidColorBrush(secondary);
+        Resources["JournalDivider"] = Brush.Parse(theme.Dark ? "#13FFFFFF" : "#18000000");
+        Resources["JournalHighlight"] = Brush.Parse(theme.Dark ? "#300A84FF" : "#201272BC");
+        Resources["JournalOutline"] = Brush.Parse(theme.Dark ? "#A30A84FF" : "#A31272BC");
+        JournalFormat.ApplyPalette(theme.Dark, secondary);
     }
 }

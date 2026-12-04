@@ -9,20 +9,24 @@ public sealed class JournalFormat : IValueConverter
 {
     private static readonly CultureInfo Russian = CultureInfo.GetCultureInfo("ru-RU");
     internal static JournalDurationPalette DurationPalette { get; set; } = new(JournalDurationPalette.Defaults);
-    private static readonly IBrush successBackground = Brush.Parse("#2839A766");
-    private static readonly IBrush redirectBackground = Brush.Parse("#2858BFF3");
-    private static readonly IBrush failureBackground = Brush.Parse("#28EA5056");
+    private static readonly IBrush successBackground = Brush.Parse("#2432D74B");
+    private static readonly IBrush redirectBackground = Brush.Parse("#24FF9F0A");
+    private static readonly IBrush failureBackground = Brush.Parse("#26FF453A");
     private static readonly SolidColorBrush ink = new(Color.Parse("#182334"));
     private static readonly SolidColorBrush success = new(Color.Parse("#147342"));
     private static readonly SolidColorBrush redirect = new(Color.Parse("#155ABC"));
     private static readonly SolidColorBrush failure = new(Color.Parse("#AA2838"));
 
+    private static readonly IBrush getBackground = Brush.Parse("#260A84FF");
+    private static readonly SolidColorBrush get = new(Color.Parse("#155ABC"));
+
     internal static void ApplyPalette(bool dark, Color text)
     {
         ink.Color = text;
-        success.Color = Color.Parse(dark ? "#70DCA1" : "#147342");
-        redirect.Color = Color.Parse(dark ? "#86C4FF" : "#155ABC");
-        failure.Color = Color.Parse(dark ? "#FFA1AA" : "#AA2838");
+        get.Color = Color.Parse(dark ? "#6FB6FF" : "#155ABC");
+        success.Color = Color.Parse(dark ? "#4CD964" : "#147342");
+        redirect.Color = Color.Parse(dark ? "#FFC270" : "#834600");
+        failure.Color = Color.Parse(dark ? "#FF827A" : "#AA2838");
     }
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => (parameter, value) switch
@@ -38,7 +42,10 @@ public sealed class JournalFormat : IValueConverter
             "Подмена" => "Map", "Скрипт" => "Script", "Брейкпоинт" => "Pause", "Повтор" => "Restore", _ => "Tools"
         }).ToArray(),
         ("Alias", Exchange entry) => string.IsNullOrEmpty(entry.Alias) ? entry.Path : entry.Alias,
-        ("MethodBrush", "GET") => success,
+        ("MethodBrush", "GET") => get,
+        ("MethodBackground", "GET") => getBackground,
+        ("MethodBackground", "POST") => redirectBackground,
+        ("MethodBackground", _) => Brushes.Transparent,
         ("MethodBrush", "POST") => redirect,
         ("MethodBrush", _) => ink,
         ("StatusBrush", int status) => (status / 100) switch

@@ -4,11 +4,27 @@
   <Style Selector="DataGrid.compactJournal DataGridRow">
     <Setter Property="MinHeight" Value="0" />
   </Style>
+  <Style Selector="DataGrid.compactJournal DataGridRow, DataGrid.compactJournal DataGridRow:nth-child(even)">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
+    <Setter Property="Fill" Value="{DynamicResource JournalHighlight}" />
+    <Setter Property="Stroke" Value="{DynamicResource JournalOutline}" />
+    <Setter Property="StrokeThickness" Value="1" />
+    <Setter Property="RadiusX" Value="6" />
+    <Setter Property="RadiusY" Value="6" />
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Margin" Value="0,1" />
+  </Style>
   <Style Selector="Border.journalBadge">
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Padding" Value="7,0" />
     <Setter Property="CornerRadius" Value="12" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal Border.journalBadge">
+    <Setter Property="Margin" Value="5,0" />
   </Style>
   <Style Selector="ContentControl.durationBadge">
     <Setter Property="HorizontalAlignment" Value="Left" />
