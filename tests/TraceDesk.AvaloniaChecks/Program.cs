@@ -49,6 +49,7 @@ try
         && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}")),
         "start capture opens the applicable modes without starting the listener");
     modes.Hide();
+    CheckCertificatePrompt(owner);
     var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var timingTab = responseInspector.FindControl<TabItem>("TimingTab")!;
     Check(timingTab.IsVisible && !owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<TabItem>("TimingTab")!.IsVisible,
@@ -84,6 +85,25 @@ finally
     owner.Close();
     Wait(() => !owner.IsVisible);
     directory.Delete(true);
+}
+
+static void CheckCertificatePrompt(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var method = typeof(MainWindow).GetMethod("UnlockHttpsCertificate", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    foreach (bool skip in new[] { false, true })
+    {
+        var result = (Task<bool>)method.Invoke(owner, [owner, true, null])!;
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Создать сертификат HTTPS");
+        var controls = dialog.GetVisualDescendants().ToList();
+        Check(controls.OfType<CheckBox>().Any(c => Equals(c.Content, "Запомнить в Связке ключей macOS")) == OperatingSystem.IsMacOS(),
+            "remember password is offered only on macOS");
+        controls.OfType<Button>().Single(b => Equals(b.Content, skip ? "Начать без расшифровки HTTPS" : "Отмена"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => result.IsCompleted);
+        Check(result.GetAwaiter().GetResult() == skip && !session.Certificates.HasStoredAuthority,
+            "skipping and cancelling are distinct and neither creates a certificate");
+    }
 }
 
 static void CheckProxymanImport(MainWindow owner, string directory)

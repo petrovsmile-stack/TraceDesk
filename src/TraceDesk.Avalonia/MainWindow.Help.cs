@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     private bool tourOpen;
     private async void SendSampleRequest(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
     {
-        if (!session.Running) session.Start(settings.Port);
+        if (!await StartCaptureWithHttps()) return;
         ShowSentExchange(await session.SendAsync(new Packet { Url = TraceSession.SampleUrl }));
     });
     private (string Title, string Text)[] CaptureGuide =>
@@ -25,6 +25,7 @@ public sealed partial class MainWindow
             + (OperatingSystem.IsWindows()
                 ? "Нажмите «Установить доверие для текущего пользователя». Если клиент использует собственное хранилище, экспортируйте открытый сертификат .crt и доверьте его в клиенте."
                 : "Создайте или разблокируйте сертификат, экспортируйте открытый файл .crt и добавьте его в доверенные сертификаты тестового клиента.")
+            + (OperatingSystem.IsMacOS() ? " Чтобы при следующем захвате пароль подставлялся автоматически, выберите «Запомнить в Связке ключей macOS»." : "")
             + "\n2. Откройте «Настройки → Список HTTPS-хостов…» и добавьте точное имя тестового хоста без схемы, порта и пути.\n"
             + "3. Обновите страницу или переподключите клиент. В журнале станут доступны заголовки и тело HTTPS-обмена."),
         ("Как проверить подключение браузера", "Обновите страницу в браузере и найдите в журнале новую запись с ожидаемым хостом и именем браузера. Команда «Создать тестовую запись» создаёт локальный обмен внутри TraceDesk."),
@@ -76,7 +77,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    if (!session.Running) session.Start(settings.Port);
+                    if (!await StartCaptureWithHttps(tour)) return;
                     UpdateCaptureStatus();
                     ShowSentExchange(await session.SendAsync(new Packet { Url = TraceSession.SampleUrl }));
                     tour?.Close();

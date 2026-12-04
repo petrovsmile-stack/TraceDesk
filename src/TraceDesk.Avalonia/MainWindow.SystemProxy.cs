@@ -22,7 +22,7 @@ public sealed partial class MainWindow
         if (target == null || closing) return;
 
         bool started = !session.Running;
-        if (started) session.Start(settings.Port);
+        if (started && !await StartCaptureWithHttps()) return;
         int port = session.Port;
         try
         {
@@ -41,11 +41,7 @@ public sealed partial class MainWindow
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
         if (!session.Running)
         {
-            var manual = Command("Начать ручной захват", () => RunCaptureAction(() =>
-            {
-                session.Start(settings.Port);
-                return Task.CompletedTask;
-            }), toggle: false, icon: "Play");
+            var manual = Command("Начать ручной захват", () => RunCaptureAction(() => StartCaptureWithHttps()), toggle: false, icon: "Play");
             Describe(manual, $"Укажите {Address} в настройках прокси приложения.");
             menu.Items.Add(manual);
         }

@@ -176,31 +176,94 @@ public sealed partial class MainWindow
         await Dialog("Сертификат HTTPS", form);
     }
 
-    private async Task<bool> UnlockHttpsCertificate(Window owner)
+    private async Task<bool> StartCaptureWithHttps(Window? owner = null)
+    {
+        if (session.Running) return true;
+        if (!session.Certificates.IsReady && session.InspectHosts.Count > 0)
+        {
+            string? hint = null;
+            if (OperatingSystem.IsMacOS() && session.Certificates.HasStoredAuthority)
+            {
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        if (MacCertificateKeychain.Read(directory) is { } saved)
+                            session.UnlockCertificates(saved);
+                    });
+                }
+                catch (Exception ex) when (ex is IOException or CryptographicException or UnauthorizedAccessException)
+                {
+                    hint = "Не удалось разблокировать сертификат сохранённым паролем. Введите пароль вручную.";
+                }
+            }
+            while (!closing && !session.Certificates.IsReady)
+            {
+                try
+                {
+                    if (!await UnlockHttpsCertificate(owner ?? this, true, hint)) return false;
+                    break;
+                }
+                catch (CryptographicException)
+                {
+                    hint = "Не удалось открыть ключ. Проверьте пароль сертификата.";
+                }
+            }
+        }
+        if (closing) return false;
+        session.Start(settings.Port);
+        return true;
+    }
+
+    private async Task<bool> UnlockHttpsCertificate(Window owner, bool startingCapture = false, string? hint = null)
     {
         bool create = !session.Certificates.HasStoredAuthority;
         var password = new TextBox { PasswordChar = '●', Watermark = "Пароль сертификата", Classes = { "input" } };
         var confirmation = new TextBox { PasswordChar = '●', Watermark = "Повторите пароль", Classes = { "input" } };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
         error.Foreground = Application.Current!.Resources["Error"] as IBrush;
-        var form = new StackPanel { Width = 360, Spacing = 8, Children = { password } };
+        var form = new StackPanel { Width = 360, Spacing = 8 };
+        if (startingCapture)
+            form.Children.Add(ToolEditorUi.Note("Для просмотра запросов к выбранным HTTPS-хостам нужен сертификат. Без расшифровки будут видны только соединения CONNECT."));
+        form.Children.Add(password);
         if (create) form.Children.Add(confirmation);
+        var remember = new CheckBox { Content = "Запомнить в Связке ключей macOS" };
+        if (OperatingSystem.IsMacOS()) form.Children.Add(remember);
         form.Children.Add(error);
+        bool skip = false;
+        if (startingCapture)
+        {
+            var skipButton = new Button { Content = "Начать без расшифровки HTTPS", Classes = { "tool" } };
+            skipButton.Click += (_, _) => { skip = true; (TopLevel.GetTopLevel(form) as Window)?.Close(true); };
+            form.Children.Add(skipButton);
+        }
         string title = create ? "Создать сертификат HTTPS" : "Разблокировать сертификат HTTPS";
+        void SetError(string text)
+        {
+            error.Text = text;
+            error.IsVisible = true;
+        }
+        if (hint != null) SetError(hint);
         if (!await Dialog(title, form, create ? "Создать" : "Разблокировать", owner, () =>
         {
-            string? hint = string.IsNullOrWhiteSpace(password.Text) ? "Введите пароль сертификата." :
-                create && password.Text != confirmation.Text ? "Пароли должны совпадать." : null;
-            if (hint == null) return true;
-            error.Text = hint;
-            error.IsVisible = true;
+            if (string.IsNullOrWhiteSpace(password.Text)) SetError("Введите пароль сертификата.");
+            else if (create && password.Text != confirmation.Text) SetError("Пароли должны совпадать.");
+            else return true;
             return false;
-        }))
-            return false;
+        })) return false;
+        if (skip) return true;
 
         string secret = password.Text!;
         password.Text = confirmation.Text = "";
         await Task.Run(() => session.UnlockCertificates(secret));
+        if (OperatingSystem.IsMacOS() && remember.IsChecked == true)
+        {
+            try { await Task.Run(() => MacCertificateKeychain.Save(directory, secret)); }
+            catch (IOException ex)
+            {
+                await Dialog("Пароль не сохранён", ToolEditorUi.Note($"Сертификат разблокирован для этого сеанса. {ex.Message}"), owner: owner);
+            }
+        }
         return true;
     }
 }
