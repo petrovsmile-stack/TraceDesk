@@ -189,7 +189,7 @@
     <Setter Property="Opacity" Value="1" />
     <Setter Property="IsHitTestVisible" Value="True" />
   </Style>
-  <Style Selector="TextBox.urlSearch /template/ TextPresenter#PART_TextPresenter">
+  <Style Selector="TextBox.journalSearch /template/ TextPresenter#PART_TextPresenter">
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="TextBox.journalSearch:pointerover /template/ Border#PART_BorderElement, TextBox.journalSearch:focus /template/ Border#PART_BorderElement">

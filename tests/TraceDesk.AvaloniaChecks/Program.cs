@@ -98,9 +98,19 @@ try
     var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
     var toolbarActions = toolbar.GetVisualDescendants().OfType<Control>()
         .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel")).ToArray();
-    Check(toolbar.Bounds.Height == 29 && toolbarActions.Length > 6 && toolbarActions.All(c =>
+    Check(toolbar.Bounds.Height == 35 && toolbarActions.Length > 6 && toolbarActions.All(c =>
         c.Bounds.Height > 0 && c.Bounds.Height <= 29 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
-        "journal toolbar is 29 pixels high and centers its labels, search field and actions");
+        "journal toolbar is 35 pixels high and centers its labels, search field and actions");
+    var hostField = owner.FindControl<TextBox>("HostSearch")!;
+    var urlField = owner.FindControl<TextBox>("UrlSearch")!;
+    var header = (Grid)owner.FindControl<TextBlock>("HostHeading")!.Parent!;
+    var sources = owner.FindControl<ScrollViewer>("SourcesScroll")!;
+    double Top(Control control) => control.TranslatePoint(default, owner)!.Value.Y;
+    Check(hostField.Bounds.Height == 29 && urlField.Bounds.Height == 29 &&
+        Top(urlField) - Top(toolbar) == 3 && Top(toolbar) + toolbar.Bounds.Height - (Top(urlField) + urlField.Bounds.Height) == 3 &&
+        Top(hostField) - (Top(header) + header.Bounds.Height) == 3 &&
+        Top(sources) - (Top(hostField) + hostField.Bounds.Height) == 3,
+        "host and URL search fields are 29 pixels high with three pixels above and below each field");
     Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
         && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
         "capture indicator, status and proxy address align on the same line");
