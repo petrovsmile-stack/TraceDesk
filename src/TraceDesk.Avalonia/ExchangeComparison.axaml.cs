@@ -242,7 +242,7 @@ public sealed partial class ExchangeComparison : UserControl
         ToolTip.SetTip(FormatJson, FormatJson.IsEnabled ? null : "Сравнение по ключам использует форматированный JSON");
         if (Left is not { } left || Right is not { } right)
         {
-            SetSummary("В журнале выберите два запроса → ПКМ → «Сравнить запросы».");
+            SetSummary("Выберите в журнале хотя бы два запроса и нажмите «Сравнить выбранные» в контекстном меню.");
             return;
         }
         using var work = new CancellationTokenSource();
@@ -264,7 +264,7 @@ public sealed partial class ExchangeComparison : UserControl
             rightSyntax = b;
             ArrayKeys.IsVisible = result.Arrays != null;
             int changed = result.Rows.Count(row => row.Changed);
-            string status = changed != 0 ? $"Строк с различиями: {changed}"
+            string status = changed != 0 ? ""
                 : result.Reordered ? "Совпадает без учёта порядка" : "Совпадает";
             if (result.Truncated) status += " · тело усечено при захвате";
             if (order && !result.IgnoreOrderApplied) status += " · для сравнения без порядка нужны два полных тела JSON";
@@ -285,7 +285,8 @@ public sealed partial class ExchangeComparison : UserControl
     {
         summaryColor = brush;
         Summary.Foreground = DiffText.BrushFor(brush);
-        Summary.Text = value;
+        Summary.Text = value.TrimStart(' ', '·');
+        Summary.IsVisible = Summary.Text.Length > 0;
     }
 
     private void UpdateHeaders()

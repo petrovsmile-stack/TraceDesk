@@ -14,6 +14,8 @@ public sealed class DiffOverview : Control
 
     internal event Action<int>? Jump;
     internal bool HasChanges => changes.Length != 0;
+    internal int Count => changes.Length;
+    internal int ActiveOrdinal => Math.Max(0, Array.BinarySearch(changes, active) + 1);
 
     internal void Update(IReadOnlyList<ComparedLine> rows)
     {
@@ -28,12 +30,18 @@ public sealed class DiffOverview : Control
 
     internal void MoveChange(int delta, int? visibleAnchor = null)
     {
-        if (changes.Length == 0) return;
+        int next = Target(delta, visibleAnchor);
+        if (next >= 0) Select(changes[next]);
+    }
+
+    internal int Target(int delta, int? visibleAnchor)
+    {
+        if (changes.Length == 0) return -1;
         int position = Array.BinarySearch(changes, visibleAnchor ?? active);
         int next = position >= 0 ? position + (visibleAnchor.HasValue && delta > 0 ? 0 : delta)
             : ~position - (delta < 0 ? 1 : 0);
         if (active < 0 && !visibleAnchor.HasValue && delta < 0) next = changes.Length - 1;
-        if ((uint)next < (uint)changes.Length) Select(changes[next]);
+        return (uint)next < (uint)changes.Length ? next : -1;
     }
 
     internal void SetActive(int index)

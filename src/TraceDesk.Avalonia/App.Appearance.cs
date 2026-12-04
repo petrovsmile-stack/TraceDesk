@@ -29,6 +29,7 @@ public sealed partial class App
         Resources["CodeFont"] = ResolveFont(settings.CodeFont, code: true);
         Resources["UiFontSize"] = (double)size;
         Resources["GridFontSize"] = (double)size - 1;
+        Resources["SecondaryFontSize"] = Math.Max(11d, size - 1);
         Resources["CodeFontSize"] = (double)size;
         Resources["JournalRowHeight"] = (double)size + 11;
         Resources["JournalHeaderHeight"] = (double)size + 13;

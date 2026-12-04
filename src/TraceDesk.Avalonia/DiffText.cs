@@ -23,6 +23,14 @@ public sealed class DiffText : TextEditor
     private ComparisonSyntax syntax = ComparisonSyntax.Empty;
     private (int Row, int Start, int Length)? search;
     private readonly DiffGutter gutter;
+    private ComparedLine? activeDifference;
+
+    internal void MarkDifference(ComparedLine? row)
+    {
+        if (ReferenceEquals(row, activeDifference)) return;
+        activeDifference = row;
+        gutter.InvalidateVisual();
+    }
 
     protected override Type StyleKeyOverride => typeof(TextEditor);
 
@@ -277,6 +285,8 @@ public sealed class DiffText : TextEditor
                 int? number = owner.RightSide ? row.RightNumber : row.LeftNumber;
                 string marker = row.IsFold ? (row.FoldExpanded ? "▾" : "▸") : owner.RightSide ? row.RightMarker : row.LeftMarker;
                 double y = line.VisualTop - view.VerticalOffset;
+                if (ReferenceEquals(row, owner.activeDifference))
+                    drawing.DrawRectangle(BrushFor("Accent"), null, new Rect(2, y + 1, 3, Math.Max(1, line.Height - 2)));
                 Draw(number?.ToString(CultureInfo.InvariantCulture) ?? "", "Muted", 42, true);
                 Draw(marker, row.IsFold ? "Muted" : owner.MarkerBrush, 48, false);
 

@@ -35,7 +35,7 @@
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />
           <MenuItem Header="Сравнение запросов" local:IconGlyph.MenuIcon="Compare" Click="OpenComparison" />
-          <MenuItem Header="Проверить захват" local:IconGlyph.MenuIcon="Play" Click="SendSampleRequest" />
+          <MenuItem Header="Создать тестовую запись" local:IconGlyph.MenuIcon="Play" Click="SendSampleRequest" />
           <Separator />
           <MenuItem Header="Брейкпоинты" local:IconGlyph.MenuIcon="Pause" Click="OpenBreakpoints" />
           <MenuItem Header="Локальная подмена" local:IconGlyph.MenuIcon="Map" Click="OpenMaps" />
@@ -224,7 +224,7 @@
                     <DataTemplate x:DataType="core:Exchange">
                       <Border Padding="2,1" Margin="6,0" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Center"
                               Background="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBackground}">
-                        <TextBlock Text="{Binding Response.Status}" FontSize="11"
+                        <TextBlock Text="{Binding Response.Status}" FontSize="{DynamicResource SecondaryFontSize}"
                                    Foreground="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBrush}" />
                       </Border>
                     </DataTemplate>
@@ -351,19 +351,21 @@
     <Grid Grid.Row="2" x:Name="ToolWorkspaces" IsVisible="False" />
     <Border Grid.Row="3" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
             BorderThickness="0,1,0,0" Padding="9,2">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse x:Name="CaptureLight" Width="8" Height="8" VerticalAlignment="Center" />
-          <TextBlock x:Name="CaptureState" VerticalAlignment="Center" FontSize="12" />
+          <TextBlock x:Name="CaptureState" VerticalAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}" />
         </StackPanel>
         <Button Grid.Column="1" x:Name="Listener" Background="Transparent" Padding="4,2" MinHeight="22"
-                FontFamily="Consolas, Menlo, monospace" FontSize="12" Click="CopyAddress" ToolTip.Tip="Скопировать адрес прокси" />
-        <TextBlock Grid.Column="2" x:Name="Feedback" Classes="muted" FontSize="12"
+                FontFamily="{DynamicResource CodeFont}" FontSize="{DynamicResource SecondaryFontSize}" Click="CopyAddress" ToolTip.Tip="Скопировать адрес прокси" />
+        <TextBlock Grid.Column="2" x:Name="Feedback" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-        <CheckBox Grid.Column="3" x:Name="AutoScroll" Content="Автопрокрутка" FontSize="12" MinHeight="23" />
-        <TextBlock Grid.Column="4" x:Name="CountLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="5" x:Name="SizeLabel" Classes="muted" FontSize="12" VerticalAlignment="Center" />
-        <StackPanel Grid.Column="6" x:Name="ToolIndicators" Orientation="Horizontal" Spacing="5" />
+        <StackPanel Grid.Column="3" x:Name="JournalStatistics" Orientation="Horizontal" Spacing="10">
+          <CheckBox x:Name="AutoScroll" Content="Автопрокрутка" FontSize="{DynamicResource SecondaryFontSize}" MinHeight="23" />
+          <TextBlock x:Name="CountLabel" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" />
+          <TextBlock x:Name="SizeLabel" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="4" x:Name="ToolIndicators" Orientation="Horizontal" Spacing="5" />
       </Grid>
     </Border>
   </Grid>

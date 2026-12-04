@@ -89,12 +89,11 @@ public sealed partial class MainWindow
         }), "Clear"));
         MenuItem Export() => Command(rows.Length == 1 ? "Экспортировать запрос в HAR" : "Экспортировать выбранные запросы в HAR",
             () => ExportHarRows(rows), icon: "Export");
-        MenuItem Compare() => ShortcutItem("compare", Command(rows.Length == 1 ? "Добавить в сравнение" : "Сравнить запросы",
+        MenuItem Compare() => ShortcutItem("compare", Command(rows.Length == 1 ? "Добавить в сравнение" : $"Сравнить выбранные ({rows.Length})",
             () => CompareJournalSelection(fromShortcut: false), "Compare"));
         if (rows.Length > 1)
         {
-            var multi = new List<Control>();
-            if (rows.Length == 2) multi.Add(Compare());
+            var multi = new List<Control> { Compare() };
             multi.Add(Command("Копировать URL выбранных запросов",
                 () => CopyText(string.Join(Environment.NewLine, rows.Select(row => row.Request.Url))), icon: "Copy"));
             multi.Add(Export());

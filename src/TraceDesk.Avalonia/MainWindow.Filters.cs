@@ -100,14 +100,22 @@ public sealed partial class MainWindow
 
     private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action? toggle = null)
     {
-        var text = new TextBlock { Text = caption, FontSize = 11, MaxWidth = 140,
+        var text = new TextBlock { Text = caption, MaxWidth = 140, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center,
             TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis };
         if (!enabled) text.TextDecorations = global::Avalonia.Media.TextDecorations.Strikethrough;
-        var tag = Button("", toggle ?? (() => { }));
-        tag.Content = text;
-        tag.Classes.Add("filterTag");
+        text.Bind(TextBlock.FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SecondaryFontSize"));
+        Control tag = text;
+        if (toggle != null)
+        {
+            var button = Button("", toggle);
+            button.Content = text;
+            button.Classes.Add("filterTag");
+            string action = enabled ? "Отключить условие" : "Включить условие";
+            AutomationProperties.SetName(button, $"{action} «{caption}»");
+            tag = button;
+            hint = $"{action} · {hint}";
+        }
         ToolTip.SetTip(tag, hint);
-        AutomationProperties.SetName(tag, caption);
         var close = Button("", remove);
         close.Content = new IconGlyph { Kind = "Close", Width = 11, Height = 11 };
         close.Classes.Add("filterTag");

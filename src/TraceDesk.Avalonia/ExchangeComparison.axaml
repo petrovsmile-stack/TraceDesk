@@ -131,10 +131,13 @@
         </StackPanel>
       </Button>
       <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
-      <Button x:Name="PreviousDifference" Classes="tool diffAction" Content="↑" Click="MoveDifference"
+      <StackPanel x:Name="DifferenceNavigation" Orientation="Horizontal" Spacing="4" IsVisible="False">
+        <Button x:Name="PreviousDifference" Classes="tool diffAction" Content="↑" Click="MoveDifference"
               AutomationProperties.Name="Предыдущее отличие" ToolTip.Tip="Предыдущее отличие (S)" />
-      <Button x:Name="NextDifference" Classes="tool diffAction" Content="↓" Click="MoveDifference"
+        <TextBlock x:Name="DifferencePosition" VerticalAlignment="Center" />
+        <Button x:Name="NextDifference" Classes="tool diffAction" Content="↓" Click="MoveDifference"
               AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)" />
+      </StackPanel>
     </WrapPanel>
     <local:UrlPreview x:Name="SharedUrl" Grid.Row="1" Margin="7,0,7,5" IsVisible="False" />
     <Grid Grid.Row="2" ColumnDefinitions="*,1,*,18" Background="{DynamicResource SurfaceAlt}">

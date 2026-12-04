@@ -82,7 +82,7 @@
   </Style>
   <Style Selector="TextBlock.sourceGroup">
     <Setter Property="Foreground" Value="{DynamicResource SideMuted}" />
-    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
     <Setter Property="Margin" Value="5,6,0,3" />
   </Style>
   <Style Selector="Expander.sources">

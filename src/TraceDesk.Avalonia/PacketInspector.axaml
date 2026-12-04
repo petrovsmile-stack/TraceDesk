@@ -52,7 +52,7 @@
         <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
               Data="M3,3 H9 V9 H3 Z M15,15 H21 V21 H15 Z M12,4 H20 V11 M19,8 L22,11 19,14 M12,20 H4 V13 M5,16 L2,13 5,10" />
       </Button>
-      <TextBlock x:Name="Caption" Classes="muted" FontSize="12" Margin="0,5,0,0" IsHitTestVisible="False" />
+      <TextBlock x:Name="Caption" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" Margin="0,5,0,0" IsHitTestVisible="False" />
     </StackPanel>
   </Panel>
 </UserControl>
