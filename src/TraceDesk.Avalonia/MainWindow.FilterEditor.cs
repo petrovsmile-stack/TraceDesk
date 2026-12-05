@@ -55,6 +55,20 @@ public sealed partial class MainWindow
         return chip;
     }
 
+    private static ToggleButton JoinOption(string text, string hint, string? name = null)
+    {
+        var button = new ToggleButton { Content = text, Classes = { "filterJoinOption" } };
+        AutomationProperties.SetName(button, name ?? text);
+        ToolTip.SetTip(button, hint);
+        return button;
+    }
+
+    private static Border JoinSegment(ToggleButton all, ToggleButton any) => new()
+    {
+        Classes = { "filterJoin" },
+        Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { all, any } }
+    };
+
     private async void EditAdvancedFilters(object? sender, RoutedEventArgs e)
     {
         if (FilterScrim.IsVisible) return;
@@ -82,7 +96,7 @@ public sealed partial class MainWindow
         var labels = new ToggleButton { Content = Row(labelsIcon, labelsText), Classes = { "filterLabels" } };
         AutomationProperties.SetName(labels, "Метки условий");
         ToolTip.SetTip(labels, "Показывать поля для меток условий в журнале");
-        var separators = new List<(ToggleButton Button, TextBlock Text)>();
+        var separators = new List<(ToggleButton All, ToggleButton Any)>();
         var expression = Note();
         expression.Classes.Add("filterExpression");
         expression.MaxLines = 3;
@@ -173,11 +187,17 @@ public sealed partial class MainWindow
 
         void SyncGroupJoin()
         {
-            foreach (var (connector, text) in separators)
+            foreach (var (all, any) in separators)
             {
-                connector.IsChecked = matchAny;
-                text.Text = matchAny ? "ИЛИ" : "И";
+                all.IsChecked = !matchAny;
+                any.IsChecked = matchAny;
             }
+        }
+        void SetGroupJoin(bool useAny)
+        {
+            matchAny = useAny;
+            SyncGroupJoin();
+            Changed();
         }
         void RebuildGroups()
         {
@@ -188,16 +208,14 @@ public sealed partial class MainWindow
                 var card = cards[i];
                 if (i > 0)
                 {
-                    var join = Label("");
-                    var connector = new ToggleButton
-                    {
-                        Content = Row(join, Label("⇄")), Classes = { "groupConnector" },
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    };
-                    AutomationProperties.SetName(connector, "Объединять группы через ИЛИ");
-                    ToolTip.SetTip(connector, "Все группы (И) или любая группа (ИЛИ)");
-                    connector.Click += (_, _) => { matchAny = connector.IsChecked == true; SyncGroupJoin(); Changed(); };
-                    separators.Add((connector, join));
+                    var all = JoinOption("И", "Должны выполняться все группы", "Объединять группы через И");
+                    var any = JoinOption("ИЛИ", "Достаточно любой группы", "Объединять группы через ИЛИ");
+                    all.Click += (_, _) => SetGroupJoin(false);
+                    any.Click += (_, _) => SetGroupJoin(true);
+                    var connector = JoinSegment(all, any);
+                    connector.Classes.Add("groupConnector");
+                    connector.HorizontalAlignment = HorizontalAlignment.Center;
+                    separators.Add((all, any));
                     groups.Children.Add(connector);
                 }
                 card.SetGroupPosition(i, cards.Count);
@@ -431,11 +449,7 @@ public sealed partial class MainWindow
                 Children = { nameHeading, name, editName }
             };
             Add(header, title, 0);
-            Add(header, new Border
-            {
-                Classes = { "filterJoin" },
-                Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { all, any } }
-            }, 0, 1);
+            Add(header, JoinSegment(all, any), 0, 1);
             Add(header, joinHint, 0, 2);
             Add(header, Row(Up, Remove), 0, 3);
             foreach (var action in new[] { editName, Up, Remove }) action.Classes.Add("filterIconAction");
@@ -449,14 +463,6 @@ public sealed partial class MainWindow
         {
             nameHeading.Text = groupName.Length > 0 ? groupName : defaultName;
             ToolTip.SetTip(nameHeading, groupName.Length > 0 ? groupName : null);
-        }
-
-        private static ToggleButton JoinOption(string text, string hint)
-        {
-            var button = new ToggleButton { Content = text, Classes = { "filterJoinOption" } };
-            AutomationProperties.SetName(button, text);
-            ToolTip.SetTip(button, hint);
-            return button;
         }
 
         private void SetJoin(bool requireAll)

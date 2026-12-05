@@ -79,7 +79,6 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="Window.journalFilterEditor ToggleButton.filterJoinOption,
-                   Window.journalFilterEditor ToggleButton.groupConnector,
                    Window.journalFilterEditor ToggleButton.filterLabels">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -107,16 +106,10 @@
   <Style Selector="TextBlock.filterJoinHint">
     <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
   </Style>
-  <Style Selector="Window.journalFilterEditor ToggleButton.groupConnector">
-    <Setter Property="Background" Value="{DynamicResource FilterGroupSurface}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="12" />
+  <Style Selector="Window.journalFilterEditor Border.groupConnector ToggleButton.filterJoinOption">
     <Setter Property="Foreground" Value="{DynamicResource FilterGroupAccent}" />
-    <Setter Property="Padding" Value="10,1" />
-    <Setter Property="MinHeight" Value="24" />
   </Style>
-  <Style Selector="Window.journalFilterEditor ToggleButton.groupConnector:checked /template/ ContentPresenter">
+  <Style Selector="Window.journalFilterEditor Border.groupConnector ToggleButton.filterJoinOption:checked /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Selection}" />
     <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
   </Style>

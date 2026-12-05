@@ -531,13 +531,23 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Press(dialog, "Добавить группу условий");
     Values(dialog)[1].Text = "filter-preview.test/beta";
     Wait(() => HasText(dialog, "Совпадений: 0 из"));
-    var groupJoin = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
-        .Single(b => AutomationProperties.GetName(b) == "Объединять группы через ИЛИ");
-    groupJoin.IsChecked = true;
-    groupJoin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Press(dialog, "Добавить группу условий");
+    var groupOptions = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().ToArray();
+    var groupAll = groupOptions.Where(b => AutomationProperties.GetName(b) == "Объединять группы через И").ToArray();
+    var groupAny = groupOptions.Where(b => AutomationProperties.GetName(b) == "Объединять группы через ИЛИ").ToArray();
+    Check(groupAll.Length == 2 && groupAny.Length == 2 &&
+        groupAll.All(b => b.IsEffectivelyVisible && b.IsChecked == true) && groupAny.All(b => b.IsEffectivelyVisible && b.IsChecked == false),
+        "both operators are visible between groups, with AND selected by default");
+    Check(groupAny[0].Focus(NavigationMethod.Tab), "the between-group OR option can receive keyboard focus");
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     Wait(() => HasText(dialog, $"Совпадений: {samples.Length} из"));
+    Check(groupAll.All(b => b.IsChecked == false) && groupAny.All(b => b.IsChecked == true),
+        "the selected operator is synchronized between all groups");
+    groupAll[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => HasText(dialog, "Совпадений: 0 из"));
     Press(dialog, "Отмена");
-    Check(RowCount() == before, "switching groups to OR changes only the preview until applied");
+    Check(RowCount() == before, "switching the operator between groups changes only the preview until applied");
 
     dialog = Open();
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Поле")
