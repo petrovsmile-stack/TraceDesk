@@ -23,11 +23,12 @@
   <Style Selector="TabControl.packetTabs TabItem">
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="6,2" />
+    <Setter Property="CornerRadius" Value="0" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Background="{DynamicResource SurfaceAlt}">
+        <Border Background="{DynamicResource SurfaceAlt}" CornerRadius="{TemplateBinding CornerRadius}">
           <Border x:Name="PacketTabHighlight" Background="{TemplateBinding Background}"
                   Padding="{TemplateBinding Padding}" CornerRadius="5">
             <ContentPresenter Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
@@ -36,6 +37,15 @@
         </Border>
       </ControlTemplate>
     </Setter>
+  </Style>
+  <Style Selector="TabControl.packetTabs TabItem.firstPacketTab">
+    <Setter Property="CornerRadius" Value="5,0,0,5" />
+  </Style>
+  <Style Selector="TabControl.packetTabs TabItem.lastPacketTab">
+    <Setter Property="CornerRadius" Value="0,5,5,0" />
+  </Style>
+  <Style Selector="TabControl.packetTabs TabItem.firstPacketTab.lastPacketTab">
+    <Setter Property="CornerRadius" Value="5" />
   </Style>
   <Style Selector="TabControl.packetTabs TabItem:selected">
     <Setter Property="Background" Value="{DynamicResource Selection}" />

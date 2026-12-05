@@ -1027,6 +1027,10 @@ static void CheckInspectorTabs(MainWindow owner)
     var info = response.FindControl<TextBlock>("ImageInfo")!;
     var app = (App)Application.Current!;
 
+    static Border TabHighlight(TabItem tab) =>
+        tab.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "PacketTabHighlight");
+    static Border TabBackground(TabItem tab) => (Border)TabHighlight(tab).GetVisualParent()!;
+
     void Select(string path) => journal.SelectedItem = rows.Single(row => row.Path == path);
     void Toggle(TabItem source, string caption, bool visible)
     {
@@ -1048,9 +1052,14 @@ static void CheckInspectorTabs(MainWindow owner)
     Select("/json");
     var requestRaw = request.FindControl<TabItem>("RawTab")!;
     var responseRaw = response.FindControl<TabItem>("RawTab")!;
+    var requestTree = request.FindControl<TabItem>("TreeTab")!;
+    var rightCorners = new CornerRadius(0, 5, 5, 0);
     Toggle(requestHeaders, "Raw", true);
     Check(!requestRaw.IsVisible && responseRaw.IsVisible, "request and response tabs have independent visibility");
+    Check(TabBackground(requestTree).CornerRadius == rightCorners, "rounding moves to the last visible tab");
     Toggle(requestHeaders, "Raw", false);
+    Check(TabBackground(requestRaw).CornerRadius == rightCorners && TabBackground(requestTree).CornerRadius == default,
+        "restoring the last tab moves the rounding back");
 
     responseTabs.SelectedItem = body;
     Select("/cached.png");
@@ -1072,14 +1081,19 @@ static void CheckInspectorTabs(MainWindow owner)
     Wait(() => response.FindControl<Image>("PreviewImage")!.Source != null);
     Check(!body.IsVisible && !tree.IsVisible, "an image payload renders with the default image tabs");
 
+    var responseHeaders = response.FindControl<TabItem>("HeadersTab")!;
+    var timing = response.FindControl<TabItem>("TimingTab")!;
     foreach (string theme in new[] { "Meadow", "Signal" })
     {
         app.ApplyTheme(theme);
-        var highlight = image.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "PacketTabHighlight");
-        var background = (Border)highlight.GetVisualParent()!;
-        Check(Equals(highlight.Background, app.Resources["Selection"]) && highlight.CornerRadius.TopLeft == 5 &&
-            Equals(background.Background, app.Resources["SurfaceAlt"]) && background.CornerRadius.TopLeft == 0,
-            $"inspector tabs keep a continuous background and a rounded selection in {theme}");
+        var highlight = TabHighlight(image);
+        Check(Equals(highlight.Background, app.Resources["Selection"]) && highlight.CornerRadius == new CornerRadius(5) &&
+            Equals(TabBackground(image).Background, app.Resources["SurfaceAlt"]) && TabBackground(image).CornerRadius == default,
+            $"inspector tabs keep a continuous background between tabs and a rounded selection in {theme}");
+        Check(!responseHeaders.IsSelected && !timing.IsSelected &&
+            TabBackground(responseHeaders).CornerRadius == new CornerRadius(5, 0, 0, 5) &&
+            TabBackground(timing).CornerRadius == rightCorners,
+            $"inactive outer tabs use the same corner radius as the selection in {theme}");
     }
     Select("/json");
     Check(body.IsVisible && tree.IsVisible && !image.IsVisible, "JSON responses keep body and tree tabs");
