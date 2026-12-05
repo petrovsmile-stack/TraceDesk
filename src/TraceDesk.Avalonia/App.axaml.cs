@@ -141,13 +141,13 @@ public sealed partial class App : Application
         Resources["ExpanderHeaderBorderBrushPressed"] = Resources["InputLine"];
         Resources["ExpanderContentBackground"] = Resources["Surface"];
         Resources["ExpanderContentBorderBrush"] = Resources["Line"];
-        Resources["ComboBoxDropDownBackground"] = Resources["SurfaceAlt"];
+        Resources["ComboBoxDropDownBackground"] = Resources["Surface"];
         Resources["ComboBoxDropDownBorderBrush"] = Resources["Line"];
         Resources["ComboBoxItemBackgroundPointerOver"] = Resources["Hover"];
         Resources["ComboBoxItemForegroundPointerOver"] = Resources["Ink"];
-        Resources["ComboBoxItemBackgroundSelected"] = Resources["Selection"];
+        Resources["ComboBoxItemBackgroundSelected"] = Resources["SurfaceAlt"];
         Resources["ComboBoxItemForegroundSelected"] = Resources["SelectionInk"];
-        Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Selection"];
+        Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Hover"];
         Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
         Resources["SearchField"] = theme.Key == "Harbor" ? Brush.Parse("#303342") : Resources["Surface"];
         Resources["InspectorSearchMatch"] = Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");

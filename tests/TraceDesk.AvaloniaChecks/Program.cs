@@ -599,7 +599,10 @@ static void CheckAppearanceMenu(MainWindow owner)
         "both font selectors offer DejaVu Sans Mono and Monaco");
     var picker = fonts[1];
     picker.SelectedIndex = 2;
-    picker.IsDropDownOpen = true;
+    var trigger = picker.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "Background");
+    Check(trigger.Background is ISolidColorBrush { Color.A: 0 }, "closed dropdown has a quiet background");
+    picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F4 });
+    Check(picker.IsDropDownOpen, "F4 opens the compact dropdown");
     Wait(() => picker.ContainerFromIndex(1) is ComboBoxItem { Bounds.Width: > 0 });
     var listPopup = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
     var listBorder = (Border)listPopup.Child!;
@@ -608,14 +611,28 @@ static void CheckAppearanceMenu(MainWindow owner)
     ((IPseudoClasses)hovered.Classes).Add(":pointerover");
     var hoverContent = hovered.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
     var selectedContent = selected.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
-    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    var selectedBar = selected.GetVisualDescendants().OfType<Border>().Single(p => p.Name == "SelectionBar");
+    var selectedCheck = selected.GetVisualDescendants().OfType<IconGlyph>().Single(p => p.Name == "SelectionCheck");
+    var hoveredCheck = hovered.GetVisualDescendants().OfType<IconGlyph>().Single(p => p.Name == "SelectionCheck");
+    foreach (var (theme, _, _) in App.Themes)
     {
         app.ApplyTheme(theme);
-        Check(Equals(listBorder.Background, app.Resources["SurfaceAlt"]) && Equals(listBorder.BorderBrush, app.Resources["Line"])
-            && Equals(hoverContent.Background, app.Resources["Hover"]) && Equals(selectedContent.Background, app.Resources["Selection"]),
-            $"open font dropdown uses theme for surface, border, hover and selection ({theme})");
+        Dispatcher.UIThread.RunJobs();
+        Check(picker.IsDropDownOpen && Equals(trigger.Background, app.Resources["SurfaceAlt"])
+            && Equals(listBorder.Background, app.Resources["Surface"]) && Equals(listBorder.BorderBrush, app.Resources["Line"]),
+            $"compact dropdown updates the open field and popup palette ({theme})");
+        Check(Equals(hoverContent.Background, app.Resources["Hover"]) && Equals(selectedContent.Background, app.Resources["SurfaceAlt"]),
+            $"compact dropdown updates hover and selection backgrounds ({theme})");
+        Check(selectedBar.IsVisible && Equals(selectedBar.Background, app.Resources["Accent"])
+            && selectedCheck.IsVisible && Equals(selectedCheck.Foreground, app.Resources["Accent"]) && !hoveredCheck.IsVisible,
+            $"compact dropdown updates the selected row markers ({theme})");
     }
-    picker.IsDropDownOpen = false;
+    picker.SelectedIndex = 1;
+    Check(hoveredCheck.IsVisible && !selectedCheck.IsVisible && !selectedBar.IsVisible,
+        "compact dropdown marks follow the selected item");
+    picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+    Check(!picker.IsDropDownOpen && picker.SelectedIndex == 1, "Escape closes the dropdown and preserves selection");
+    app.ApplyTheme("Harbor");
     dialog.Close();
 }
 
