@@ -66,6 +66,17 @@ internal static partial class Program
         listener.Start(); return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
+    private static MainWindow OpenSavedSettings(string source, string profileName, IUserProxySettings settings, string settingsFile)
+    {
+        // The source window still owns its journal. The new window only needs the saved settings.
+        string profile = Directory.CreateDirectory(Path.Combine(source, profileName)).FullName;
+        File.Copy(Path.Combine(source, settingsFile), Path.Combine(profile, settingsFile));
+
+        var window = new MainWindow(profile, settings) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        window.Show();
+        return window;
+    }
+
     private static async Task Check(App app, string? images, bool comparisonOnly, bool mapOnly)
     {
         var builder = WebApplication.CreateBuilder();
@@ -957,7 +968,6 @@ internal static partial class Program
         cfg.Breakpoints.Add(new() { Stage = "Both", Host = "api.example.test", Path = "/items/12" });
         cfg.BreakpointsEnabled = false;
         cfg.Scripts.Add(new() { Pattern = url, ResponseCode = "message.body = 'script';" });
-        cfg.ScriptHosts.Add("api.example.test");
         cfg.ScriptsEnabled = false;
         engine.Save(cfg);
         var parent = Directory.CreateDirectory(Path.Combine(directory, "elsewhere"));

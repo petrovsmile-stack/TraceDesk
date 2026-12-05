@@ -55,7 +55,6 @@ internal static class RulesChecks
         Check(File.ReadAllText(map.FilePath) == """{"ok":false}""", "файл подмены");
         engine = new RuleEngine(directory);
         var rules = engine.Read();
-        rules.ScriptHosts = ["localhost"];
         rules.Scripts = [
             new() { Name = "first", Pattern = "http://localhost/*", MatchKind = "Mask",
                 RequestCode = "message.body = 'edited';",

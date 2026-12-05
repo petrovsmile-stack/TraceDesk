@@ -18,6 +18,8 @@ public enum IconKind
 /// <summary>Monochrome 24-unit stroke icons. Buttons retain their original content and automation names.</summary>
 public sealed class IconGlyph : FrameworkElement
 {
+    private static readonly Dictionary<IconKind, Geometry> Shapes = new();
+
     public static readonly DependencyProperty KindProperty = DependencyProperty.RegisterAttached(
         nameof(Kind), typeof(IconKind), typeof(IconGlyph), new FrameworkPropertyMetadata(IconKind.None, KindChanged));
     public static readonly DependencyProperty IconOnlyProperty = DependencyProperty.RegisterAttached(
@@ -32,6 +34,12 @@ public sealed class IconGlyph : FrameworkElement
     {
         TextElement.ForegroundProperty.OverrideMetadata(typeof(IconGlyph), new FrameworkPropertyMetadata(
             Brushes.Black, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsRender));
+
+        foreach (var kind in Enum.GetValues<IconKind>())
+        {
+            if (ToolbarIcons.Paths.TryGetValue(kind.ToString(), out var path))
+                Shapes.Add(kind, Shape(path));
+        }
     }
 
     public IconGlyph()
@@ -72,7 +80,4 @@ public sealed class IconGlyph : FrameworkElement
         result.Freeze();
         return result;
     }
-
-    private static readonly Dictionary<IconKind, Geometry> Shapes = ToolbarIcons.Paths.ToDictionary(
-        item => Enum.Parse<IconKind>(item.Key), item => Shape(item.Value));
 }

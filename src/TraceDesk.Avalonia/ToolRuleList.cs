@@ -28,7 +28,7 @@ internal sealed class ToolRuleList : Grid
 
     private static readonly DataFormat<string> ScriptIdFormat = DataFormat.CreateStringApplicationFormat("TraceDesk-ScriptId");
 
-    internal ToolRuleList(RuleEngine engine, RuleTool kind, Action<Rule?> edit, Action editScriptHosts)
+    internal ToolRuleList(RuleEngine engine, RuleTool kind, Action<Rule?> edit)
     {
         this.engine = engine;
         this.kind = kind;
@@ -89,7 +89,6 @@ internal sealed class ToolRuleList : Grid
                 duplicate.IsEnabled = false;
                 table.SelectionChanged += (_, _) => duplicate.IsEnabled = table.SelectedItem is ScriptRule;
                 actions.Children.Add(duplicate);
-                actions.Children.Add(Button("Тестовые хосты…", editScriptHosts, icon: "Hosts"));
                 InstallScriptReorder();
                 break;
         }

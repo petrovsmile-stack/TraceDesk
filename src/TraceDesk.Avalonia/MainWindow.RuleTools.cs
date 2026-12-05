@@ -105,31 +105,7 @@ public sealed partial class MainWindow
                     case RuleTool.Scripts: OpenScriptEditor(rule as ScriptRule); break;
                 }
             });
-        }, () => _ = EditScriptHosts()), ToolRuleList.Title(kind), key);
-    }
-
-    private async Task EditScriptHosts()
-    {
-        var input = Input(string.Join(Environment.NewLine, session.Rules.Read().ScriptHosts));
-        input.AcceptsReturn = true;
-        input.MinHeight = 170;
-        input.MinWidth = 390;
-        var status = Note();
-        await Dialog("Тестовые хосты", new StackPanel
-        {
-            Spacing = 6, Children = { Field("По одному имени на строку", input), status }
-        }, "Сохранить", validate: () =>
-        {
-            try
-            {
-                var set = session.Rules.Read();
-                set.ScriptHosts = (input.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries |
-                    StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                session.Rules.Save(set);
-                return true;
-            }
-            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); return false; }
-        }, draft: () => input.Text);
+        }), ToolRuleList.Title(kind), key);
     }
 
     private void EditSelectedMap(object? sender, RoutedEventArgs e)

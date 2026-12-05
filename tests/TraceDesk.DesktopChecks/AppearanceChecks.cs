@@ -153,8 +153,7 @@ internal static partial class Program
         CheckThat(colors.Count == ThemeManager.Themes.Count && new[] { "Светло-серая", "Серая", "Тёмно-серая" }
             .All(name => window.ThemeMenu.Items.Cast<MenuItem>().Any(item => Equals(item.Header, name))), "серые темы доступны в меню, фон каждой темы различается");
         var saved = ThemeManager.CurrentId;
-        var restored = new MainWindow(data, settings) { ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
-        restored.Show();
+        var restored = OpenSavedSettings(data, "saved-theme", settings, "theme.txt");
         try
         {
             var actual = ((SolidColorBrush)restored.ContentArea.Background).Color;

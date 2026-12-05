@@ -91,7 +91,6 @@ public sealed class RuleSet
     public bool BreakpointsEnabled { get; set; } = true;
     public bool MapsEnabled { get; set; } = true;
     public bool ScriptsEnabled { get; set; } = true;
-    public List<string> ScriptHosts { get; set; } = [];
     public List<ScriptRule> Scripts { get; set; } = [];
     public List<BreakpointRule> Breakpoints { get; set; } = [];
     public List<MapRule> Maps { get; set; } = [];
@@ -360,11 +359,8 @@ public sealed class RuleEngine
     {
         RuleSet rules;
         lock (_gate) rules = _state;
-        Uri initial = new(request.Url);
         ScriptRule? script = null;
-        if (rules.ScriptsEnabled && rules.ScriptHosts.Any(h =>
-                h.Equals(initial.IdnHost, StringComparison.OrdinalIgnoreCase) ||
-                h.Equals(initial.Authority, StringComparison.OrdinalIgnoreCase)))
+        if (rules.ScriptsEnabled)
         {
             foreach (var candidate in rules.Scripts.Where(s => s.MatchesMethod(request.Method)))
             {

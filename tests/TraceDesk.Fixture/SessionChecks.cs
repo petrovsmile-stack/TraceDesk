@@ -110,7 +110,6 @@ internal static class SessionChecks
         }) { Timeout = TimeSpan.FromSeconds(12) };
         session.Rules.Save(new RuleSet
         {
-            ScriptHosts = [new Uri(origin).Host],
             Scripts =
             [
                 new() { Name = "native request", Pattern = origin + "/stream-check", RequestCode = "return message;", ResponseCode = " \n" },
@@ -240,7 +239,6 @@ internal static class SessionChecks
         await using var restored = new TraceSession(directory);
         restored.Start(0);
         var settings = restored.Rules.Read();
-        settings.ScriptHosts.Add("127.0.0.1");
         settings.Scripts = [ new() { Name="first", Pattern=origin+"/items", ResponseCode="message.body = JSON.stringify({flag:true});" },
                              new() { Name="second", Pattern=origin+"/items", ResponseCode="message.body = JSON.stringify({flag:false});" } ];
         settings.Breakpoints.Add(new() { Host="127.0.0.1",Path="/items",Stage="Response" });

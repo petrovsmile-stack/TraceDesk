@@ -207,17 +207,7 @@ internal sealed partial class McpService
         };
         if (operation == "rule_enable") rule.Enabled = args.Flag("enabled", required: true);
         else ApplyRuleFields(rule, args);
-        if (rule.Enabled)
-        {
-            RequireLoopback(RuleLoopback(rule));
-            if (rule is ScriptRule script)
-            {
-                var target = HttpUrl(script.Pattern);
-                if (!config.ScriptHosts.Contains(target.IdnHost, StringComparer.OrdinalIgnoreCase) &&
-                    !config.ScriptHosts.Contains(target.Authority, StringComparer.OrdinalIgnoreCase))
-                    config.ScriptHosts.Add(target.IdnHost);
-            }
-        }
+        if (rule.Enabled) RequireLoopback(RuleLoopback(rule));
         if (rule is MapRule map && (args.HasBody || existing == null))
             session.Rules.SaveMap(map, args.Body());
         else
