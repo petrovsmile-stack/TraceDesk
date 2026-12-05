@@ -51,6 +51,11 @@ try
         CheckJournalFilterEditor(owner);
         return;
     }
+    if (args is ["--verify-selection-actions"])
+    {
+        CheckJournalSelectionActions(owner);
+        return;
+    }
 
     CheckRuleEditors(owner);
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
@@ -157,6 +162,7 @@ try
     CheckRawInspectors(owner);
     CheckJournalInspector(owner);
     CheckDurationEditor(owner);
+    CheckJournalSelectionActions(owner);
     CheckComparison(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
@@ -842,6 +848,39 @@ static void CheckHostUpdates(MainWindow owner)
     Check(!VisibleOrder().Contains("Выбранные"), "selecting a path moves its host up within the pinned section");
     Call(owner, "ClearHosts", null, new RoutedEventArgs());
     Wait(() => VisibleOrder().SequenceEqual(normalOrder));
+}
+
+static void CheckJournalSelectionActions(MainWindow owner)
+{
+    const string host = "selection-actions.test";
+    var session = Field<TraceSession>(owner, "session");
+    session.Import(Enumerable.Range(1, 2).Select(number => new JournalImport.Entry(
+        new Packet { Url = $"https://{host}/{number}" }, new Packet { Status = 200, Text = $"item {number}" },
+        DateTimeOffset.Now, 0)));
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var bar = owner.FindControl<Border>("JournalSelectionBar")!;
+    var rows = journal.ItemsSource.Cast<Exchange>().Where(row => row.Host == host).ToArray();
+    journal.SelectedItem = rows[0];
+    Check(!bar.IsVisible, "the selection bar is hidden for a single entry");
+    journal.SelectedItems.Add(rows[1]);
+    var actions = ((StackPanel)bar.Child!).Children.OfType<Button>().ToArray();
+    Wait(() => bar.IsEffectivelyVisible && actions[0].Bounds.Width > 0);
+    Check(actions.Select(button => button.Content as string).SequenceEqual(["Сравнить", "Удалить", "Экспорт"]),
+        "the selection bar shows compare, delete and export in order");
+
+    Check(actions[0].Focus(NavigationMethod.Tab), "the compare button accepts keyboard focus");
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    ExchangeComparison? comparison = null;
+    Wait(() => (comparison = Field<Control?>(owner, "activeWorkspace") as ExchangeComparison) is { Left: not null, Right: not null });
+    Check(new[] { comparison!.Left!.Id, comparison.Right!.Id }.Order().SequenceEqual(rows.Select(row => row.Id).Order()),
+        "the compare button opens both selected journal entries");
+    Call(owner, "CloseWorkspace", comparison);
+    Wait(() => bar.IsEffectivelyVisible);
+    actions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !bar.IsVisible && !journal.ItemsSource.Cast<Exchange>().Any(row => row.Host == host));
+    Check(!session.Snapshot().Any(row => row.Host == host), "the delete button removes the selected journal entries");
 }
 
 static void CheckComparison(MainWindow owner)

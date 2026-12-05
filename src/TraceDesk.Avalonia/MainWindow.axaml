@@ -361,9 +361,9 @@
                     HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,8,8,15">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <TextBlock x:Name="JournalSelectionCount" Classes="mono" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
-                <Button Classes="tool" Content="Экспорт" Click="ExportSelection" />
+                <Button Classes="tool" Content="Сравнить" Click="CompareSelection" />
                 <Button Classes="tool" Content="Удалить" Click="DeleteSelection" />
-                <Button Classes="tool command" Content="Снять" Click="ClearJournalSelection" />
+                <Button Classes="tool" Content="Экспорт" Click="ExportSelection" />
               </StackPanel>
             </Border>
           </Grid>

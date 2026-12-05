@@ -13,6 +13,8 @@ public sealed partial class MainWindow
     internal ComparisonViewOptions ComparisonOptions { get; set; } = new();
     private string ArrayKeysFile => Path.Combine(directory, "comparison-array-keys.json");
 
+    private void CompareSelection(object? sender, RoutedEventArgs e) => CompareJournalSelection(fromShortcut: false);
+
     private void CompareJournalSelection(bool fromShortcut)
     {
         var selected = Journal.SelectedItems.OfType<Exchange>().ToHashSet();
