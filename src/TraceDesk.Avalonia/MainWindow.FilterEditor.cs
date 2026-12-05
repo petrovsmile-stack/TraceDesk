@@ -92,20 +92,22 @@ public sealed partial class MainWindow
         bool loading = false;
         bool closed = false;
         bool matchAny = false;
+        string[]? disabledDraftQuickFilters = null;
         Action? refreshPreset = null;
-        JournalFilterSet Read() => new(method.SelectedIndex, 0, cards.Select(card => card.Read())
+        JournalFilterSet Read() => new JournalFilterSet(method.SelectedIndex, 0, cards.Select(card => card.Read())
             .Select(g => g with { Conditions = g.Conditions.Where(c => !string.IsNullOrWhiteSpace(c.Value) || c.Name.Length > 0).ToArray() })
             .Where(g => g.Conditions.Length > 0 || g.Name.Length > 0).ToArray(),
             protocols.Where(p => p.Value.IsChecked == true).Select(p => p.Key).ToArray(),
-            statuses.Where(s => s.Value.IsChecked == true).Select(s => s.Key).ToArray(), matchAny);
+            statuses.Where(s => s.Value.IsChecked == true).Select(s => s.Key).ToArray(), matchAny)
+            .WithDisabledQuickFilters(disabledDraftQuickFilters);
         void Changed()
         {
             if (loading || closed) return;
             var set = Read();
             var parts = new List<string>();
-            if (set.Method > 0) parts.Add(FilterMethods[set.Method]);
-            if (set.Protocols is { Length: > 0 } selected) parts.Add("Протокол: " + string.Join(" или ", selected));
-            if (set.StatusClasses is { Length: > 0 } codes) parts.Add("Статус: " + string.Join(" или ", codes.Select(s => FilterStatuses[s])));
+            if (set.ActiveMethod > 0) parts.Add(FilterMethods[set.ActiveMethod]);
+            if (set.ReadActiveProtocols() is { Length: > 0 } selected) parts.Add("Протокол: " + string.Join(" или ", selected));
+            if (set.ReadActiveStatuses() is { Length: > 0 } codes) parts.Add("Статус: " + string.Join(" или ", codes.Select(s => FilterStatuses[s])));
             var groupRules = new List<string>();
             foreach (var group in set.Groups)
             {
@@ -221,6 +223,7 @@ public sealed partial class MainWindow
         {
             loading = true;
             matchAny = set.MatchAnyGroup;
+            disabledDraftQuickFilters = set.DisabledQuickFilters;
             method.SelectedIndex = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
             foreach (var (protocol, chip) in protocols) chip.IsChecked = set.Protocols?.Contains(protocol, StringComparer.OrdinalIgnoreCase) == true;
             var savedStatuses = set.ReadStatuses();
@@ -252,6 +255,7 @@ public sealed partial class MainWindow
         {
             loading = true;
             method.SelectedIndex = 0;
+            disabledDraftQuickFilters = null;
             foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsChecked = false;
             loading = false;
             Changed();

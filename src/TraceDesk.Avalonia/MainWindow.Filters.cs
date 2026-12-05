@@ -58,9 +58,23 @@ public sealed partial class MainWindow
         }
     }
     private sealed record JournalFilterSet(int Method, int Status, FilterGroup[] Groups, string[]? Protocols = null,
-        int[]? StatusClasses = null, bool MatchAnyGroup = false)
+        int[]? StatusClasses = null, bool MatchAnyGroup = false, string[]? DisabledQuickFilters = null)
     {
         internal int[] ReadStatuses() => (StatusClasses ?? [Status]).Where(s => s is >= 1 and <= 5).Distinct().Order().ToArray();
+        internal int ActiveMethod => Method > 0 && Method < FilterMethods.Length && QuickEnabled(FilterMethods[Method]) ? Method : 0;
+        internal int[] ReadActiveStatuses() => ReadStatuses().Where(status => QuickEnabled(FilterStatuses[status])).ToArray();
+        internal string[] ReadActiveProtocols() => (Protocols ?? []).Where(QuickEnabled).ToArray();
+
+        private bool QuickEnabled(string caption) => DisabledQuickFilters?.Contains(caption, StringComparer.Ordinal) != true;
+
+        internal JournalFilterSet WithDisabledQuickFilters(string[]? disabled)
+        {
+            if (disabled is not { Length: > 0 }) return this with { DisabledQuickFilters = null };
+            var captions = (Protocols ?? []).Concat(ReadStatuses().Select(status => FilterStatuses[status]));
+            if (Method > 0 && Method < FilterMethods.Length) captions = captions.Append(FilterMethods[Method]);
+            var valid = disabled.Intersect(captions, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            return this with { DisabledQuickFilters = valid.Length == 0 ? null : valid };
+        }
     }
     private FilterGroup[] filterGroups = [];
     private bool matchAnyFilterGroup;
@@ -69,8 +83,9 @@ public sealed partial class MainWindow
     private int selectedMethod;
     private string[] selectedProtocols = [];
     private int[] selectedStatuses = [];
+    private string[] disabledQuickFilters = [];
     private JournalFilterSet CurrentFilter() => new(selectedMethod, selectedStatuses.Length == 1 ? selectedStatuses[0] : 0,
-        filterGroups, selectedProtocols, selectedStatuses, matchAnyFilterGroup);
+        filterGroups, selectedProtocols, selectedStatuses, matchAnyFilterGroup, disabledQuickFilters.Length == 0 ? null : disabledQuickFilters);
 
     private void ScheduleUrlSearch()
     {
@@ -92,17 +107,16 @@ public sealed partial class MainWindow
     private void UpdateFilterLabel()
     {
         int count = filterGroups.Sum(group => group.Conditions.Count(condition => condition.Active)) +
-            (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length;
+            (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length - disabledQuickFilters.Length;
         FilterBadge.IsVisible = count > 0;
         FilterBadgeCount.Text = count.ToString();
         FilterButton.Classes.Set("active", count != 0);
         FilterTags.Children.Clear();
-        if (selectedMethod > 0) AddFilterTag(FilterMethods[selectedMethod], true, "Метод",
-            () => { selectedMethod = 0; FinishFilterChange(); });
-        foreach (var protocol in selectedProtocols) AddFilterTag(protocol, true, "Протокол",
-            () => { selectedProtocols = selectedProtocols.Where(p => p != protocol).ToArray(); FinishFilterChange(); });
-        foreach (int status in selectedStatuses) AddFilterTag(FilterStatuses[status], true, "Статус ответа",
-            () => { selectedStatuses = selectedStatuses.Where(s => s != status).ToArray(); FinishFilterChange(); });
+        if (selectedMethod > 0) AddQuickFilterTag(FilterMethods[selectedMethod], "Метод", () => selectedMethod = 0);
+        foreach (var protocol in selectedProtocols) AddQuickFilterTag(protocol, "Протокол",
+            () => selectedProtocols = selectedProtocols.Where(p => p != protocol).ToArray());
+        foreach (int status in selectedStatuses) AddQuickFilterTag(FilterStatuses[status], "Статус ответа",
+            () => selectedStatuses = selectedStatuses.Where(s => s != status).ToArray());
         for (int groupIndex = 0; groupIndex < filterGroups.Length; groupIndex++)
         {
             int group = groupIndex;
@@ -121,46 +135,59 @@ public sealed partial class MainWindow
         UpdateSearchCommands();
     }
 
-    private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action? toggle = null)
+    private void AddQuickFilterTag(string caption, string hint, Action remove)
+    {
+        bool enabled = !disabledQuickFilters.Contains(caption, StringComparer.Ordinal);
+        AddFilterTag(caption, enabled, hint, () =>
+        {
+            remove();
+            disabledQuickFilters = disabledQuickFilters.Where(item => item != caption).ToArray();
+            FinishFilterChange();
+        }, () =>
+        {
+            disabledQuickFilters = enabled ? [.. disabledQuickFilters, caption]
+                : disabledQuickFilters.Where(item => item != caption).ToArray();
+            FinishFilterChange();
+        });
+    }
+
+    private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action toggle)
     {
         var text = new TextBlock { Text = caption, MaxWidth = 140, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center,
             TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis };
         if (!enabled) text.TextDecorations = global::Avalonia.Media.TextDecorations.Strikethrough;
         text.Bind(TextBlock.FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SecondaryFontSize"));
-        Control tag = text;
-        if (toggle != null)
-        {
-            var button = Button("", toggle);
-            button.Content = text;
-            button.Classes.Add("filterTag");
-            string action = enabled ? "Отключить условие" : "Включить условие";
-            AutomationProperties.SetName(button, $"{action} «{caption}»");
-            tag = button;
-            hint = $"{action} · {hint}";
-        }
-        ToolTip.SetTip(tag, hint);
-        var row = Row(tag);
+        ToolTip.SetTip(text, hint);
+        var row = Row(text);
+        row.Spacing = 2;
         var chip = new Border { Child = row, Classes = { "appliedFilter" } };
         chip.Classes.Set("active", enabled);
-        var close = Button("", () =>
-        {
-            int index = chip.IsKeyboardFocusWithin ? FilterTags.Children.IndexOf(chip) : -1;
-            remove();
-            if (index < 0) return;
-
-            var target = FilterButton;
-            if (FilterTags.Children.Count > 0 &&
-                FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: StackPanel neighbour } &&
-                neighbour.Children[^1] is Button removeNeighbour)
-                target = removeNeighbour;
-            target.Focus(NavigationMethod.Tab);
-        });
-        close.Content = new IconGlyph { Kind = "Close", Width = 11, Height = 11 };
-        close.Classes.Add("filterTag");
-        AutomationProperties.SetName(close, $"Удалить фильтр «{caption}»");
-        ToolTip.SetTip(close, "Удалить фильтр");
-        row.Children.Add(close);
+        row.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
+            enabled ? "Отключить фильтр" : "Включить фильтр", toggle, toggles: true));
+        row.Children.Add(TagAction("Close", "Удалить фильтр", remove, toggles: false));
         FilterTags.Children.Add(chip);
+
+        Button TagAction(string kind, string action, Action update, bool toggles)
+        {
+            var button = Button("", () =>
+            {
+                int index = chip.IsKeyboardFocusWithin ? FilterTags.Children.IndexOf(chip) : -1;
+                update();
+                if (index < 0) return;
+
+                var target = FilterButton;
+                if (FilterTags.Children.Count > 0 &&
+                    FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: StackPanel neighbour } &&
+                    neighbour.Children[toggles ? 1 : 2] is Button actionButton)
+                    target = actionButton;
+                target.Focus(NavigationMethod.Tab);
+            });
+            button.Content = new IconGlyph { Kind = kind, Width = 13, Height = 13 };
+            button.Classes.Add("filterTag");
+            AutomationProperties.SetName(button, $"{action} «{caption}»");
+            ToolTip.SetTip(button, action);
+            return button;
+        }
     }
 
     private void ChangeCondition(int groupIndex, int conditionIndex, bool remove)
@@ -186,6 +213,8 @@ public sealed partial class MainWindow
         selectedMethod = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
         selectedStatuses = set.ReadStatuses();
         selectedProtocols = FilterProtocols.Intersect(set.Protocols ?? [], StringComparer.OrdinalIgnoreCase).ToArray();
+        disabledQuickFilters = (set with { Method = selectedMethod, Protocols = selectedProtocols, StatusClasses = selectedStatuses })
+            .WithDisabledQuickFilters(set.DisabledQuickFilters).DisabledQuickFilters ?? [];
         filterGroups = set.Groups;
         matchAnyFilterGroup = set.MatchAnyGroup;
         FinishFilterChange();

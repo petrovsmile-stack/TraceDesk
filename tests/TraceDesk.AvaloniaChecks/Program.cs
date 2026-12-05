@@ -45,6 +45,12 @@ try
         CheckHostUpdates(owner);
         return;
     }
+    if (args is ["--verify-journal-toolbar"])
+    {
+        CheckCaptureIcons(owner);
+        CheckJournalFilterEditor(owner);
+        return;
+    }
 
     CheckRuleEditors(owner);
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
@@ -236,6 +242,36 @@ static void CheckJournalFilterAppearance(MainWindow owner)
     }
 }
 
+static void CheckCaptureIcons(MainWindow owner)
+{
+    var app = (App)Application.Current!;
+    app.ApplyTheme("Signal");
+    var session = Field<TraceSession>(owner, "session");
+    var play = owner.FindControl<IconGlyph>("CaptureIcon")!;
+    var stop = owner.FindControl<Border>("CaptureStopIcon")!;
+    var resources = app.Resources;
+    Wait(() => play.Bounds.Width > 0 && play.IsEffectivelyVisible);
+    Check(play.Kind == "Play" && play.Foreground is ISolidColorBrush startBrush &&
+        startBrush.Color == ((ISolidColorBrush)resources["Live"]!).Color && !stop.IsEffectivelyVisible,
+        "capture start uses a green play icon");
+    session.Start(0);
+    try
+    {
+        Call(owner, "UpdateCaptureStatus");
+        Check(stop.IsEffectivelyVisible && !play.IsEffectivelyVisible && stop.Width == stop.Height &&
+            stop.CornerRadius.TopLeft > 0 && stop.Background is ISolidColorBrush stopBrush &&
+            stopBrush.Color == ((ISolidColorBrush)resources["Error"]!).Color,
+            "capture stop uses a red rounded square");
+    }
+    finally
+    {
+        var stopping = session.StopAsync();
+        Wait(() => stopping.IsCompleted);
+        stopping.GetAwaiter().GetResult();
+        Call(owner, "UpdateCaptureStatus");
+    }
+}
+
 static void CheckJournalFilterEditor(MainWindow owner)
 {
     Window Open()
@@ -319,6 +355,38 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
     Check(journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Url.StartsWith("https://filter-preview.test/") && e.Response.Status is 404 or 503),
         "saved filter applies the same rows as the preview");
+    var strip = owner.FindControl<ScrollViewer>("FilterTagStrip")!;
+    var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
+    var searchBox = owner.FindControl<TextBox>("UrlSearch")!;
+    var filterButton = owner.FindControl<Button>("FilterButton")!;
+    Point Position(Control control) => control.TranslatePoint(default, toolbar)!.Value;
+    Wait(() => strip.Bounds.Width > 0 && strip.IsEffectivelyVisible);
+    Check(Position(strip).X >= Position(searchBox).X + searchBox.Bounds.Width &&
+        Position(strip).X + strip.Bounds.Width <= Position(filterButton).X,
+        "applied filters sit between search and the filter button on the toolbar");
+    double width = owner.Width;
+    owner.Width = owner.MinWidth;
+    Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
+    Check(filterButton.IsEffectivelyVisible, "the toolbar scrolls the filter list at minimum window width");
+    owner.Width = width;
+    Button FilterAction(string label)
+    {
+        Button? button = null;
+        Wait(() => (button = strip.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b => AutomationProperties.GetName(b) == label))?.IsEffectivelyVisible == true);
+        return button!;
+    }
+    var customEye = FilterAction("Отключить фильтр «/alpha»");
+    Check(customEye.Content is IconGlyph { Kind: "Eye" } &&
+        customEye.Parent is StackPanel row && row.Children[0] is TextBlock { Text: "/alpha" } &&
+        row.Children.OfType<Button>().All(button => button.Background is ISolidColorBrush brush && brush.Color.A == 0),
+        "the filter label is plain text and the eye and close have transparent backgrounds");
+    customEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Select(entry => entry.Response.Status).SequenceEqual([503]));
+    Check(FilterAction("Включить фильтр «/alpha»").Content is IconGlyph { Kind: "EyeOff" },
+        "the disabled custom filter remains in the toolbar");
+    FilterAction("Включить фильтр «/alpha»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
     dialog = Open();
     Press(dialog, "Сбросить фильтр");
     Press(dialog, "Применить к журналу");
@@ -355,6 +423,18 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => RowCount() == 3);
     Check(clearSearch.IsVisible && !clearFilters.IsEnabled, "a URL search alone only enables its own clear action");
     ApplyHttpsAnd4xx();
+    Check(FilterAction("Отключить фильтр «4xx»").Focus(NavigationMethod.Tab), "the quick filter eye is keyboard focusable");
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => RowCount() == 2);
+    var enableStatus = FilterAction("Включить фильтр «4xx»");
+    Check(enableStatus.IsFocused && enableStatus.Content is IconGlyph { Kind: "EyeOff" },
+        "pausing the status filter restores keyboard focus to its eye");
+    dialog = Open();
+    Press(dialog, "Применить к журналу");
+    Wait(() => !dialog.IsVisible && RowCount() == 2);
+    FilterAction("Включить фильтр «4xx»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 1);
     RemoveWithKeyboard("4xx");
     Wait(() => RowCount() == 2);
     Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), RemoveButton("HTTPS")),

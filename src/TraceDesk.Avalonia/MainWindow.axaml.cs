@@ -297,7 +297,8 @@ public sealed partial class MainWindow : Window
     {
         bool running = session.Running;
         string label = running ? "Остановить захват" : "Начать захват";
-        CaptureIcon.Kind = running ? "Stop" : "Play";
+        CaptureIcon.IsVisible = !running;
+        CaptureStopIcon.IsVisible = running;
         CaptureModeChevron.IsVisible = !running;
         CaptureLabel.Text = label;
         ToolTip.SetTip(CaptureButton, running ? label : "Выбрать способ захвата");
@@ -425,11 +426,12 @@ public sealed partial class MainWindow : Window
         var hostNames = new HashSet<string>(hosts, hosts.Comparer);
         var paths = selectedPaths.ToArray();
         var apps = new HashSet<string>(applications, applications.Comparer);
-        var groups = (draft?.Groups ?? filterGroups).Where(group => group.Conditions.Any(condition => condition.Active)).ToArray();
-        bool anyGroup = draft?.MatchAnyGroup ?? matchAnyFilterGroup;
-        int method = draft?.Method ?? selectedMethod;
-        var statuses = draft?.ReadStatuses() ?? selectedStatuses;
-        var protocols = draft == null ? selectedProtocols : draft.Protocols ?? [];
+        var filter = draft ?? CurrentFilter();
+        var groups = filter.Groups.Where(group => group.Conditions.Any(condition => condition.Active)).ToArray();
+        bool anyGroup = filter.MatchAnyGroup;
+        int method = filter.ActiveMethod;
+        var statuses = filter.ReadActiveStatuses();
+        var protocols = filter.ReadActiveProtocols();
         string search = UrlSearch.Text?.Trim() ?? "";
         int searchStatus = search.Length == 3 && int.TryParse(search, out int code) && code is >= 100 and <= 599 ? code : 0;
         int searchStatusClass = Array.FindIndex(FilterStatuses, 1, status => status.Equals(search, StringComparison.OrdinalIgnoreCase));

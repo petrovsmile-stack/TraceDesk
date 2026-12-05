@@ -114,7 +114,12 @@
             <StackPanel Orientation="Horizontal">
               <Button x:Name="CaptureButton" Classes="tool command captureMain" Click="ToggleCapture">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <local:IconGlyph x:Name="CaptureIcon" Kind="Play" />
+                  <Panel Width="16" Height="16" VerticalAlignment="Center">
+                    <local:IconGlyph x:Name="CaptureIcon" Kind="Play" Width="14" Height="14"
+                                     HorizontalAlignment="Center" Foreground="{DynamicResource Live}" />
+                    <Border x:Name="CaptureStopIcon" Width="10" Height="10" CornerRadius="2" IsVisible="False"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource Error}" />
+                  </Panel>
                   <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
                   <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
                 </StackPanel>
@@ -150,6 +155,10 @@
             </Button>
           </StackPanel>
         </Grid>
+        <ScrollViewer Grid.Column="2" x:Name="FilterTagStrip" IsVisible="False" VerticalAlignment="Center"
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
+        </ScrollViewer>
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
           <Button x:Name="FilterButton" Classes="tool command filterCommand" Click="EditAdvancedFilters"
                   ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
@@ -211,15 +220,8 @@
       <GridSplitter Grid.Column="1" x:Name="SidebarSplitter" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                     Background="{DynamicResource Line}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-      <Grid Grid.Column="2" RowDefinitions="Auto,*">
-        <Border x:Name="FilterTagStrip" IsVisible="False" Background="{DynamicResource SurfaceAlt}"
-                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,7">
-          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
-          </ScrollViewer>
-        </Border>
-
-        <Grid Grid.Row="1" x:Name="Workspace">
+      <Grid Grid.Column="2">
+        <Grid x:Name="Workspace">
           <Grid x:Name="JournalRegion">
             <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
                       Margin="5,0"
