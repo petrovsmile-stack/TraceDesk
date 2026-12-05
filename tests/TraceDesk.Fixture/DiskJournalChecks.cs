@@ -14,6 +14,7 @@ internal static class DiskJournalChecks
                     new Packet { Status=200, Body=body ?? [] }, now, 12, history);
             static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
             await CheckOwnershipAndHar(directory.FullName);
+            CheckMixedBatch(directory.FullName);
             var timer=Stopwatch.StartNew();
             await using(var session=new TraceSession(directory.FullName))
             {
@@ -60,6 +61,7 @@ internal static class DiskJournalChecks
             // Recreate the combined payload layout written by earlier releases.
             using (var db = new JournalDatabase(Path.Combine(directory.FullName, "journal.sqlite")))
             {
+                db.Execute("PRAGMA auto_vacuum=FULL");
                 db.Execute("INSERT INTO entries(id,meta) VALUES(?,?)", 100010,
                     System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Id = 100010, Started = now,
                         Method = "POST", Url = "https://example.test/legacy", Status = 200 }));
@@ -78,11 +80,57 @@ internal static class DiskJournalChecks
                     "legacy journal body, headers and original request");
                 legacy.Clear();
             }
+            using (var db = new JournalDatabase(Path.Combine(directory.FullName, "journal.sqlite")))
+                Check(db.Number("PRAGMA auto_vacuum") == 2, "старый журнал переходит на инкрементальное освобождение страниц");
             await using var empty=new TraceSession(directory.FullName);
             Check(empty.Snapshot().Length==0,"очищенная история после перезапуска");
             Console.WriteLine("PASS journal: byte quota, pin, settings, WebSocket, removal and clear across restarts");
         }
         finally { directory.Delete(true); }
+    }
+
+    private static void CheckMixedBatch(string root)
+    {
+        string profile = Directory.CreateDirectory(Path.Combine(root, "mixed")).FullName;
+        string path = Path.Combine(profile, "journal.sqlite");
+        using (var old = new JournalDatabase(path))
+        {
+            old.Execute("PRAGMA auto_vacuum=FULL");
+            old.Execute("CREATE TABLE events (id INTEGER REFERENCES entries(id) ON DELETE CASCADE, n INTEGER, cost INTEGER, data BLOB, PRIMARY KEY(id,n)) WITHOUT ROWID");
+        }
+        var binary = new SocketMessage(DateTimeOffset.UtcNow, "От сервера", "binary", 3, [0x00, 0xFF, 0x41]);
+        var close = new SocketMessage(DateTimeOffset.UtcNow, "К серверу", "close", 2, [0x03, 0xE8]);
+        Exchange Row(long id, SocketHistory? socket = null) => new()
+        {
+            Id = id,
+            Request = new Packet { Url = $"https://example.test/{id}" },
+            Response = new Packet { Status = socket != null ? 101 : 200 },
+            Socket = socket
+        };
+
+        using (var journal = new DiskJournal(profile))
+        {
+            journal.Configure(new(2, 1));
+            var written = journal.WriteBatch([
+                new(Row(1), 0), new(Row(2, new SocketHistory()), 0),
+                new(null, binary.Cost, Event: new(2, binary)), new(Row(3), 0),
+                new(null, close.Cost, Event: new(2, close))]);
+            if (!written.Rows.Select(row => row.Id).SequenceEqual(new long[] { 1, 2, 3 }) ||
+                !written.Removed.SequenceEqual(new long[] { 1 }) || written.Totals[2] != 2)
+                throw new Exception("A mixed journal batch lost its order, retention, or WebSocket total");
+        }
+
+        using (var old = new JournalDatabase(path))
+            old.Execute("UPDATE events SET data=?,preview=NULL WHERE id=2 AND n=2",
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { close.Time, close.Direction, close.Kind, close.Size, close.Preview, close.Detail }));
+        using var reopened = new DiskJournal(profile);
+        var rows = reopened.ReadIndex();
+        var history = rows[0].Socket?.ReadDelta(-1);
+        if (!rows.Select(row => row.Id).SequenceEqual(new long[] { 2, 3 }) ||
+            history is not { Total: 2, Dropped: 0, Messages: [var first, var second] } ||
+            first.Content != binary.Content || second.Kind != "close" || second.Content != close.Content)
+            throw new Exception("HTTP rows or WebSocket events were restored incorrectly after a mixed commit");
+        Console.WriteLine("PASS journal: mixed HTTP and WebSocket commit, eviction, and reopen");
     }
 
     private static async Task CheckOwnershipAndHar(string root)

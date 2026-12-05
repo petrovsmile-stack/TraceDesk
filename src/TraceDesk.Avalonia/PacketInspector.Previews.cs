@@ -182,7 +182,7 @@ public sealed partial class PacketInspector
         var message = SocketTable.SelectedItem as SocketMessage;
         SocketDetail.Text = message is { Preview.Length: > 0 } ? message.Detail : "";
         SocketDetail.IsVisible = SocketDetail.Text.Length > 0;
-        socketBody.WordWrap = message is { Preview.Length: 0 } or { Kind: not "text" };
+        socketBody.WordWrap = message is { Preview.Length: 0 };
         string content = message?.Content ?? "";
         if (message is { Kind: "text", Preview.Length: > 0 } && TryReadJson(content.TrimStart('\uFEFF'), out var json))
             socketBody.LoadInspectorText(JsonSerializer.Serialize(json, prettyJson), json: true);

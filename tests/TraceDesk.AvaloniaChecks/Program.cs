@@ -992,6 +992,14 @@ static void CheckJournalInspector(MainWindow owner)
     OpenFrameSearch();
     closeSocketSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => !socketSearchPanel.IsEffectivelyVisible && socket.ItemsSource.Cast<SocketMessage>().Contains(receivedMatch));
+    var binaryPreview = new byte[32 * 1024];
+    binaryPreview[^1] = 0xff;
+    var binaryFrame = new SocketMessage(DateTimeOffset.Now, "От сервера", "binary", (ulong)binaryPreview.Length, binaryPreview);
+    history.Append(binaryFrame);
+    inspector.RefreshSocket();
+    socket.SelectedItem = binaryFrame;
+    Check(!socketEditor.WordWrap && socketEditor.Text == Convert.ToHexString(binaryPreview),
+        "large WebSocket frames preserve contiguous, searchable hex without wrapping");
     inspector.ClearValue(Control.MaxWidthProperty);
     var composer = new PacketInspector();
     composer.Configure(true);

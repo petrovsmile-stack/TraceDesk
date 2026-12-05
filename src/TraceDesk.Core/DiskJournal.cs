@@ -18,6 +18,7 @@ public sealed class JournalInUseException(string directory, IOException cause)
 
 internal sealed class DiskJournal : IDisposable
 {
+    private const int WalSizeLimit = 8 * 1024 * 1024;
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
         string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null, bool? ResponseHeadersSent = null, string? TransferError = null, ExchangeTimings? Timings = null);
@@ -47,8 +48,12 @@ internal sealed class DiskJournal : IDisposable
         catch { writerLease.Dispose(); throw; }
         try
         {
-            db.Execute("PRAGMA auto_vacuum=FULL");
+            db.Execute("PRAGMA auto_vacuum=INCREMENTAL");
             db.Execute("PRAGMA foreign_keys=ON");
+            db.Execute("PRAGMA journal_mode=WAL");
+            db.Execute("PRAGMA synchronous=FULL");
+            db.Execute("PRAGMA cache_size=-32768");
+            db.Execute($"PRAGMA journal_size_limit={WalSizeLimit}");
             db.Write(() =>
             {
                 db.Execute("CREATE TABLE IF NOT EXISTS settings (key INTEGER PRIMARY KEY, requests INTEGER, mb INTEGER, last_id INTEGER, rows INTEGER)");
@@ -58,7 +63,9 @@ internal sealed class DiskJournal : IDisposable
                 db.Execute("CREATE INDEX IF NOT EXISTS eviction ON entries(pinned,ordinal)");
                 db.Execute("CREATE TABLE IF NOT EXISTS payloads (id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, data BLOB NOT NULL)");
                 db.Execute("CREATE TABLE IF NOT EXISTS bodies (id INTEGER REFERENCES entries(id) ON DELETE CASCADE, part INTEGER, data BLOB NOT NULL, PRIMARY KEY(id,part)) WITHOUT ROWID");
-                db.Execute("CREATE TABLE IF NOT EXISTS events (id INTEGER REFERENCES entries(id) ON DELETE CASCADE, n INTEGER, cost INTEGER, data BLOB, PRIMARY KEY(id,n)) WITHOUT ROWID");
+                db.Execute("CREATE TABLE IF NOT EXISTS events (id INTEGER REFERENCES entries(id) ON DELETE CASCADE, n INTEGER, cost INTEGER, data BLOB, preview BLOB, PRIMARY KEY(id,n)) WITHOUT ROWID");
+                if (db.Number("SELECT count(*) FROM pragma_table_info('events') WHERE name='preview'") == 0)
+                    db.Execute("ALTER TABLE events ADD COLUMN preview BLOB");
                 db.Execute("CREATE TRIGGER IF NOT EXISTS removed AFTER DELETE ON entries BEGIN UPDATE settings SET rows=rows-1 WHERE key=1; END");
                 return true;
             });
@@ -240,8 +247,8 @@ internal sealed class DiskJournal : IDisposable
     }
 
     private void WriteEvent(long id, long n, SocketMessage msg) =>
-        db.Execute("INSERT INTO events VALUES (?,?,?,?)", id, n, msg.Cost,
-            JsonSerializer.SerializeToUtf8Bytes(new EventData(msg.Time,msg.Direction,msg.Kind,msg.Size,msg.Preview,msg.Detail)));
+        db.Execute("INSERT INTO events(id,n,cost,data,preview) VALUES (?,?,?,?,?)", id, n, msg.Cost,
+            JsonSerializer.SerializeToUtf8Bytes(new EventData(msg.Time,msg.Direction,msg.Kind,msg.Size,[],msg.Detail)), msg.Preview);
     private sealed record EventData(DateTimeOffset Time, string Direction, string Kind, ulong Size, byte[] Preview, string Detail);
 
     private (long Total, long Dropped, SocketMessage[] Messages) ReadSocket(long id, long previous)
@@ -251,23 +258,31 @@ internal sealed class DiskJournal : IDisposable
             long total = db.Number("SELECT total FROM entries WHERE id=?",id);
             var messages = new List<SocketMessage>();
             long first = db.Number("SELECT min(n) FROM events WHERE id=?",id);
-            using var q = db.Query("SELECT data FROM events WHERE id=? AND n>? ORDER BY n",id,previous);
+            using var q = db.Query("SELECT data,preview FROM events WHERE id=? AND n>? ORDER BY n",id,previous);
             while (q.Next())
             {
                 var e=JsonSerializer.Deserialize<EventData>(q.Bytes(0))!;
-                messages.Add(new(e.Time,e.Direction,e.Kind,e.Size,e.Preview,e.Detail));
+                byte[] preview = q.Bytes(1);
+                messages.Add(new(e.Time,e.Direction,e.Kind,e.Size,preview.Length > 0 ? preview : e.Preview,e.Detail));
             }
             return (total,first == 0 ? total : first - 1,messages.ToArray());
         }
     }
 
-    internal (Dictionary<long, long> Totals, List<long> Removed) AppendSocketEvents(IEnumerable<JournalWriteQueue.SocketEvent> events)
+    internal (List<Exchange> Rows, Dictionary<long, long> Totals, List<long> Removed) WriteBatch(List<JournalWriteQueue.Write> batch)
     {
         lock (db) return db.Write(() =>
         {
+            var added = new List<Exchange>();
             var states = new Dictionary<long, (long Total, long Bytes)>();
-            foreach (var (id, message) in events)
+            foreach (var work in batch)
             {
+                if (work.Row is { } row)
+                {
+                    added.Add(Insert(row));
+                    continue;
+                }
+                var (id, message) = work.Event!.Value;
                 if (!states.TryGetValue(id, out var state))
                 {
                     using var query = db.Query("SELECT total,socket_bytes FROM entries WHERE id=?", id);
@@ -300,7 +315,7 @@ internal sealed class DiskJournal : IDisposable
                 db.Execute("UPDATE entries SET total=?,socket_bytes=? WHERE id=?", total, bytes, id);
                 totals[id] = total;
             }
-            return (totals, Trim(Limits));
+            return (added, totals, Trim(Limits));
         });
     }
 
@@ -319,6 +334,15 @@ internal sealed class DiskJournal : IDisposable
         }
     }
 
+    internal void ReclaimDiskSpace()
+    {
+        lock (db)
+        {
+            db.Execute("PRAGMA incremental_vacuum");
+            db.Execute("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+    }
+
     private List<long> Trim(JournalLimits limits)
     {
         var removed=new List<long>();
@@ -333,13 +357,18 @@ internal sealed class DiskJournal : IDisposable
             db.Execute("DELETE FROM entries WHERE id IN ("+oldest+")",excess);
             count=limits.Requests;
         }
-        while (count>0 && db.Number("PRAGMA page_count")-db.Number("PRAGMA freelist_count")>maxPages)
+        long allocated = db.Number("PRAGMA page_count");
+        if (allocated <= maxPages) return removed;
+
+        while (count>0 && allocated-db.Number("PRAGMA freelist_count")>maxPages)
         {
             long id=db.Number("SELECT id FROM entries ORDER BY pinned,ordinal LIMIT 1");
             db.Execute("DELETE FROM entries WHERE id=?",id);
             removed.Add(id);
             count--;
         }
+        // Reuse free pages while the file fits instead of moving pages on every commit.
+        db.Execute($"PRAGMA incremental_vacuum({allocated-maxPages})");
         return removed;
     }
     internal List<long> Annotate(Exchange row,bool pinned,string comment,string color)

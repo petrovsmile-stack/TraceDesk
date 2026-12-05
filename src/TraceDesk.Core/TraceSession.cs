@@ -337,22 +337,21 @@ public sealed class TraceSession : IAsyncDisposable
 
     private async Task WriteJournalAsync()
     {
-        const int exchangeBatchSize = 16, socketBatchSize = 64;
-        var batch = new List<JournalWriteQueue.Write>(socketBatchSize);
+        const int batchSize = 64;
+        const long batchBodyLimit = 512L * 1024;
+        var batch = new List<JournalWriteQueue.Write>(batchSize);
         while (await writes.Reader.WaitToReadAsync().ConfigureAwait(false))
         {
             if (!writes.Reader.TryRead(out var first)) continue;
             var barrier = first.Barrier;
             long bodyBytes = first.BodyBytes;
-            bool socketBatch = first.Event.HasValue;
             if (barrier == null)
             {
                 batch.Add(first);
                 // Give a live stream a short window to fill a transaction when the queue is idle.
-                if (socketBatch && !writes.Reader.TryPeek(out _)) await Task.Delay(5).ConfigureAwait(false);
-                int limit = socketBatch ? socketBatchSize : exchangeBatchSize;
-                while (batch.Count < limit && writes.Reader.TryPeek(out var next) &&
-                    (next.Barrier != null || next.Event.HasValue == socketBatch) && writes.Reader.TryRead(out var work))
+                if (first.Event.HasValue && !writes.Reader.TryPeek(out _)) await Task.Delay(5).ConfigureAwait(false);
+                while (batch.Count < batchSize && writes.Reader.TryPeek(out var next) &&
+                    (next.Barrier != null || next.BodyBytes <= batchBodyLimit - bodyBytes) && writes.Reader.TryRead(out var work))
                 {
                     if (work.Barrier != null) { barrier = work.Barrier; break; }
                     batch.Add(work);
@@ -362,28 +361,7 @@ public sealed class TraceSession : IAsyncDisposable
             try
             {
                 await IndexReady.ConfigureAwait(false);
-                if (socketBatch) WriteSocketBatch(batch);
-                else if (batch.Count > 0)
-                {
-                    lock (mutation)
-                    {
-                        long time = Stopwatch.GetTimestamp();
-                        var stored = journal.Import(batch.Select(work => work.Row!));
-                        CommitTime.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
-                        lock (gate)
-                        {
-                            foreach (var row in stored.Rows)
-                            {
-                                byId.Add(row.Id, rows.AddLast(row));
-                                TrackChange(row.Id, row);
-                            }
-                            Forget(stored.Removed);
-                        }
-                    }
-                    dispatching = this;
-                    try { foreach (var work in batch) Recorded?.Invoke(work.Row!); }
-                    finally { dispatching = null; }
-                }
+                if (batch.Count > 0) WriteBatch(batch);
                 barrier?.TrySetResult();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -410,16 +388,21 @@ public sealed class TraceSession : IAsyncDisposable
         await barrier.Task.ConfigureAwait(false);
     }
 
-    private void WriteSocketBatch(List<JournalWriteQueue.Write> batch)
+    private void WriteBatch(List<JournalWriteQueue.Write> batch)
     {
         Exchange? changed = null;
         lock (mutation)
         {
             long time = Stopwatch.GetTimestamp();
-            var result = journal.AppendSocketEvents(batch.Select(work => work.Event!.Value));
+            var result = journal.WriteBatch(batch);
             CommitTime.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
             lock (gate)
             {
+                foreach (var row in result.Rows)
+                {
+                    byId.Add(row.Id, rows.AddLast(row));
+                    TrackChange(row.Id, row);
+                }
                 foreach (var (id, total) in result.Totals)
                     if (byId.TryGetValue(id, out var node) && node.Value.Socket is { } socket)
                     {
@@ -429,9 +412,13 @@ public sealed class TraceSession : IAsyncDisposable
                 Forget(result.Removed);
             }
         }
-        if (changed == null) return;
         dispatching = this;
-        try { Recorded?.Invoke(changed); }
+        try
+        {
+            foreach (var work in batch)
+                if (work.Row is { } row) Recorded?.Invoke(row);
+            if (changed != null) Recorded?.Invoke(changed);
+        }
         finally { dispatching = null; }
     }
     private void Forget(List<long> removed)
@@ -467,6 +454,7 @@ public sealed class TraceSession : IAsyncDisposable
         {
             var removed = journal.Configure(limits);
             lock (gate) Forget(removed);
+            journal.ReclaimDiskSpace();
         }
     }
     public void Annotate(Exchange row,bool pinned,string comment,string color)
@@ -538,6 +526,7 @@ public sealed class TraceSession : IAsyncDisposable
         {
             journal.Clear();
             lock (gate) { rows.Clear(); byId.Clear(); pendingChanges.Clear(); refreshIndex=true; }
+            journal.ReclaimDiskSpace();
         }
     }
     public void Remove(long id) => Remove([id]);

@@ -406,7 +406,11 @@ public partial class MainWindow : Window
     private void UpdateJournalSize()
     {
         long? bytes;
-        try { bytes=new FileInfo(session.JournalPath).Length; }
+        try
+        {
+            var wal = new FileInfo(session.JournalPath + "-wal");
+            bytes = new FileInfo(session.JournalPath).Length + (wal.Exists ? wal.Length : 0);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { bytes=null; }
         int limit=session.JournalLimits.Megabytes;
         if (displayedJournalSize==(bytes,limit)) return;
