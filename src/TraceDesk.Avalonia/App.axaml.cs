@@ -170,7 +170,9 @@ public sealed partial class App : Application
         } : Resources["Accent"];
         Resources["FilterStatus1"] = Resources["Muted"];
         Resources["FilterStatus3"] = signal ? Brush.Parse("#79AAFF") : Resources["Accent"];
-        Resources["InspectorSearchMatch"] = Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");
+        Resources["InspectorSearchMatch"] = signal
+            ? Resources["HighlightAmber"]
+            : Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");
         if (theme.Key == "Harbor")
         {
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);

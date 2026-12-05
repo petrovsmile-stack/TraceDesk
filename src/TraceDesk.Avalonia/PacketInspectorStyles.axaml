@@ -68,8 +68,8 @@
   </Style>
   <Style Selector="TextBox.inspectorSearchField">
     <Setter Property="FontSize" Value="12" />
-    <Setter Property="Height" Value="26" />
-    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Height" Value="22" />
+    <Setter Property="MinHeight" Value="22" />
     <Setter Property="Padding" Value="4,2" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -77,7 +77,7 @@
   <Style Selector=":is(Button).inspectorSearchAction">
     <Setter Property="Padding" Value="3,0" />
     <Setter Property="MinWidth" Value="22" />
-    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="MinHeight" Value="22" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalAlignment" Value="Center" />

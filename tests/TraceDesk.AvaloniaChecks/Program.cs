@@ -37,7 +37,7 @@ try
     if (args is ["--verify-inspector"])
     {
         CheckJournalInspector(owner);
-        CheckRawInspectors(owner, checkMatchContrast: false);
+        CheckRawInspectors(owner);
         return;
     }
 
@@ -936,6 +936,7 @@ static void CheckJournalInspector(MainWindow owner)
     inspector.MaxWidth = 300;
     OpenFrameSearch();
     owner.UpdateLayout();
+    CheckInspectorSearchSize(socketSearchPanel, socketSearch, "WebSocket list search");
     double searchCenterShift = CenterY(socketSearch) - CenterY(closeSocketSearch);
     Check(Position(socketSearchPanel).Y + socketSearchPanel.Bounds.Height <= Position(socket).Y && Math.Abs(searchCenterShift) <= 1,
         "WebSocket search and its close button sit above the results in a narrow inspector");
@@ -1034,17 +1035,26 @@ static void CheckInspectorFind(MainWindow owner, PacketInspector inspector, stri
     }
 }
 
-static void CheckRawInspectors(MainWindow owner, bool checkMatchContrast = true)
+static void CheckRawInspectors(MainWindow owner)
 {
     var journal = owner.FindControl<DataGrid>("Journal")!;
     journal.SelectedItem = journal.ItemsSource.Cast<Exchange>().First();
-    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight", checkMatchContrast);
-    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Harbor", checkMatchContrast);
-    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper", checkMatchContrast);
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Signal", checkMatchContrast: true);
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Harbor");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper");
     journal.SelectedItem = null;
 }
 
-static void CheckRawBackground(MainWindow owner, PacketInspector inspector, string theme, bool checkMatchContrast)
+static void CheckInspectorSearchSize(Border frame, TextBox field, string caption)
+{
+    var inset = field.TranslatePoint(default, frame)!.Value;
+    double bottomInset = frame.Bounds.Height - inset.Y - field.Bounds.Height;
+    Check(frame.Bounds.Height == 30 && field.Bounds.Height == 22 && inset.X == 5 && inset.Y == 4 && bottomInset == 4,
+        $"{caption} has a 30-pixel frame, 22-pixel field and the existing insets");
+}
+
+static void CheckRawBackground(MainWindow owner, PacketInspector inspector, string theme, bool checkMatchContrast = false)
 {
     var app = (App)Application.Current!;
     app.ApplyTheme(theme);
@@ -1071,6 +1081,7 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, searchPanel)!.Value.Y;
     searchBox.Clear();
     owner.UpdateLayout();
+    CheckInspectorSearchSize(searchFrame, searchBox, $"Search panel ({theme})");
     var watermark = searchBox.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Text == "Найти" && b.IsEffectivelyVisible);
     Check(Math.Abs(CenterY(searchBox) - CenterY(searchFrame)) <= 1
         && Math.Abs(CenterY(watermark) - CenterY(searchFrame)) <= 1,
@@ -1124,9 +1135,7 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     {
         Wait(() => field.Bounds.Width > 0 && field.IsEffectivelyVisible);
         var border = field.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
-        var surface = field.Name == "UrlSearch" && theme == "Harbor"
-            ? Avalonia.Media.Color.Parse("#303342")
-            : ((Avalonia.Media.ISolidColorBrush)app.Resources["Surface"]!).Color;
+        var surface = ((Avalonia.Media.ISolidColorBrush)app.Resources[field.Name == "UrlSearch" ? "SearchField" : "Surface"]!).Color;
         bool MatchesSurface() => border.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == surface;
 
         owner.MouseMove(field.TranslatePoint(new Rect(field.Bounds.Size).Center, owner)!.Value);
