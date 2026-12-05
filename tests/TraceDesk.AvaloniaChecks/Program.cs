@@ -50,6 +50,7 @@ try
     if (args is ["--verify-journal-toolbar"])
     {
         CheckCaptureIcons(owner);
+        CheckJournalFilterAppearance(owner);
         CheckJournalFilterEditor(owner);
         return;
     }
@@ -243,6 +244,8 @@ static void CheckJournalFilterAppearance(MainWindow owner)
         Check(Position(selected).X + measurement.Width <= Position(glyph).X &&
             Position(status).X + status.Bounds.Width <= dialog.ClientSize.Width - 16,
             "at minimum width and font 20 the method is readable and the status chips wrap inside the dialog");
+        Check(Math.Abs(status.Bounds.Height - method.Bounds.Height) <= 1,
+            $"wrapped status chips still match the request method height at font 20 ({status.Bounds.Height} and {method.Bounds.Height})");
     }
     finally
     {
@@ -347,14 +350,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса").SelectedItem = "POST";
     Press(dialog, "Добавить группу условий");
     Values(dialog)[2].Text = "filter-preview.test";
-    if (Environment.GetEnvironmentVariable("TRACEDESK_FILTER_PREVIEW") is { } previewPath)
-    {
-        var previewApp = (App)Application.Current!;
-        previewApp.ApplyTheme("Signal");
-        using var rendered = dialog.CaptureRenderedFrame()!;
-        using var imageFile = File.Create(previewPath);
-        rendered.Save(imageFile);
-    }
     Wait(() => HasText(dialog, "POST И (URL содержит «/alpha» ИЛИ URL содержит «/beta») И URL содержит «filter-preview.test»"));
     Chip(dialog, "4xx").IsChecked = true;
     Chip(dialog, "5xx").IsChecked = true;
@@ -604,7 +599,10 @@ static void CheckPhoneCertificateUi(MainWindow owner)
     phone.Close();
     certificates.Close();
 
-    Call(owner, "ShowFullHelp", null, new RoutedEventArgs());
+    Check(!owner.GetVisualDescendants().OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Справка TraceDesk"),
+        "the main title bar has no separate help button");
+    owner.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
+    owner.KeyRelease(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
     var help = owner.OwnedWindows.Single(w => w.Title == "Справка TraceDesk");
     Check(help.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Как установить сертификат на телефон"),
         "application help includes the phone certificate instructions");

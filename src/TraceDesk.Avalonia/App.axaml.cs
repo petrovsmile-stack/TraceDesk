@@ -178,6 +178,7 @@ public sealed partial class App : Application
         } : Resources["Accent"];
         Resources["FilterStatus1"] = Resources["Muted"];
         Resources["FilterStatus3"] = signal ? Brush.Parse("#79AAFF") : Resources["Accent"];
+        Resources["FilterGroupAccent"] = signal ? Brush.Parse("#A89AFF") : Resources["Accent"];
         Resources["InspectorSearchMatch"] = signal
             ? Resources["HighlightAmber"]
             : Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -52,16 +53,6 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(chip, label);
         ToolTip.SetTip(chip, hint);
         return chip;
-    }
-
-    private static Grid QuickFilterField(string title, Control field)
-    {
-        var grid = new Grid { RowDefinitions = new("Auto,Auto"), RowSpacing = 3 };
-        grid.RowDefinitions[1].SharedSizeGroup = "QuickFilterHeight";
-        AutomationProperties.SetName(field, title);
-        Add(grid, Note(title), 0);
-        Add(grid, field, 1);
-        return grid;
     }
 
     private async void EditAdvancedFilters(object? sender, RoutedEventArgs e)
@@ -254,7 +245,11 @@ public sealed partial class MainWindow
             Changed();
         }
         method.SelectionChanged += (_, _) => Changed();
-        foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsCheckedChanged += (_, _) => Changed();
+        foreach (var chip in protocols.Values.Concat(statuses.Values))
+        {
+            chip.Bind(HeightProperty, new Binding("Bounds.Height") { Source = method, Mode = BindingMode.OneWay });
+            chip.IsCheckedChanged += (_, _) => Changed();
+        }
         labels.IsCheckedChanged += (_, _) =>
         {
             bool visible = labels.IsChecked == true;
@@ -266,12 +261,11 @@ public sealed partial class MainWindow
         {
             ItemSpacing = 16, LineSpacing = 8, Children =
             {
-                QuickFilterField("Метод запроса", method),
-                QuickFilterField("Протокол", Row(protocols.Values.ToArray())),
-                QuickFilterField("Статус ответа", Row(statuses.Values.ToArray()))
+                Field("Метод запроса", method),
+                Field("Протокол", Row(protocols.Values.ToArray())),
+                Field("Статус ответа", Row(statuses.Values.ToArray()))
             }
         };
-        Grid.SetIsSharedSizeScope(basic, true);
         var resetQuick = Button("Сбросить быстрые", () =>
         {
             loading = true;

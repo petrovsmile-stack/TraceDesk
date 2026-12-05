@@ -112,7 +112,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="12" />
-    <Setter Property="Foreground" Value="{DynamicResource JsonNull}" />
+    <Setter Property="Foreground" Value="{DynamicResource FilterGroupAccent}" />
     <Setter Property="Padding" Value="10,1" />
     <Setter Property="MinHeight" Value="24" />
   </Style>
@@ -166,7 +166,7 @@
     <Setter Property="Padding" Value="9,3" />
   </Style>
   <Style Selector="Window.journalFilterEditor Button.filterAddGroup">
-    <Setter Property="Foreground" Value="{DynamicResource JsonNull}" />
+    <Setter Property="Foreground" Value="{DynamicResource FilterGroupAccent}" />
   </Style>
   <Style Selector="Window.journalFilterEditor Button.filterLink">
     <Setter Property="BorderBrush" Value="Transparent" />
