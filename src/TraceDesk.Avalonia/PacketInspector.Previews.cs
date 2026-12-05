@@ -93,9 +93,15 @@ public sealed partial class PacketInspector
         if (response)
         {
             var history = exchange?.Socket;
-            SelectSocket(history);
-            SelectImage(exchange is { IsTunnel: false } && history is null &&
-                HttpInspectorData.IsImageResponse(exchange) ? exchange : null);
+            bool socketChanged = SelectSocket(history);
+            var image = exchange is { IsTunnel: false } && history is null &&
+                HttpInspectorData.IsImageResponse(exchange) ? exchange : null;
+            bool imageChanged = SelectImage(image);
+            if (socketChanged || imageChanged)
+                RefreshTabVisibility(socketChanged && history is not null ? SocketTab :
+                    imageChanged && image is not null && Tabs.SelectedItem == BodyTab ? ImageTab : null);
+            RefreshSocket();
+            RenderImage();
         }
         RefreshRaw();
     }
@@ -115,25 +121,15 @@ public sealed partial class PacketInspector
         RawNote.IsVisible = RawNote.Text.Length > 0;
     }
 
-    private void SelectSocket(SocketHistory? history)
+    private bool SelectSocket(SocketHistory? history)
     {
-        if (ReferenceEquals(history, socketHistory)) return;
+        if (ReferenceEquals(history, socketHistory)) return false;
         socketHistory = history;
         socketTotal = -1;
         socketRows.Clear();
         socketMatches = null;
         RestartSocketSearch();
-        if (history is not null)
-        {
-            SocketTab.IsVisible = true;
-            Tabs.SelectedItem = SocketTab;
-            RefreshSocket();
-        }
-        else
-        {
-            if (Tabs.SelectedItem == SocketTab) Tabs.SelectedItem = BodyTab;
-            SocketTab.IsVisible = false;
-        }
+        return true;
     }
 
     internal void RefreshSocket()
@@ -189,15 +185,12 @@ public sealed partial class PacketInspector
         else socketBody.LoadInspectorText(content);
     }
 
-    private void SelectImage(Exchange? entry)
+    private bool SelectImage(Exchange? entry)
     {
-        if (ReferenceEquals(imageExchange, entry)) return;
+        if (ReferenceEquals(imageExchange, entry)) return false;
         imageExchange = entry;
         ResetImage();
-        if (entry is null && Tabs.SelectedItem == ImageTab) Tabs.SelectedItem = BodyTab;
-        ImageTab.IsVisible = entry is not null;
-        if (entry is not null && Tabs.SelectedItem == BodyTab) Tabs.SelectedItem = ImageTab;
-        RenderImage();
+        return true;
     }
 
     private void ResetImage()

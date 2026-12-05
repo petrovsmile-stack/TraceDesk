@@ -27,6 +27,9 @@ public sealed partial class MainWindow
         public Dictionary<string, JournalFilterSet> FilterSets { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public string[] UrlHistory { get; init; } = [];
         public string[] PinnedHosts { get; init; } = [];
+        public bool ShowHostCounts { get; init; } = true;
+        public Dictionary<string, bool> RequestInspectorTabs { get; init; } = new(StringComparer.Ordinal);
+        public Dictionary<string, bool> ResponseInspectorTabs { get; init; } = new(StringComparer.Ordinal);
         public string[] IncludeHosts { get; init; } = [];
         public string[] ExcludeHosts { get; init; } = [];
         public bool IncludeHostsEnabled { get; init; } = true;
@@ -60,6 +63,17 @@ public sealed partial class MainWindow
                 journalConfig = JsonSerializer.Deserialize<JournalConfiguration>(File.ReadAllText(JournalConfigPath)) ?? new();
         });
         if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(journalConfig.Appearance);
+        RequestInspector.ConfigureTabVisibility(journalConfig.RequestInspectorTabs, tabs =>
+        {
+            journalConfig = journalConfig with { RequestInspectorTabs = tabs };
+            SaveJournalConfiguration();
+        });
+        ResponseInspector.ConfigureTabVisibility(journalConfig.ResponseInspectorTabs, tabs =>
+        {
+            journalConfig = journalConfig with { ResponseInspectorTabs = tabs };
+            SaveJournalConfiguration();
+        });
+        UpdateHostCountVisibility();
         ApplyFilterSet(journalConfig.Filter);
         SetJournalHostPolicy();
         ApplyColumns();

@@ -23,13 +23,16 @@
   <Style Selector="TabControl.packetTabs TabItem">
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="6,2" />
-    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5">
-          <ContentPresenter Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
-                            VerticalAlignment="Center" HorizontalAlignment="Center" />
+        <Border Background="{DynamicResource SurfaceAlt}">
+          <Border x:Name="PacketTabHighlight" Background="{TemplateBinding Background}"
+                  Padding="{TemplateBinding Padding}" CornerRadius="5">
+            <ContentPresenter Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
+                              VerticalAlignment="Center" HorizontalAlignment="Center" />
+          </Border>
         </Border>
       </ControlTemplate>
     </Setter>

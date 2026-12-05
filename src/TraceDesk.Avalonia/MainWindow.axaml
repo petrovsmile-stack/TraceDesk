@@ -31,6 +31,7 @@
           <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
+          <MenuItem x:Name="HostCountsMenu" Header="Счётчики хостов" ToggleType="CheckBox" Click="ToggleHostCounts" />
           <MenuItem Header="Фильтры журнала…" local:IconGlyph.MenuIcon="Filter" Click="EditAdvancedFilters" />
         </MenuItem>
         <MenuItem Header="_Инструменты">

@@ -36,6 +36,7 @@ try
 {
     if (args is ["--verify-inspector"])
     {
+        CheckInspectorTabs(owner);
         CheckJournalInspector(owner);
         CheckRawInspectors(owner);
         return;
@@ -161,6 +162,7 @@ try
         "capture indicator, status and proxy address align on the same line");
     CheckRawInspectors(owner);
     CheckJournalInspector(owner);
+    CheckInspectorTabs(owner);
     CheckDurationEditor(owner);
     CheckJournalSelectionActions(owner);
     CheckComparison(owner);
@@ -848,6 +850,21 @@ static void CheckHostUpdates(MainWindow owner)
     Check(!VisibleOrder().Contains("Выбранные"), "selecting a path moves its host up within the pinned section");
     Call(owner, "ClearHosts", null, new RoutedEventArgs());
     Wait(() => VisibleOrder().SequenceEqual(normalOrder));
+
+    var counts = Field<Dictionary<string, Border>>(owner, "hostBadges");
+    var totalCount = owner.FindControl<TextBlock>("AllHostsCount")!;
+    var countMenu = owner.FindControl<MenuItem>("HostCountsMenu")!;
+    Check(countMenu.IsChecked && totalCount.IsVisible && counts.Values.All(badge => badge.IsVisible),
+        "host counts are visible by default");
+    countMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Add("c.test", "/one");
+    Check(!countMenu.IsChecked && !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
+        "the view menu hides total and per-host counters, including new hosts");
+    using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
+        Check(!config.RootElement.GetProperty("ShowHostCounts").GetBoolean(), "hidden host counters are saved");
+    countMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Check(totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
+        "showing host counters displays the current counts");
 }
 
 static void CheckJournalSelectionActions(MainWindow owner)
@@ -960,6 +977,93 @@ static void CheckEvictedPair(MainWindow owner)
         Console.WriteLine("PASS unselected body is released after eviction");
     }
     finally { compare.Stop(); }
+}
+
+static void CheckInspectorTabs(MainWindow owner)
+{
+    const string host = "inspector-tabs.test";
+    var session = Field<TraceSession>(owner, "session");
+    using var pixel = new SkiaSharp.SKBitmap(1, 1);
+    using var png = pixel.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+    var now = DateTimeOffset.Now;
+    session.Import([
+        new(new Packet { Url = $"https://{host}/json" }, new Packet { Status = 200, Text = "{}" }, now, 0),
+        new(new Packet { Url = $"https://{host}/cached.png" }, new Packet { Status = 304 }, now, 0),
+        new(new Packet { Url = $"https://{host}/image.png" },
+            new Packet { Status = 200, Headers = [new("Content-Type", "image/png")], Body = png.ToArray() }, now, 0)
+    ]);
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var rows = journal.ItemsSource.Cast<Exchange>().Where(row => row.Host == host).ToArray();
+    var request = owner.FindControl<PacketInspector>("RequestInspector")!;
+    var response = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var responseTabs = response.FindControl<TabControl>("Tabs")!;
+    var requestHeaders = request.FindControl<TabItem>("HeadersTab")!;
+    var body = response.FindControl<TabItem>("BodyTab")!;
+    var tree = response.FindControl<TabItem>("TreeTab")!;
+    var image = response.FindControl<TabItem>("ImageTab")!;
+    var info = response.FindControl<TextBlock>("ImageInfo")!;
+    var app = (App)Application.Current!;
+
+    void Select(string path) => journal.SelectedItem = rows.Single(row => row.Path == path);
+    void Toggle(TabItem source, string caption, bool visible)
+    {
+        Wait(() => source.IsEffectivelyVisible && source.Bounds.Width > 0);
+        owner.UpdateLayout();
+        var menu = source.ContextMenu!;
+        var point = source.TranslatePoint(new Rect(source.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        Wait(() => source.IsPointerOver);
+        owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        Wait(() => menu.IsOpen);
+        var option = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, caption));
+        Check(option.IsChecked == visible && option.IsEnabled, $"the tab menu shows the visibility of {caption}");
+        option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
+
+    Select("/json");
+    var requestRaw = request.FindControl<TabItem>("RawTab")!;
+    var responseRaw = response.FindControl<TabItem>("RawTab")!;
+    Toggle(requestHeaders, "Raw", true);
+    Check(!requestRaw.IsVisible && responseRaw.IsVisible, "request and response tabs have independent visibility");
+    Toggle(requestHeaders, "Raw", false);
+
+    responseTabs.SelectedItem = body;
+    Select("/cached.png");
+    Wait(() => responseTabs.SelectedItem == image && info.Text?.Contains("304") == true);
+    Check(!body.IsVisible && !tree.IsVisible && responseRaw.IsVisible,
+        "a cached image defaults to the image preview and keeps Raw available");
+    Toggle(image, "Тело", false);
+    Check(body.IsVisible && !tree.IsVisible, "the image tab menu can show the response body");
+    using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
+        Check(config.RootElement.GetProperty("ResponseInspectorTabs").GetProperty("Image:BodyTab").GetBoolean(),
+            "image tab visibility is saved separately");
+    Toggle(image, "Тело", true);
+    Toggle(image, "Изображение", true);
+    Check(!image.IsVisible && responseTabs.SelectedItem is TabItem { IsVisible: true },
+        "hiding the current tab selects a visible fallback");
+    Toggle((TabItem)responseTabs.SelectedItem!, "Изображение", false);
+    responseTabs.SelectedItem = image;
+    Select("/image.png");
+    Wait(() => response.FindControl<Image>("PreviewImage")!.Source != null);
+    Check(!body.IsVisible && !tree.IsVisible, "an image payload renders with the default image tabs");
+
+    foreach (string theme in new[] { "Meadow", "Signal" })
+    {
+        app.ApplyTheme(theme);
+        var highlight = image.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "PacketTabHighlight");
+        var background = (Border)highlight.GetVisualParent()!;
+        Check(Equals(highlight.Background, app.Resources["Selection"]) && highlight.CornerRadius.TopLeft == 5 &&
+            Equals(background.Background, app.Resources["SurfaceAlt"]) && background.CornerRadius.TopLeft == 0,
+            $"inspector tabs keep a continuous background and a rounded selection in {theme}");
+    }
+    Select("/json");
+    Check(body.IsVisible && tree.IsVisible && !image.IsVisible, "JSON responses keep body and tree tabs");
+    app.ApplyTheme("Paper");
+    session.Remove(rows.Select(row => row.Id).ToArray());
+    Call(owner, "RefreshJournal");
 }
 
 static void CheckJournalInspector(MainWindow owner)

@@ -18,7 +18,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, Dictionary<string, int>> pathCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> changedPathHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Control> hostRows = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, TextBlock> hostBadges = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Border> hostBadges = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, StackPanel> pathPanels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TextBlock> hostGroupLabels = [];
 
@@ -47,15 +47,15 @@ public sealed partial class MainWindow
 
     private static TextBlock SourceGroup(string label) => new() { Text = label, Classes = { "sourceGroup" } };
 
-    private static CheckBox SourceChoice(string name, bool selected, TextBlock? count = null)
+    private static CheckBox SourceChoice(string name, bool selected, Border? count = null)
     {
         var caption = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         Control content = caption;
         if (count != null)
         {
-            var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
+            var row = new Grid { ColumnDefinitions = new("*,Auto") };
             Add(row, caption, 0);
-            Add(row, new Border { Classes = { "hostCount" }, Child = count }, 0, 1);
+            Add(row, count, 0, 1);
             content = row;
         }
         var choice = new CheckBox { Content = content, IsChecked = selected, Classes = { "sourceChoice" } };
@@ -123,7 +123,11 @@ public sealed partial class MainWindow
             foreach (string host in group)
             {
                 if (hostRows.TryGetValue(host, out var existing)) { desired.Add(existing); continue; }
-                var count = new TextBlock { Classes = { "mono" }, FontSize = 10, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center };
+                var count = new Border
+                {
+                    Classes = { "hostCount" }, Margin = new Thickness(6, 0, 0, 0), IsVisible = journalConfig.ShowHostCounts,
+                    Child = new TextBlock { Classes = { "mono" }, FontSize = 10, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center }
+                };
                 var choice = SourceChoice(host, hosts.Contains(host), count);
                 choice.Classes.Add("hostChoice");
                 hostBadges[host] = count;
@@ -158,7 +162,21 @@ public sealed partial class MainWindow
 
     private void UpdateHostBadge(string host)
     {
-        if (hostBadges.TryGetValue(host, out var badge)) badge.Text = hostCounts.GetValueOrDefault(host).ToString("N0");
+        if (hostBadges.TryGetValue(host, out var badge) && badge.Child is TextBlock count)
+            count.Text = hostCounts.GetValueOrDefault(host).ToString("N0");
+    }
+
+    private void ToggleHostCounts(object? sender, RoutedEventArgs e)
+    {
+        journalConfig = journalConfig with { ShowHostCounts = !journalConfig.ShowHostCounts };
+        UpdateHostCountVisibility();
+        SaveJournalConfiguration();
+    }
+
+    private void UpdateHostCountVisibility()
+    {
+        AllHostsCount.IsVisible = HostCountsMenu.IsChecked = journalConfig.ShowHostCounts;
+        foreach (var badge in hostBadges.Values) badge.IsVisible = journalConfig.ShowHostCounts;
     }
 
     private void AddPaths(StackPanel panel, string host, string parent, string[] paths, int depth)
