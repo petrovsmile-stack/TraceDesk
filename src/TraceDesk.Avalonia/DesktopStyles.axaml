@@ -1,5 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="using:Avalonia.Data.Converters"
         xmlns:local="using:TraceDesk.Avalonia">
   <Style Selector="NumericUpDown.settingsNumber">
     <Setter Property="ShowButtonSpinner" Value="False" />
@@ -109,10 +110,12 @@
                     BorderThickness="1" CornerRadius="3" BorderBrush="{DynamicResource InputLine}"
                     Background="{DynamicResource Surface}">
               <Panel>
-                <local:IconGlyph x:Name="Tick" Kind="Check" Width="11" Height="11" IsVisible="False"
+                <local:IconGlyph x:Name="Tick" Kind="Check" Width="11" Height="11"
+                                 IsVisible="{ReflectionBinding IsChecked, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=False, FallbackValue=False}"
                                  Foreground="{DynamicResource OnAccent}" />
                 <Border x:Name="Mixed" Width="7" Height="2" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        Background="{DynamicResource OnAccent}" IsVisible="False" />
+                        Background="{DynamicResource OnAccent}"
+                        IsVisible="{ReflectionBinding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static conv:ObjectConverters.IsNull}, FallbackValue=False}" />
               </Panel>
             </Border>
             <ContentPresenter x:Name="PART_ContentPresenter" Margin="6,0,0,0" VerticalAlignment="Center"
@@ -126,12 +129,6 @@
   <Style Selector="CheckBox:not(.sourceChoice):checked /template/ Border#Box, CheckBox:not(.sourceChoice):indeterminate /template/ Border#Box">
     <Setter Property="Background" Value="{DynamicResource Accent}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-  </Style>
-  <Style Selector="CheckBox:not(.sourceChoice):checked /template/ local|IconGlyph#Tick">
-    <Setter Property="IsVisible" Value="True" />
-  </Style>
-  <Style Selector="CheckBox:not(.sourceChoice):indeterminate /template/ Border#Mixed">
-    <Setter Property="IsVisible" Value="True" />
   </Style>
   <Style Selector="CheckBox:not(.sourceChoice):pointerover /template/ Border#Box, CheckBox:not(.sourceChoice):focus-visible /template/ Border#Box">
     <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />

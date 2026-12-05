@@ -36,6 +36,7 @@ public sealed partial class MainWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var method = Choices(FilterMethods, FilterMethods[selectedMethod], "Метод");
+        method.MinWidth = 160;
         var protocols = FilterProtocols.ToDictionary(p => p, p => FilterChip(p, "Ink", p == "WS" ? "WebSocket: ws:// и wss://" : p));
         string[] inks = ["JsonLiteral", "Live", "Accent", "JsonNumber", "Error"];
         string[] meanings = ["Информационные", "Успешные", "Перенаправления", "Ошибки клиента", "Ошибки сервера"];
@@ -146,11 +147,16 @@ public sealed partial class MainWindow
         }
         method.SelectionChanged += (_, _) => Changed();
         foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsCheckedChanged += (_, _) => Changed();
-        var basic = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 16 };
-        Add(basic, Field("Метод запроса", method), 0);
-        Add(basic, Field("Протокол", Row(protocols.Values.ToArray())), 0, 1);
-        Add(basic, Field("Статус ответа", Row(statuses.Values.ToArray())), 0, 2);
         var presets = FilterPresets(window, Read, Load, out var clearPreset);
+        var basic = new WrapPanel
+        {
+            ItemSpacing = 16, LineSpacing = 8, Children =
+            {
+                Field("Метод запроса", method),
+                Field("Протокол", Row(protocols.Values.ToArray())),
+                Field("Статус ответа", Row(statuses.Values.ToArray()))
+            }
+        };
         var body = new StackPanel { Spacing = 10, Children =
         {
             basic, FilterHeading("Условия"), groups,

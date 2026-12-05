@@ -31,8 +31,10 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<string> applications = new(StringComparer.OrdinalIgnoreCase);
     private JournalView visibleEntries = new([]);
     private CancellationTokenSource? filterWork;
+    private CancellationTokenSource? incrementalFilterWork;
     private HashSet<long>? filterUpdates;
     private bool refreshing;
+    private bool reconcilingFilter;
     private Preferences settings = new();
     private GridLength sidebarWidth = new(235);
     private object? selectedDetails;
@@ -219,6 +221,7 @@ public sealed partial class MainWindow : Window
         }
         timer.Stop();
         filterWork?.Cancel();
+        incrementalFilterWork?.Cancel();
         urlDebounce.Stop();
         StopRuleTools();
         foreach (var tab in workTabs.ToArray()) CloseWorkspace(tab.Page);
@@ -311,7 +314,7 @@ public sealed partial class MainWindow : Window
 
     private async void RefreshJournal()
     {
-        if (refreshing || closing || !session.IndexReady.IsCompleted) return;
+        if (refreshing || reconcilingFilter || closing || !session.IndexReady.IsCompleted) return;
         if (session.IndexReady.IsFaulted)
         {
             Feedback.Text = session.IndexReady.Exception!.GetBaseException().Message;
@@ -359,18 +362,41 @@ public sealed partial class MainWindow : Window
                 }
             }
 
-            if (changes.Reset) ApplyFilters();
-            else
-            {
-                var matches = CreateFilter();
-                foreach (var item in changes.Added.Where(matches))
-                    visibleEntries.InsertSorted(item);
-                UpdateCounts();
-            }
             if (sourcesChanged) RefreshSources(incremental: !changes.Reset);
             RefreshChangedPaths();
-            if (AutoScroll.IsChecked == true && changes.Added.Length > 0 && visibleEntries.FirstOrDefault() is { } latest)
-                Journal.ScrollIntoView(latest, null);
+            if (changes.Reset)
+            {
+                ApplyFilters(scrollToLatest: changes.Added.Length != 0);
+                return;
+            }
+            if (filterWork != null)
+            {
+                UpdateCounts();
+                return;
+            }
+
+            var matches = CreateFilter();
+            if (FilterReadsPayload && changes.Added.Length != 0)
+            {
+                using var operation = new CancellationTokenSource();
+                incrementalFilterWork = operation;
+                try
+                {
+                    var matching = await Task.Run(() => MatchRows(changes.Added, matches, operation.Token), operation.Token);
+                    if (operation.IsCancellationRequested || closing) return;
+                    foreach (var item in matching) visibleEntries.InsertSorted(item);
+                }
+                catch (OperationCanceledException) when (operation.IsCancellationRequested) { return; }
+                catch (Exception ex) { Feedback.Text = ex.Message; }
+                finally { incrementalFilterWork = null; }
+            }
+            else
+            {
+                foreach (var item in changes.Added.Where(matches))
+                    visibleEntries.InsertSorted(item);
+            }
+            UpdateCounts();
+            if (changes.Added.Length != 0) ScrollToLatestEntry();
         }
         finally { refreshing = false; }
     }
@@ -420,36 +446,48 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private async void ApplyFilters()
+    private async void ApplyFilters(bool scrollToLatest = false)
     {
         if (!ready || closing) return;
         filterWork?.Cancel();
+        incrementalFilterWork?.Cancel();
         using var operation = new CancellationTokenSource();
         filterWork = operation;
+        reconcilingFilter = false;
         var updates = filterUpdates = new HashSet<long>();
         var matches = CreateFilter();
+        bool readsPayload = FilterReadsPayload;
         var snapshot = entries.Values.ToArray();
         var token = operation.Token;
         JournalView Build()
         {
-            var result = new List<Exchange>();
-            foreach (var item in snapshot)
-            {
-                token.ThrowIfCancellationRequested();
-                if (matches(item)) result.Add(item);
-            }
+            var result = MatchRows(snapshot, matches, token);
             result.Sort(JournalView.Order);
             return new JournalView(result);
         }
         try
         {
-            var view = snapshot.Length > 512 ? await Task.Run(Build, token) : Build();
+            var view = readsPayload || snapshot.Length > 512 ? await Task.Run(Build, token) : Build();
             if (token.IsCancellationRequested || closing) return;
-            if (updates.Count > 0)
+            if (updates.Count != 0)
             {
-                view = new JournalView(view.Where(row => !updates.Contains(row.Id)));
+                var candidates = new List<Exchange>(updates.Count);
                 foreach (long id in updates)
-                    if (entries.TryGetValue(id, out var added) && matches(added)) view.InsertSorted(added);
+                    if (entries.TryGetValue(id, out var item)) candidates.Add(item);
+
+                List<Exchange> matching;
+                if (readsPayload && candidates.Count != 0)
+                {
+                    // Leave subsequent changes for the next refresh while publishing this filter result.
+                    reconcilingFilter = true;
+                    matching = await Task.Run(() => MatchRows(candidates, matches, token), token);
+                    if (token.IsCancellationRequested || closing) return;
+                }
+                else matching = MatchRows(candidates, matches, token);
+
+                view = new JournalView(view.Where(row => !updates.Contains(row.Id)));
+                foreach (var item in matching) view.InsertSorted(item);
+                scrollToLatest |= candidates.Count != 0;
             }
             var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
             visibleEntries = view;
@@ -457,13 +495,36 @@ public sealed partial class MainWindow : Window
             foreach (var row in selected)
                 if (view.ContainsSorted(row)) Journal.SelectedItems.Add(row);
             UpdateCounts();
+            if (scrollToLatest) ScrollToLatestEntry();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) Feedback.Text = ex.Message; }
         finally
         {
-            if (ReferenceEquals(filterWork, operation)) { filterWork = null; filterUpdates = null; }
+            if (ReferenceEquals(filterWork, operation))
+            {
+                filterWork = null;
+                filterUpdates = null;
+                reconcilingFilter = false;
+            }
         }
+    }
+
+    private static List<Exchange> MatchRows(IEnumerable<Exchange> rows, Func<Exchange, bool> matches, CancellationToken token)
+    {
+        var result = new List<Exchange>();
+        foreach (var item in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (matches(item)) result.Add(item);
+        }
+        return result;
+    }
+
+    private void ScrollToLatestEntry()
+    {
+        if (AutoScroll.IsChecked == true && visibleEntries.FirstOrDefault() is { } latest)
+            Journal.ScrollIntoView(latest, null);
     }
 
     private void UpdateCounts()
@@ -529,11 +590,7 @@ public sealed partial class MainWindow : Window
         ScheduleUrlSearch();
     }
     private void ClearUrlSearch(object? sender, RoutedEventArgs e) => UrlSearch.Clear();
-    private void ClearSimpleFilters(object? sender, RoutedEventArgs e)
-    {
-        UrlSearch.Clear();
-        ApplyFilterSet(new(0, 0, []));
-    }
+    private void ClearSimpleFilters(object? sender, RoutedEventArgs e) => ApplyFilterSet(new(0, 0, []));
 
     private void ClearHosts(object? sender, RoutedEventArgs e)
     {

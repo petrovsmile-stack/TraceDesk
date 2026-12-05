@@ -4,7 +4,9 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TraceDesk.Avalonia;
@@ -139,6 +141,7 @@ try
     CheckComparison(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
+    CheckJournalFilterAppearance(owner);
     CheckJournalFilterEditor(owner);
     CheckProxymanImport(owner, directory.FullName);
 }
@@ -147,6 +150,77 @@ finally
     owner.Close();
     Wait(() => !owner.IsVisible);
     directory.Delete(true);
+}
+
+static void CheckJournalFilterAppearance(MainWindow owner)
+{
+    Call(owner, "EditAdvancedFilters", null, new RoutedEventArgs());
+    var dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала");
+    var app = (App)Application.Current!;
+    try
+    {
+        Wait(() => dialog.GetVisualDescendants().OfType<CheckBox>().Any());
+        var method = dialog.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Метод запроса");
+        var status = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .Single(chip => AutomationProperties.GetName(chip) == "5xx");
+        var condition = dialog.GetVisualDescendants().OfType<CheckBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Учитывать условие");
+        Point Position(Control control) => control.TranslatePoint(default, dialog)!.Value;
+        IconGlyph Tick() => condition.GetVisualDescendants().OfType<IconGlyph>().Single(icon => icon.Name == "Tick");
+
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor", "Midnight" })
+        {
+            app.ApplyTheme(theme);
+            Wait(() => Equals(Tick().Foreground, app.Resources["OnAccent"]));
+            Check(condition.IsChecked == true && Tick().IsEffectivelyVisible, $"checked filter condition keeps its mark in {theme}");
+
+            using var frame = dialog.CaptureRenderedFrame()!;
+            using var encoded = new MemoryStream();
+            frame.Save(encoded);
+            encoded.Position = 0;
+            using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+            var origin = Position(Tick());
+            var accent = ((ISolidColorBrush)app.Resources["Accent"]!).Color;
+            var pixels = (from x in Enumerable.Range(1, 9)
+                          from y in Enumerable.Range(1, 9)
+                          select bitmap.GetPixel((int)origin.X + x, (int)origin.Y + y)).ToArray();
+            int fill = pixels.Count(pixel => pixel.Red == accent.R && pixel.Green == accent.G && pixel.Blue == accent.B);
+            Check(fill > pixels.Length / 2 && pixels.Count(pixel => Math.Abs(pixel.Red - accent.R) + Math.Abs(pixel.Green - accent.G) +
+                Math.Abs(pixel.Blue - accent.B) > 60) >= 3, $"checked filter condition paints a contrasting mark in {theme}");
+        }
+
+        app.ApplyTheme("Harbor");
+        condition.IsChecked = false;
+        Wait(() => !Tick().IsEffectivelyVisible);
+        Check(Tick().IsVisible == false, "unchecking a filter condition hides its mark in Harbor");
+        condition.IsChecked = true;
+        Wait(() => Tick().IsEffectivelyVisible);
+        Check(Tick().IsVisible, "checking the condition again restores its mark in Harbor");
+        condition.IsThreeState = true;
+        condition.IsChecked = null;
+        var mixed = condition.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "Mixed");
+        Check(mixed.IsEffectivelyVisible && !Tick().IsEffectivelyVisible, "a mixed checkbox shows the dash instead of the checkmark");
+
+        app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        Wait(() => dialog.ClientSize.Width == dialog.MinWidth && method.FontSize == 20 &&
+            Position(status).Y > Position(method).Y + method.Bounds.Height);
+        var selected = method.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "Все методы");
+        var glyph = method.GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Name == "DropDownGlyph");
+        var measurement = new FormattedText(selected.Text!, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(selected.FontFamily, selected.FontStyle, selected.FontWeight, selected.FontStretch), selected.FontSize, selected.Foreground);
+        Check(Position(selected).X + measurement.Width <= Position(glyph).X &&
+            Position(status).X + status.Bounds.Width <= dialog.ClientSize.Width - 16,
+            "at minimum width and font 20 the method is readable and the status chips wrap inside the dialog");
+    }
+    finally
+    {
+        dialog.Close(false);
+        app.ApplyAppearance(new());
+        app.ApplyTheme("Paper");
+    }
 }
 
 static void CheckJournalFilterEditor(MainWindow owner)
@@ -229,6 +303,107 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Press(dialog, "Сбросить фильтр");
     Press(dialog, "Применить к журналу");
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before);
+
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var clearFilters = owner.FindControl<Button>("ClearFiltersButton")!;
+    var clearSearch = owner.FindControl<Button>("ClearUrlSearchButton")!;
+    int RowCount() => journal.ItemsSource.Cast<Exchange>().Count();
+    Button RemoveButton(string caption)
+    {
+        Button? button = null;
+        Wait(() => (button = owner.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b => AutomationProperties.GetName(b) == $"Удалить фильтр «{caption}»"))?.IsEffectivelyVisible == true);
+        return button!;
+    }
+    void RemoveWithKeyboard(string caption)
+    {
+        Check(RemoveButton(caption).Focus(NavigationMethod.Tab), $"keyboard can focus the remove button for {caption}");
+        owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    }
+    void ApplyHttpsAnd4xx()
+    {
+        var editor = Open();
+        Chip(editor, "HTTPS").IsChecked = true;
+        Chip(editor, "4xx").IsChecked = true;
+        Press(editor, "Применить к журналу");
+        Wait(() => RowCount() == 1);
+    }
+
+    const string searchText = "filter-preview.test/alpha";
+    search.Text = searchText;
+    Wait(() => RowCount() == 3);
+    Check(clearSearch.IsVisible && !clearFilters.IsEnabled, "a URL search alone only enables its own clear action");
+    ApplyHttpsAnd4xx();
+    RemoveWithKeyboard("4xx");
+    Wait(() => RowCount() == 2);
+    Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), RemoveButton("HTTPS")),
+        "removing the last chip in the row focuses the previous chip");
+    RemoveWithKeyboard("HTTPS");
+    Wait(() => RowCount() == 3);
+    Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), owner.FindControl<Button>("FilterButton")),
+        "removing the only chip focuses the filters button");
+
+    ApplyHttpsAnd4xx();
+    RemoveWithKeyboard("HTTPS");
+    Wait(() => RowCount() == 2);
+    Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), RemoveButton("4xx")),
+        "removing the first chip focuses the next chip");
+    clearFilters.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+    Check(search.Text == searchText && clearSearch.IsVisible && !clearFilters.IsEnabled,
+        "clearing journal filters preserves the URL search and its clear action");
+    clearSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == before);
+    Check(string.IsNullOrEmpty(search.Text), "the URL clear action clears the search");
+
+    dialog = Open();
+    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Поле")
+        .SelectedItem = "Тело ответа";
+    Values(dialog).Single().Text = "needle";
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 0);
+
+    var pending = Field<Dictionary<long, Exchange?>>(session, "pendingChanges");
+    var request = new Packet { Url = "https://filter-preview.test/slow-body" };
+    session.Import([new(request, new Packet { Status = 404, Text = "needle" }, DateTimeOffset.Now, 1)]);
+    var stored = pending.Values.Single(row => row?.Request.Url == request.Url)!;
+    int uiThread = Environment.CurrentManagedThreadId;
+    using var started = new ManualResetEventSlim();
+    using var release = new ManualResetEventSlim();
+    bool readOnUi = false;
+    pending[stored.Id] = new Exchange
+    {
+        Id = stored.Id, Started = stored.Started, Request = request,
+        Response = new Packet { Status = 404, CapturedBodyLength = 6, LoadBody = () =>
+        {
+            readOnUi = Environment.CurrentManagedThreadId == uiThread;
+            started.Set();
+            if (!readOnUi && !release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Waiting for the body filter to be replaced.");
+            return "needle"u8.ToArray();
+        } }
+    };
+
+    try
+    {
+        Call(owner, "RefreshJournal");
+        Wait(() => started.IsSet);
+        Check(!readOnUi, "incremental body filter reads new responses off the UI thread");
+        dialog = Open();
+        Press(dialog, "Сбросить фильтр");
+        Chip(dialog, "2xx").IsChecked = true;
+        Press(dialog, "Применить к журналу");
+        Wait(() => journal.ItemsSource.Cast<Exchange>().Any());
+    }
+    finally { release.Set(); }
+
+    Wait(() => Field<CancellationTokenSource?>(owner, "incrementalFilterWork") == null);
+    Check(journal.ItemsSource.Cast<Exchange>().All(row => row.StatusClass == 2),
+        "an obsolete body filter cannot insert results after another filter has been applied");
+    dialog = Open();
+    Press(dialog, "Сбросить фильтр");
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before + 1);
 }
 
 static void CheckPhoneCertificateUi(MainWindow owner)

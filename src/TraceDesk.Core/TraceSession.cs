@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Threading.Channels;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
@@ -21,9 +20,7 @@ public sealed class TraceSession : IAsyncDisposable
         Metrics.CreateHistogram<double>("tracedesk.journal.enqueue.duration", "ms");
     private static readonly System.Diagnostics.Metrics.Histogram<double> CommitTime =
         Metrics.CreateHistogram<double>("tracedesk.journal.batch.duration", "ms");
-    private sealed record JournalWrite(Exchange? Row, TaskCompletionSource? Barrier = null);
-    private readonly Channel<JournalWrite> writes = Channel.CreateBounded<JournalWrite>(
-        new BoundedChannelOptions(16) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+    private readonly JournalWriteQueue writes = new();
     [ThreadStatic] private static TraceSession? dispatching;
     private readonly Task writer;
     public Task IndexReady { get; }
@@ -260,7 +257,7 @@ public sealed class TraceSession : IAsyncDisposable
             if (request.DeliverStream != null)
             {
                 long time = Stopwatch.GetTimestamp();
-                await writes.Writer.WriteAsync(new(row)).ConfigureAwait(false);
+                await writes.EnqueueAsync(row).ConfigureAwait(false);
                 QueueWait.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
             }
             else row = StoreNow(row);
@@ -344,10 +341,12 @@ public sealed class TraceSession : IAsyncDisposable
         while (await writes.Reader.WaitToReadAsync().ConfigureAwait(false))
         {
             TaskCompletionSource? barrier = null;
+            long bodyBytes = 0;
             while (batch.Count < 16 && writes.Reader.TryRead(out var work))
             {
                 if (work.Row == null) { barrier = work.Barrier; break; }
                 batch.Add(work.Row);
+                bodyBytes += work.BodyBytes;
             }
             try
             {
@@ -382,7 +381,12 @@ public sealed class TraceSession : IAsyncDisposable
                 try { JournalWriteFailed?.Invoke(ex.Message); }
                 finally { dispatching = null; }
             }
-            finally { batch.Clear(); }
+            finally
+            {
+                int count = batch.Count;
+                batch.Clear();
+                writes.Release(count, bodyBytes);
+            }
         }
     }
 
@@ -390,7 +394,7 @@ public sealed class TraceSession : IAsyncDisposable
     {
         if (dispatching == this) return;
         var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await writes.Writer.WriteAsync(new(null, barrier)).ConfigureAwait(false);
+        await writes.EnqueueBarrierAsync(barrier).ConfigureAwait(false);
         await barrier.Task.ConfigureAwait(false);
     }
 
@@ -536,7 +540,7 @@ public sealed class TraceSession : IAsyncDisposable
         await transport.DisposeAsync().ConfigureAwait(false);
         Timings = TimingMode.Off;
         Certificates.Dispose();
-        writes.Writer.TryComplete();
+        writes.Complete();
         await writer.ConfigureAwait(false);
         try { await IndexReady.ConfigureAwait(false); }
         finally { journal.Dispose(); }

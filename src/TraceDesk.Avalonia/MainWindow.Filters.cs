@@ -27,6 +27,8 @@ public sealed partial class MainWindow
     private sealed record JournalCondition(string Name, string Field, string Operator, string Value, bool Enabled)
     {
         internal bool Active => Enabled && !string.IsNullOrWhiteSpace(Value);
+        internal bool ReadsPayload => Active && Field is "Тело запроса" or "Тело ответа" or
+            "Заголовки запроса" or "Заголовки ответа" or "Всё";
         internal bool Matches(Exchange row)
         {
             bool exact = Operator is "равно" or "не равно";
@@ -60,6 +62,7 @@ public sealed partial class MainWindow
         internal int[] ReadStatuses() => (StatusClasses ?? [Status]).Where(s => s is >= 1 and <= 5).Distinct().Order().ToArray();
     }
     private FilterGroup[] filterGroups = [];
+    private bool FilterReadsPayload => filterGroups.Any(group => group.Conditions.Any(condition => condition.ReadsPayload));
     private readonly DispatcherTimer urlDebounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private int selectedMethod;
     private string[] selectedProtocols = [];
@@ -133,12 +136,26 @@ public sealed partial class MainWindow
             hint = $"{action} · {hint}";
         }
         ToolTip.SetTip(tag, hint);
-        var close = Button("", remove);
+        var row = Row(tag);
+        var close = Button("", () =>
+        {
+            int index = row.IsKeyboardFocusWithin ? FilterTags.Children.IndexOf(row) : -1;
+            remove();
+            if (index < 0) return;
+
+            var target = FilterButton;
+            if (FilterTags.Children.Count > 0 &&
+                FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is StackPanel neighbour &&
+                neighbour.Children[^1] is Button removeNeighbour)
+                target = removeNeighbour;
+            target.Focus(NavigationMethod.Tab);
+        });
         close.Content = new IconGlyph { Kind = "Close", Width = 11, Height = 11 };
         close.Classes.Add("filterTag");
         AutomationProperties.SetName(close, $"Удалить фильтр «{caption}»");
         ToolTip.SetTip(close, "Удалить фильтр");
-        FilterTags.Children.Add(Row(tag, close));
+        row.Children.Add(close);
+        FilterTags.Children.Add(row);
     }
 
     private void ChangeCondition(int groupIndex, int conditionIndex, bool remove)
@@ -155,7 +172,7 @@ public sealed partial class MainWindow
     {
         if (ClearUrlSearchButton == null || ClearFiltersButton == null) return;
         ClearUrlSearchButton.IsVisible = !string.IsNullOrEmpty(UrlSearch.Text);
-        ClearFiltersButton.IsEnabled = ClearUrlSearchButton.IsVisible || selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
+        ClearFiltersButton.IsEnabled = selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
             filterGroups.Any(group => group.Conditions.Length > 0);
     }
 

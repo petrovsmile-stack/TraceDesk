@@ -57,6 +57,54 @@ internal static class TimingBenchmark
                 for (int index = 0; index < 3; index++)
                     await Measure(new(origin, kind), (TimingMode)((round + index) % 3), round, forwardOnly, ca);
         }
+        if (basicOnly) await CheckJournalBurst(new(origin, "warm"));
+    }
+
+    private static async Task CheckJournalBurst(Uri origin)
+    {
+        var profile = Directory.CreateTempSubdirectory("TraceDesk-journal-burst-");
+        try
+        {
+            await using var session = new TraceSession(profile.FullName);
+            session.Start(0);
+            int connections = 0;
+            using var client = new HttpClient(new SocketsHttpHandler
+            {
+                Proxy = new LocalProxy(new Uri($"http://127.0.0.1:{session.Port}")),
+                MaxConnectionsPerServer = 1,
+                ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
+                PlaintextStreamFilter = (context, _) =>
+                {
+                    Interlocked.Increment(ref connections);
+                    return ValueTask.FromResult(context.PlaintextStream);
+                }
+            });
+            var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var resume = new ManualResetEventSlim();
+            session.Recorded += _ =>
+            {
+                if (paused.TrySetResult()) resume.Wait();
+            };
+
+            const int burstCount = 32;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
+            {
+                for (int i = 0; i < burstCount; i++)
+                {
+                    var body = await client.GetByteArrayAsync(origin, deadline.Token);
+                    if (body.Length != Payload.Length) throw new Exception("Incomplete proxy response during the journal burst.");
+                    if (i == 0) await paused.Task.WaitAsync(deadline.Token);
+                }
+                if (connections != 1) throw new Exception("The journal burst did not reuse one client connection.");
+            }
+            finally { resume.Set(); }
+
+            await session.StopAsync();
+            if (session.Snapshot().Length != burstCount) throw new Exception("Missing proxy records after the journal burst.");
+            Console.WriteLine($"PASS journal burst: {burstCount} responses on one connection while the journal writer was paused, all records saved.");
+        }
+        finally { profile.Delete(true); }
     }
 
     private static async Task Measure(Uri uri, TimingMode mode, int round, bool forwardOnly, Certificates? ca)

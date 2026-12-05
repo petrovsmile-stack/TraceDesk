@@ -394,7 +394,7 @@ public sealed class RuleEngine
             catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
         }
         var responseBreak = FindBreakpoint(request, "Response");
-        request.StreamAllowed = script == null && responseBreak == null;
+        request.StreamAllowed = !ScriptRunner.HandlesResponse(script) && responseBreak == null;
         Packet response;
         if (map is null) response = await forward(request, token).ConfigureAwait(false);
         else

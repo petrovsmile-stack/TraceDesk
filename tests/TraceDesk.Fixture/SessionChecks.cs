@@ -108,6 +108,19 @@ internal static class SessionChecks
         using var http = new HttpClient(new SocketsHttpHandler {
             UseProxy = true, Proxy = new AlwaysProxy(session.Port), UseCookies = false, AllowAutoRedirect = false
         }) { Timeout = TimeSpan.FromSeconds(12) };
+        session.Rules.Save(new RuleSet
+        {
+            ScriptHosts = [new Uri(origin).Host],
+            Scripts =
+            [
+                new() { Name = "native request", Pattern = origin + "/stream-check", RequestCode = "return message;", ResponseCode = " \n" },
+                new() { Name = "Proxyman request", Pattern = origin + "/partial-stream", Format = ScriptRule.ProxymanFormat,
+                    ProxymanResponse = false, ProxymanCode = "function onRequest(context, url, request) { return request; }" },
+                new() { Pattern = origin + "/items?script=native", ResponseCode = "message.body = 'native response';" },
+                new() { Pattern = origin + "/items?script=proxyman", Format = ScriptRule.ProxymanFormat, ProxymanRequest = false,
+                    ProxymanCode = "function onResponse(context, url, request, response) { response.statusCode = 202; return response; }" }
+            ]
+        });
         using (var streamed = await http.GetAsync(origin + "/stream-check", HttpCompletionOption.ResponseHeadersRead))
         {
             using var stream = await streamed.Content.ReadAsStreamAsync();
@@ -133,6 +146,10 @@ internal static class SessionChecks
             try { await stream.CopyToAsync(Stream.Null); }
             catch (IOException) { }
         }
+        using (var native = await http.GetAsync(origin + "/items?script=native"))
+            Require(await native.Content.ReadAsStringAsync() == "native response", "native response script edits what the client receives");
+        using (var proxyman = await http.GetAsync(origin + "/items?script=proxyman"))
+            Require(proxyman.StatusCode == HttpStatusCode.Accepted, "Proxyman response script edits the client status");
         await session.StopAsync();
         var interrupted = session.Snapshot().Single(row => row.Path == "/partial-stream");
         Require(interrupted.Response.Status == 200 && interrupted.Response.ResponseHeadersSent == true &&
@@ -144,6 +161,9 @@ internal static class SessionChecks
         var captured = session.Snapshot().Single(row => row.Path == "/stream-check");
         Require(captured.ResponseBytes == TraceSession.BodyLimit * 2 && captured.Response.Body.Length == TraceSession.BodyLimit &&
             captured.ResponseTruncated, "streaming capture preserves original length and bounded preview after stop");
+        Require(captured.Note.Contains("Скрипт (Request): native request") && interrupted.Note.Contains("Скрипт (Request): Proxyman request"),
+            "both request handlers ran before proxying the streamed responses");
+        Console.WriteLine("PASS  Native and Proxyman request-only scripts stream responses, response handlers still edit them");
         session.Start(originalPort);
         var original = new Packet { Url = origin + "/private", Headers = [new("Authorization","Bearer fixture"),new("Cookie","sid=fixture")] };
         var authorized = await session.SendAsync(original);
