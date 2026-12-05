@@ -37,6 +37,7 @@ try
     if (args is ["--verify-inspector"])
     {
         CheckJournalInspector(owner);
+        CheckRawInspectors(owner, checkMatchContrast: false);
         return;
     }
 
@@ -1025,17 +1026,17 @@ static void CheckInspectorFind(MainWindow owner, PacketInspector inspector, stri
     }
 }
 
-static void CheckRawInspectors(MainWindow owner)
+static void CheckRawInspectors(MainWindow owner, bool checkMatchContrast = true)
 {
     var journal = owner.FindControl<DataGrid>("Journal")!;
     journal.SelectedItem = journal.ItemsSource.Cast<Exchange>().First();
-    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight");
-    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Harbor");
-    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight", checkMatchContrast);
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Harbor", checkMatchContrast);
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper", checkMatchContrast);
     journal.SelectedItem = null;
 }
 
-static void CheckRawBackground(MainWindow owner, PacketInspector inspector, string theme)
+static void CheckRawBackground(MainWindow owner, PacketInspector inspector, string theme, bool checkMatchContrast)
 {
     var app = (App)Application.Current!;
     app.ApplyTheme(theme);
@@ -1057,20 +1058,35 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     editor.Find();
     Wait(() => owner.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible));
     var searchBox = owner.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible);
+    var searchPanel = Field<AvaloniaEdit.Search.SearchPanel>(editor, "search");
+    var searchFrame = searchPanel.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_Border");
+    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, searchPanel)!.Value.Y;
+    searchBox.Clear();
+    owner.UpdateLayout();
+    var watermark = searchBox.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Text == "Найти" && b.IsEffectivelyVisible);
+    Check(Math.Abs(CenterY(searchBox) - CenterY(searchFrame)) <= 1
+        && Math.Abs(CenterY(watermark) - CenterY(searchFrame)) <= 1,
+        $"empty search field and hint are centered within the panel ({theme}, frame {CenterY(searchFrame)}, field {CenterY(searchBox)}, hint {CenterY(watermark)})");
     searchBox.Text = theme;
     CheckFieldSurface(searchBox);
     var presenter = searchBox.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().Single();
     var center = presenter.TranslatePoint(new Rect(presenter.Bounds.Size).Center, searchBox)!.Value.Y;
     Check(Math.Abs(center - searchBox.Bounds.Height / 2) <= 1, $"typed inspector search text is vertically centered ({theme})");
-    var searchPanel = Field<AvaloniaEdit.Search.SearchPanel>(editor, "search");
-    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, searchPanel)!.Value.Y;
     var searchActions = searchPanel.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("inspectorSearchAction")).ToArray();
+    var searchIcons = searchActions.Select(b => b.Content).OfType<IconGlyph>().ToArray();
     var status = searchPanel.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Name == "SearchStatus");
     Wait(() => status.IsEffectivelyVisible && status.Bounds.Width > 0);
-    Check(searchActions.Length == 6 && searchActions.All(action => Math.Abs(CenterY(action) - CenterY(searchBox)) <= 1
+    Check(searchActions.Length == 6 && searchActions.All(action => Math.Abs(CenterY(action) - CenterY(searchFrame)) <= 1
         && action.VerticalContentAlignment == global::Avalonia.Layout.VerticalAlignment.Center)
-        && Math.Abs(CenterY(status) - CenterY(searchBox)) <= 1,
-        $"inspector search controls and status align on one line ({theme})");
+        && searchIcons.Length == 3 && searchIcons.All(icon => icon.Foreground is not null && Math.Abs(CenterY(icon) - CenterY(searchFrame)) <= 1)
+        && Math.Abs(CenterY(status) - CenterY(searchFrame)) <= 1,
+        $"inspector search controls, icons and status share the center of the panel ({theme})");
+    if (!checkMatchContrast)
+    {
+        searchPanel.Close();
+        return;
+    }
+
     foreach (var palette in App.Themes)
     {
         app.ApplyTheme(palette.Key);

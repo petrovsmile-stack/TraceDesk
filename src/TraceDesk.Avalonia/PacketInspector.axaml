@@ -54,8 +54,10 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2">
               <TextBox x:Name="SocketSearch" Classes="input inspectorSearchField"
                        Watermark="Поиск по содержимому" AutomationProperties.Name="Поиск по содержимому кадров WebSocket" />
-              <Button x:Name="CloseSocketSearchButton" Grid.Column="1" Content="×" Classes="inspectorSearchAction"
-                      ToolTip.Tip="Закрыть поиск по кадрам" AutomationProperties.Name="Закрыть поиск по кадрам" />
+              <Button x:Name="CloseSocketSearchButton" Grid.Column="1" Classes="inspectorSearchAction"
+                      ToolTip.Tip="Закрыть поиск по кадрам" AutomationProperties.Name="Закрыть поиск по кадрам">
+                <local:IconGlyph Kind="Close" Width="12" Height="12" />
+              </Button>
             </Grid>
           </Border>
           <DataGrid x:Name="SocketTable" Classes="compactJournal" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False"

@@ -68,7 +68,8 @@
   </Style>
   <Style Selector="TextBox.inspectorSearchField">
     <Setter Property="FontSize" Value="12" />
-    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="MinHeight" Value="26" />
     <Setter Property="Padding" Value="4,2" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -93,10 +94,10 @@
     <Setter Property="HorizontalAlignment" Value="Right" />
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="Width" Value="351" />
-    <Setter Property="Margin" Value="3,5,7,0" />
+    <Setter Property="Margin" Value="3,0,7,0" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border x:Name="PART_Border" Classes="inspectorSearchFrame">
+        <Border x:Name="PART_Border" Classes="inspectorSearchFrame" Margin="0,5,0,0">
           <Grid ColumnDefinitions="*,Auto,Auto,Auto,76,Auto,Auto,Auto" ColumnSpacing="2">
             <TextBox x:Name="PART_searchTextBox" Classes="input inspectorSearchField" Watermark="Найти"
                      MinWidth="25" AutomationProperties.Name="Искомый текст"
@@ -111,19 +112,25 @@
             <ToggleButton Grid.Column="3" Content=".*" Classes="inspectorSearchAction" ToolTip.Tip="Регулярное выражение"
                           AutomationProperties.Name="Регулярное выражение"
                           IsChecked="{Binding UseRegex, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-            <Panel Grid.Column="4" x:Name="PART_MessageView" IsVisible="False" Margin="2,0">
+            <Panel Grid.Column="4" x:Name="PART_MessageView" IsVisible="False" Margin="2,0" VerticalAlignment="Center">
               <TextBlock x:Name="PART_MessageContent" IsVisible="False" />
-              <TextBlock x:Name="SearchStatus" Classes="muted" FontSize="11" VerticalAlignment="Center"
+              <TextBlock x:Name="SearchStatus" Classes="muted" FontSize="12" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis"
                          Text="{Binding #PART_MessageContent.Text, Converter={StaticResource InspectorSearchStatus}}"
                          ToolTip.Tip="{Binding #SearchStatus.Text}" />
             </Panel>
-            <Button x:Name="PreviousMatch" Grid.Column="5" Content="↑" Classes="inspectorSearchAction"
-                    ToolTip.Tip="Предыдущее совпадение" AutomationProperties.Name="Предыдущее совпадение" />
-            <Button x:Name="NextMatch" Grid.Column="6" Content="↓" Classes="inspectorSearchAction"
-                    ToolTip.Tip="Следующее совпадение" AutomationProperties.Name="Следующее совпадение" />
-            <Button x:Name="CloseSearch" Grid.Column="7" Content="×" Classes="inspectorSearchAction"
-                    ToolTip.Tip="Закрыть поиск" AutomationProperties.Name="Закрыть поиск" />
+            <Button x:Name="PreviousMatch" Grid.Column="5" Classes="inspectorSearchAction"
+                    ToolTip.Tip="Предыдущее совпадение" AutomationProperties.Name="Предыдущее совпадение">
+              <local:IconGlyph Kind="ArrowUp" Width="12" Height="12" />
+            </Button>
+            <Button x:Name="NextMatch" Grid.Column="6" Classes="inspectorSearchAction"
+                    ToolTip.Tip="Следующее совпадение" AutomationProperties.Name="Следующее совпадение">
+              <local:IconGlyph Kind="ArrowDown" Width="12" Height="12" />
+            </Button>
+            <Button x:Name="CloseSearch" Grid.Column="7" Classes="inspectorSearchAction"
+                    ToolTip.Tip="Закрыть поиск" AutomationProperties.Name="Закрыть поиск">
+              <local:IconGlyph Kind="Close" Width="12" Height="12" />
+            </Button>
           </Grid>
         </Border>
       </ControlTemplate>

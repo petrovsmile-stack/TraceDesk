@@ -76,6 +76,8 @@
       <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
       <Setter Property="Foreground" Value="{DynamicResource Ink}" />
       <Setter Property="CornerRadius" Value="5" />
+    </Style>
+    <Style Selector="TextBox.input:not(.inspectorSearchField)">
       <Setter Property="MinHeight" Value="31" />
     </Style>
     <Style Selector="TextBox.packet">
