@@ -8,9 +8,6 @@ internal static class ProxymanScript
 {
     internal static readonly TimeSpan ExecutionLimit = TimeSpan.FromSeconds(1);
 
-    internal static bool IsTestOrigin(Uri uri) =>
-        (uri.Scheme is "http" or "https" && uri.IsLoopback) || TraceSession.IsSampleOrigin(uri);
-
     internal static string Wrap(string code) =>
         "(async () => { 'use strict';\n" + ScriptRunner.ConsoleSource + """
         const input = JSON.parse(inputJson);
@@ -93,7 +90,6 @@ internal static class ProxymanScript
         Action<string>? log, CancellationTokenSource deadline)
     {
         var uri = new Uri(request.Url);
-        //if (!IsTestOrigin(uri)) return null;
         var originalQuery = uri.Query.Length == 0 ? "" : uri.Query[1..];
         engine.SetValue("inputJson", JsonSerializer.Serialize(new
         {

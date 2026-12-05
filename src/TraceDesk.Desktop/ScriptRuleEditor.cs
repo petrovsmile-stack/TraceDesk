@@ -49,7 +49,7 @@ internal sealed class ScriptRuleEditor : DockPanel, IDisposable
         AutomationProperties.SetName(format, "Формат скрипта");
         method.Width = 112;
         format.Width = 105;
-        format.ToolTip = "Proxyman · onRequest / onResponse для локальных HTTP-обменов";
+        format.ToolTip = "Proxyman · обработчики onRequest и onResponse";
 
         var form = new StackPanel();
         var heading = new DockPanel();

@@ -79,11 +79,34 @@ internal static class ProxymanScriptChecks
 
         stored.Pattern = "https://example.test/test";
         stored.MatchKind = "Exact";
+        stored.ProxymanCode = """
+            function onRequest(context, url, request) {
+                request.headers["X-Proxyman-Test"] = "edited";
+                return request;
+            }
+            function onResponse(context, url, request, response) {
+                response.statusCode = 202;
+                return response;
+            }
+            """;
         engine.Save(new RuleSet { ScriptHosts = ["example.test"], Scripts = [stored] });
-        var notes = new List<string>();
-        await engine.ProcessAsync(new Packet { Url = stored.Pattern }, (_, _) => Task.FromResult(response), notes.Add, default);
-        Check(notes.Count == 0, "совместимый формат пропускает внешние адреса");
-        Console.WriteLine("PASS  Proxyman compatibility, offline preview and execution limits");
+        var externalReply = await engine.ProcessAsync(new Packet { Url = stored.Pattern }, (prepared, _) =>
+        {
+            Check(prepared.Url == stored.Pattern && prepared.Headers.Any(header =>
+                header.Name.Equals("X-Proxyman-Test", StringComparison.OrdinalIgnoreCase) && header.Value == "edited"),
+                "обработчик запроса выполняется для совпавшего внешнего URL");
+            return Task.FromResult(response);
+        }, _ => { }, default);
+        Check(externalReply.Status == 202, "обработчик ответа выполняется для совпавшего внешнего URL");
+
+        var unmatchedReply = await engine.ProcessAsync(new Packet { Url = "https://example.test/other" }, (prepared, _) =>
+        {
+            Check(prepared.Headers.Count == 0, "обработчик запроса пропускает несовпавший URL того же хоста");
+            return Task.FromResult(response);
+        }, _ => { }, default);
+        Check(ReferenceEquals(unmatchedReply, response), "обработчик ответа пропускает несовпавший URL того же хоста");
+
+        Console.WriteLine("PASS  Proxyman compatibility, matching external URLs, offline preview and execution limits");
     }
 
     private static void Check(bool success, string scenario)

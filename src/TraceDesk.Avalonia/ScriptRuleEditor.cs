@@ -81,7 +81,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
                 nativeIndex = tabs.SelectedIndex;
             openFile.IsVisible = compatible;
             onRequest.IsVisible = onResponse.IsVisible = compatible;
-            help.Text = compatible ? "onRequest / onResponse · локальные HTTP-обмены" : "Обработчики запроса и ответа · TraceDesk";
+            help.Text = compatible ? "onRequest / onResponse · Proxyman" : "Обработчики запроса и ответа · TraceDesk";
             tabs.ItemsSource = compatible ? [compatibilityTab] : nativeTabs;
             tabs.SelectedIndex = compatible ? 0 : nativeIndex;
         }
