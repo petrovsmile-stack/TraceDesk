@@ -166,6 +166,25 @@ public sealed partial class MainWindow
             count.Text = hostCounts.GetValueOrDefault(host).ToString("N0");
     }
 
+    private ContextMenu CreateHostSidebarMenu()
+    {
+        var menu = new ContextMenu();
+        menu.Opening += (_, _) => menu.ItemsSource = new[] { CreateHostCountsMenuItem() };
+        return menu;
+    }
+
+    private MenuItem CreateHostCountsMenuItem()
+    {
+        var item = new MenuItem
+        {
+            Header = HostCountsMenu.Header,
+            ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = journalConfig.ShowHostCounts
+        };
+        item.Click += ToggleHostCounts;
+        return item;
+    }
+
     private void ToggleHostCounts(object? sender, RoutedEventArgs e)
     {
         journalConfig = journalConfig with { ShowHostCounts = !journalConfig.ShowHostCounts };

@@ -71,7 +71,10 @@ public sealed partial class MainWindow
                 ? "Убрать хост из списка включения" : "Включить хост в журнал";
             exclude.Header = journalConfig.ExcludeHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
                 ? "Убрать хост из списка исключения" : "Исключить хост из журнала";
-            menu.ItemsSource = new Control[] { pin, include, exclude, new Separator(), InspectHostCommand(host) };
+            menu.ItemsSource = new Control[]
+            {
+                pin, include, exclude, new Separator(), InspectHostCommand(host), new Separator(), CreateHostCountsMenuItem()
+            };
         };
         return menu;
     }

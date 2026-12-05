@@ -856,15 +856,37 @@ static void CheckHostUpdates(MainWindow owner)
     var countMenu = owner.FindControl<MenuItem>("HostCountsMenu")!;
     Check(countMenu.IsChecked && totalCount.IsVisible && counts.Values.All(badge => badge.IsVisible),
         "host counts are visible by default");
-    countMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+    void ToggleCountsFromContextMenu(Control source, ContextMenu menu, bool visible)
+    {
+        owner.UpdateLayout();
+        var point = source.TranslatePoint(new Rect(source.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        Wait(() => source.IsPointerOver);
+        owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        Wait(() => menu.IsOpen);
+        var option = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, countMenu.Header));
+        Check(option.ToggleType == MenuItemToggleType.CheckBox && option.IsChecked == visible,
+            "the host context menu reflects the current counter setting");
+        option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
+
+    var sidebar = owner.FindControl<Grid>("HostSidebar")!;
+    ToggleCountsFromContextMenu(owner.FindControl<Button>("AllHostsButton")!, sidebar.ContextMenu!, true);
     Add("c.test", "/one");
     Check(!countMenu.IsChecked && !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
-        "the view menu hides total and per-host counters, including new hosts");
+        "the sidebar context menu hides total and per-host counters and updates the View menu");
     using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
         Check(!config.RootElement.GetProperty("ShowHostCounts").GetBoolean(), "hidden host counters are saved");
-    countMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-    Check(totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
-        "showing host counters displays the current counts");
+    var hostRow = hostRows["b.test"];
+    var hostMenu = hostRow.ContextMenu!;
+    ToggleCountsFromContextMenu(hostRow, hostMenu, false);
+    Check(hostMenu.ItemsView.OfType<MenuItem>().Any(item => Equals(item.Header, "Закрепить хост")),
+        "the host row context menu keeps its host commands");
+    Check(countMenu.IsChecked && totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
+        "the host row context menu restores current counts and updates the View menu");
 }
 
 static void CheckJournalSelectionActions(MainWindow owner)

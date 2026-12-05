@@ -112,6 +112,7 @@ public sealed partial class MainWindow : Window
         RequestInspector.Configure(false, journal: true);
         ResponseInspector.Configure(true, journal: true);
         Journal.ContextMenu = CreateJournalMenu();
+        HostSidebar.ContextMenu = CreateHostSidebarMenu();
         StartJournalActions();
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
