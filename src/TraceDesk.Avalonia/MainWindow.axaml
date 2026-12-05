@@ -7,18 +7,20 @@
   <Window.Resources>
     <local:JournalFormat x:Key="JournalFormat" />
   </Window.Resources>
-  <Grid RowDefinitions="Auto,Auto,*,Auto">
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
     <Grid ColumnDefinitions="Auto,Auto,*,Auto">
       <Border Grid.ColumnSpan="4" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
               BorderThickness="0,0,0,1" IsHitTestVisible="False" />
-      <StackPanel x:Name="CaptionBrand" IsVisible="False" Orientation="Horizontal" Spacing="6"
+      <StackPanel x:Name="CaptionBrand" Orientation="Horizontal" Spacing="8"
                   Margin="8,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
-        <Image x:Name="CaptionIcon" Width="16" Height="16" />
-        <TextBlock Text="TraceDesk" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <Border Classes="brandMark">
+          <local:IconGlyph Kind="Wave" Width="17" Height="17" Foreground="{DynamicResource OnAccent}" />
+        </Border>
+        <TextBlock Text="TraceDesk" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
       </StackPanel>
       <Border x:Name="CaptionDragArea" Grid.ColumnSpan="3" IsVisible="False" Background="Transparent"
               PointerPressed="CaptionPointerPressed" />
-      <Menu Grid.Column="1" x:Name="CaptionMenu" MinHeight="32" Background="Transparent"
+      <Menu Grid.Column="1" x:Name="CaptionMenu" MinHeight="44" Background="Transparent"
             Foreground="{DynamicResource Ink}" AutomationProperties.Name="Главное меню">
         <MenuItem Header="_Файл">
           <MenuItem Header="Загрузить HAR…" local:IconGlyph.MenuIcon="Import" Click="ImportHar" />
@@ -72,6 +74,10 @@
           <MenuItem Header="О программе…" local:IconGlyph.MenuIcon="Help" Click="ShowAbout" />
         </MenuItem>
       </Menu>
+      <Button Grid.Column="2" Classes="tool command" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
+              Click="ShowFullHelp" ToolTip.Tip="Справка TraceDesk" AutomationProperties.Name="Справка TraceDesk">
+        <local:IconGlyph Kind="Help" />
+      </Button>
       <StackPanel Grid.Column="3" x:Name="CaptionButtons" IsVisible="False" Orientation="Horizontal">
         <Button Classes="captionAction" Click="MinimizeWindow" ToolTip.Tip="Свернуть окно" AutomationProperties.Name="Свернуть окно">
           <local:IconGlyph Kind="Minimize" Width="13" Height="13" />
@@ -93,10 +99,86 @@
         </StackPanel>
       </ScrollViewer>
     </Border>
-    <Grid Grid.Row="2" x:Name="JournalWorkspace" ColumnDefinitions="235,4,*">
+    <Border Grid.Row="2" x:Name="JournalToolbarBand" Background="{DynamicResource JournalToolbarSurface}"
+            BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+      <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="14,0" ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="3*" MaxWidth="420" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+                  BorderThickness="1" CornerRadius="9">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="CaptureButton" Classes="tool command captureMain" Click="ToggleCapture">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <local:IconGlyph x:Name="CaptureIcon" Kind="Play" />
+                  <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
+                  <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
+                </StackPanel>
+              </Button>
+              <Border x:Name="CaptureOptionsDivider" Width="1" Height="17" VerticalAlignment="Center"
+                      Background="{DynamicResource Line}" />
+              <Button x:Name="CaptureOptionsButton" Classes="tool command captureOptions" Click="OpenCaptureOptions"
+                      ToolTip.Tip="Способ подключения" AutomationProperties.Name="Способ подключения">
+                <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+              </Button>
+            </StackPanel>
+          </Border>
+          <Border Width="1" Height="18" Margin="4,0,3,0" VerticalAlignment="Center" Background="{DynamicResource Line}" />
+          <Button Classes="tool command" Click="ClearJournal" ToolTip.Tip="Очистить журнал" AutomationProperties.Name="Очистить журнал">
+            <local:IconGlyph Kind="Clear" />
+          </Button>
+        </StackPanel>
+        <Grid Grid.Column="1" Classes="journalSearchBox">
+          <TextBox x:Name="UrlSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL, методу, статусу…" Padding="28,0,101,0"
+                   VerticalContentAlignment="Center"
+                   AutomationProperties.Name="Поиск по URL, методу, статусу" TextChanged="UrlSearchChanged" />
+          <local:IconGlyph Kind="Search" Width="14" Height="14" Margin="8,0,0,0" HorizontalAlignment="Left"
+                           Foreground="{DynamicResource Muted}" />
+          <StackPanel Orientation="Horizontal" Spacing="1" Margin="0,0,3,0" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Border Classes="searchKeyHint" VerticalAlignment="Center"><TextBlock x:Name="SearchShortcutHint" Text="Ctrl K" Classes="mono" FontSize="10" /></Border>
+            <Button x:Name="ClearUrlSearchButton" Classes="tool command inline" Click="ClearUrlSearch" IsVisible="False"
+                    ToolTip.Tip="Очистить поиск" AutomationProperties.Name="Очистить поиск">
+              <local:IconGlyph Kind="Close" Width="13" Height="13" />
+            </Button>
+            <Button x:Name="UrlHistoryButton" Classes="tool command inline" Click="OpenUrlHistory"
+                    ToolTip.Tip="История поиска" AutomationProperties.Name="История поиска">
+              <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button x:Name="FilterButton" Classes="tool command filterCommand" Click="EditAdvancedFilters"
+                  ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <local:IconGlyph Kind="Filter" />
+              <TextBlock x:Name="FilterLabel" Text="Фильтры" VerticalAlignment="Center" />
+              <Border x:Name="FilterBadge" Classes="filterBadge" IsVisible="False">
+                <TextBlock x:Name="FilterBadgeCount" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
+                  AutomationProperties.Name="Наборы фильтров" ToolTip.Tip="Наборы фильтров">
+            <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+          </Button>
+          <Button x:Name="ClearFiltersButton" Classes="tool command" Click="ClearSimpleFilters" IsEnabled="False"
+                  AutomationProperties.Name="Очистить фильтры" ToolTip.Tip="Очистить фильтры">
+            <local:IconGlyph Kind="ClearFilter" />
+          </Button>
+          <Button x:Name="LayoutButton" Classes="tool command" Click="ToggleLayout">
+            <local:IconGlyph x:Name="LayoutIcon" Kind="LayoutRight" />
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="3" x:Name="JournalWorkspace" ColumnDefinitions="262,4,*">
       <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Side}">
         <Grid Margin="10,8,7,0" ColumnDefinitions="*,Auto">
-          <TextBlock x:Name="HostHeading" Text="Хосты" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+          <TextBlock x:Name="HostHeading" Text="Хосты" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
                      Foreground="{DynamicResource SideInk}" />
           <Button Grid.Column="1" x:Name="HostToggle" Classes="sourceAction" Click="ToggleSidebar"
                   ToolTip.Tip="Свернуть панель хостов" AutomationProperties.Name="Свернуть панель хостов">
@@ -112,10 +194,11 @@
         <ScrollViewer Grid.Row="2" x:Name="SourcesScroll" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Margin="7,0,7,5" Spacing="6">
             <Button x:Name="AllHostsButton" HorizontalAlignment="Stretch" Classes="sourceAction" Click="ClearHosts" AutomationProperties.Name="Все хосты">
-              <StackPanel Orientation="Horizontal" Spacing="6">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
                 <local:IconGlyph Kind="Hosts" Foreground="{DynamicResource SideInk}" />
-                <TextBlock Text="Все хосты" Foreground="{DynamicResource SideInk}" />
-              </StackPanel>
+                <TextBlock Grid.Column="1" Text="Все хосты" Foreground="{DynamicResource SideInk}" />
+                <TextBlock Grid.Column="2" x:Name="AllHostsCount" Classes="mono muted" VerticalAlignment="Center" />
+              </Grid>
             </Button>
             <StackPanel x:Name="HostChoices" />
             <Expander Header="Приложения" x:Name="Applications" Classes="sources" IsExpanded="True" HorizontalContentAlignment="Stretch"
@@ -129,77 +212,11 @@
                     Background="{DynamicResource Line}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
       <Grid Grid.Column="2" RowDefinitions="Auto,*">
-        <Border Background="{DynamicResource Surface}">
-          <Grid RowDefinitions="Auto,Auto,1">
-            <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-              <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
-                        BorderThickness="1" CornerRadius="5">
-                  <StackPanel Orientation="Horizontal">
-                    <Button x:Name="CaptureButton" Classes="tool command captureMain" Click="ToggleCapture">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <local:IconGlyph x:Name="CaptureIcon" Kind="Play" />
-                        <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
-                        <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
-                      </StackPanel>
-                    </Button>
-                    <Border x:Name="CaptureOptionsDivider" Width="1" Height="17" VerticalAlignment="Center"
-                            Background="{DynamicResource Line}" />
-                    <Button x:Name="CaptureOptionsButton" Classes="tool command captureOptions" Click="OpenCaptureOptions"
-                            ToolTip.Tip="Способ подключения" AutomationProperties.Name="Способ подключения">
-                      <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
-                    </Button>
-                  </StackPanel>
-                </Border>
-                <Border Width="1" Height="18" Margin="4,0,3,0" VerticalAlignment="Center" Background="{DynamicResource Line}" />
-                <Button Classes="tool command" Click="ClearJournal" ToolTip.Tip="Очистить журнал" AutomationProperties.Name="Очистить журнал">
-                  <local:IconGlyph Kind="Clear" />
-                </Button>
-              </StackPanel>
-              <Grid Grid.Column="1" Classes="journalSearchBox">
-                <TextBox x:Name="UrlSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL" Padding="28,0,53,0"
-                         VerticalContentAlignment="Center"
-                         AutomationProperties.Name="Поиск по URL" TextChanged="UrlSearchChanged" />
-                <local:IconGlyph Kind="Search" Width="14" Height="14" Margin="8,0,0,0" HorizontalAlignment="Left"
-                                 Foreground="{DynamicResource Muted}" />
-                <StackPanel Orientation="Horizontal" Spacing="1" Margin="0,0,3,0" HorizontalAlignment="Right" VerticalAlignment="Center">
-                  <Button x:Name="ClearUrlSearchButton" Classes="tool command inline" Click="ClearUrlSearch" IsVisible="False"
-                          ToolTip.Tip="Очистить поиск по URL" AutomationProperties.Name="Очистить поиск по URL">
-                    <local:IconGlyph Kind="Close" Width="13" Height="13" />
-                  </Button>
-                  <Button x:Name="UrlHistoryButton" Classes="tool command inline" Click="OpenUrlHistory"
-                          ToolTip.Tip="История поиска по URL" AutomationProperties.Name="История поиска по URL">
-                    <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
-                  </Button>
-                </StackPanel>
-              </Grid>
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                <Button x:Name="FilterButton" Classes="tool command" Click="EditAdvancedFilters"
-                        ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <local:IconGlyph Kind="Filter" />
-                    <TextBlock x:Name="FilterLabel" Text="Фильтры…" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-                <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
-                        AutomationProperties.Name="Наборы фильтров" ToolTip.Tip="Наборы фильтров">
-                  <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
-                </Button>
-                <Button x:Name="ClearFiltersButton" Classes="tool command" Click="ClearSimpleFilters" IsEnabled="False"
-                        AutomationProperties.Name="Очистить фильтры" ToolTip.Tip="Очистить фильтры">
-                  <local:IconGlyph Kind="ClearFilter" />
-                </Button>
-                <Button x:Name="LayoutButton" Classes="tool command" Click="ToggleLayout">
-                  <local:IconGlyph x:Name="LayoutIcon" Kind="LayoutRight" />
-                </Button>
-              </StackPanel>
-            </Grid>
-            <ScrollViewer Grid.Row="1" x:Name="FilterTagStrip" IsVisible="False" Margin="8,0,8,4"
-                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-              <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="4" />
-            </ScrollViewer>
-            <Border Grid.Row="2" Background="{DynamicResource Line}" IsHitTestVisible="False" />
-          </Grid>
+        <Border x:Name="FilterTagStrip" IsVisible="False" Background="{DynamicResource SurfaceAlt}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="12,7">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
+          </ScrollViewer>
         </Border>
 
         <Grid Grid.Row="1" x:Name="Workspace">
@@ -327,8 +344,26 @@
                 </DataGridTemplateColumn>
               </DataGrid.Columns>
             </DataGrid>
-            <TextBlock x:Name="EmptyJournal" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       IsHitTestVisible="False" />
+            <StackPanel x:Name="EmptyJournalState" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Margin="12" IsVisible="False">
+              <local:IconGlyph x:Name="EmptyJournalIcon" Kind="Wave" Width="40" Height="40" Foreground="{DynamicResource Muted}" />
+              <TextBlock x:Name="EmptyJournal" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+              <TextBlock x:Name="EmptyJournalHint" Classes="muted" TextWrapping="Wrap" TextAlignment="Center" />
+              <WrapPanel ItemSpacing="6" LineSpacing="6" HorizontalAlignment="Center">
+                <Button x:Name="EmptyJournalAction" Classes="tool" Click="EmptyJournalCommand" />
+                <Button x:Name="ResetEmptyJournalFilters" Classes="tool command" Content="Сбросить фильтр"
+                        Click="ClearSimpleFilters" />
+              </WrapPanel>
+            </StackPanel>
+            <Border x:Name="JournalSelectionBar" Classes="journalSelectionBar" IsVisible="False"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,8,8,15">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="JournalSelectionCount" Classes="mono" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                <Button Classes="tool" Content="Экспорт" Click="ExportSelection" />
+                <Button Classes="tool" Content="Удалить" Click="DeleteSelection" />
+                <Button Classes="tool command" Content="Снять" Click="ClearJournalSelection" />
+              </StackPanel>
+            </Border>
           </Grid>
 
           <GridSplitter x:Name="InspectorSplitter" Background="{DynamicResource Line}"
@@ -336,7 +371,7 @@
 
           <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
             <Border Background="{DynamicResource SurfaceAlt}" Padding="8,4" BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,1">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="7">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="7">
                 <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <Border Grid.Column="1" Classes="journalBadge" DataContext="{Binding #Journal.SelectedItem}"
                         Background="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
@@ -348,6 +383,10 @@
                 </Border>
                 <Button Grid.Column="3" x:Name="SelectedMapButton" Classes="inspectorAction" Click="EditSelectedMap" ToolTip.Tip="Подмена…" AutomationProperties.Name="Подмена…">
                   <local:IconGlyph Kind="Map" Width="14" Height="14" />
+                </Button>
+                <Button Grid.Column="4" Classes="inspectorAction" Click="ClearJournalSelection"
+                        ToolTip.Tip="Закрыть детали" AutomationProperties.Name="Закрыть детали">
+                  <local:IconGlyph Kind="Close" Width="14" Height="14" />
                 </Button>
               </Grid>
             </Border>
@@ -362,9 +401,9 @@
       </Grid>
     </Grid>
 
-    <Grid Grid.Row="2" x:Name="ToolWorkspaces" IsVisible="False" />
-    <Border Grid.Row="3" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
-            BorderThickness="0,1,0,0" Padding="9,2">
+    <Grid Grid.Row="3" x:Name="ToolWorkspaces" IsVisible="False" />
+    <Border Grid.Row="4" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+            BorderThickness="0,1,0,0" Padding="14,3" MinHeight="30">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Ellipse x:Name="CaptureLight" Width="8" Height="8" VerticalAlignment="Center" />
@@ -383,5 +422,6 @@
         <StackPanel Grid.Column="4" x:Name="ToolIndicators" Orientation="Horizontal" Spacing="5" />
       </Grid>
     </Border>
+    <Border Grid.RowSpan="5" x:Name="FilterScrim" IsVisible="False" IsHitTestVisible="False" Background="#9905080E" />
   </Grid>
 </Window>

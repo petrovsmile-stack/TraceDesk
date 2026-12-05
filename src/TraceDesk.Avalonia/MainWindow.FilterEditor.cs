@@ -2,8 +2,10 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using System.Text.Json;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -16,14 +18,37 @@ public sealed partial class MainWindow
 
     private static TextBlock FilterHeading(string text) => new()
     {
-        Text = text, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center
+        Text = text, Classes = { "filterHeading" }, VerticalAlignment = VerticalAlignment.Center
     };
+
+    private static Grid FilterSectionHeader(string title, string icon, Control? action = null)
+    {
+        var glyph = new IconGlyph { Kind = icon };
+        glyph.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("Accent"));
+        var grid = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+        Add(grid, Row(glyph, FilterHeading(title)), 0);
+        if (action != null) Add(grid, action, 0, 1);
+        return grid;
+    }
+
+    private static Border FilterSection(string title, string icon, Control content, Control? action = null)
+    {
+        var panel = Panel(new StackPanel { Spacing = 10, Children = { FilterSectionHeader(title, icon, action), content } });
+        panel.Classes.Add("filterSection");
+        return panel;
+    }
 
     private static ToggleButton FilterChip(string label, string ink, string hint)
     {
-        var text = Label(label);
-        text.Bind(TextBlock.ForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(ink));
-        var chip = new ToggleButton { Content = text, Classes = { "quickFilter" } };
+        var chip = new ToggleButton { Content = Label(label), Classes = { "quickFilter" } };
+        IDisposable foreground = ChangeChipInk();
+        chip.IsCheckedChanged += (_, _) =>
+        {
+            foreground.Dispose();
+            foreground = ChangeChipInk();
+        };
+        IDisposable ChangeChipInk() => chip.Bind(TemplatedControl.ForegroundProperty,
+            new DynamicResourceExtension(chip.IsChecked == true ? ink : "Muted"));
         AutomationProperties.SetName(chip, label);
         ToolTip.SetTip(chip, hint);
         return chip;
@@ -33,61 +58,82 @@ public sealed partial class MainWindow
     {
         var window = new Window
         {
-            Title = "Фильтры журнала", Width = 780, Height = 595, MinWidth = 640, MinHeight = 390,
+            Title = "Фильтры журнала", Width = Math.Clamp(ClientSize.Width - 36, 640, 920),
+            Height = Math.Clamp(ClientSize.Height - 55, 390, 840), MinWidth = 640, MinHeight = 390,
+            Classes = { "journalFilterEditor" },
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var method = Choices(FilterMethods, FilterMethods[selectedMethod], "Метод");
         method.MinWidth = 160;
-        var protocols = FilterProtocols.ToDictionary(p => p, p => FilterChip(p, "Ink", p == "WS" ? "WebSocket: ws:// и wss://" : p));
-        string[] inks = ["JsonLiteral", "Live", "Accent", "JsonNumber", "Error"];
+        string[] protocolInks = ["JsonNumber", "Accent", "JsonNull"];
+        var protocols = FilterProtocols.Select((p, index) => (p, Chip: FilterChip(p, protocolInks[index],
+            p == "WS" ? "WebSocket: ws:// и wss://" : p))).ToDictionary(item => item.p, item => item.Chip);
+        string[] inks = ["FilterStatus1", "Live", "FilterStatus3", "JsonNumber", "Error"];
         string[] meanings = ["Информационные", "Успешные", "Перенаправления", "Ошибки клиента", "Ошибки сервера"];
         var statuses = Enumerable.Range(1, 5).ToDictionary(s => s, s => FilterChip(FilterStatuses[s], inks[s - 1],
             $"{meanings[s - 1]} · {s}00–{s}99"));
         var groups = new StackPanel { Spacing = 6 };
         var cards = new List<FilterGroupCard>();
+        var labels = new CheckBox { Content = "Метки условий" };
+        var separators = new List<ToggleButton>();
         var expression = Note();
+        expression.Classes.Add("filterExpression");
         expression.MaxLines = 3;
         expression.TextTrimming = TextTrimming.CharacterEllipsis;
         var result = Note();
+        result.Classes.Add("filterResult");
+        var resultHint = Note();
+        var meter = new ProgressBar { Height = 5, Minimum = 0, Maximum = 1 };
         var check = new Button { Content = "Проверить", Classes = { "tool" } };
+        var applyCount = new TextBlock { Classes = { "filterApplyCount" }, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(applyCount, "Количество совпадений");
         ToolTip.SetTip(check, "Посчитать совпадения с учётом поиска по URL и выбора хостов и приложений.");
         CancellationTokenSource? counting = null;
         bool loading = false;
+        bool closed = false;
+        bool matchAny = false;
         Action? refreshPreset = null;
         JournalFilterSet Read() => new(method.SelectedIndex, 0, cards.Select(card => card.Read())
             .Select(g => g with { Conditions = g.Conditions.Where(c => !string.IsNullOrWhiteSpace(c.Value) || c.Name.Length > 0).ToArray() })
             .Where(g => g.Conditions.Length > 0 || g.Name.Length > 0).ToArray(),
             protocols.Where(p => p.Value.IsChecked == true).Select(p => p.Key).ToArray(),
-            statuses.Where(s => s.Value.IsChecked == true).Select(s => s.Key).ToArray());
+            statuses.Where(s => s.Value.IsChecked == true).Select(s => s.Key).ToArray(), matchAny);
         void Changed()
         {
-            if (loading) return;
-            counting?.Cancel();
-            check.IsEnabled = true;
-            result.Text = "";
+            if (loading || closed) return;
             var set = Read();
             var parts = new List<string>();
             if (set.Method > 0) parts.Add(FilterMethods[set.Method]);
             if (set.Protocols is { Length: > 0 } selected) parts.Add("Протокол: " + string.Join(" или ", selected));
             if (set.StatusClasses is { Length: > 0 } codes) parts.Add("Статус: " + string.Join(" или ", codes.Select(s => FilterStatuses[s])));
+            var groupRules = new List<string>();
             foreach (var group in set.Groups)
             {
                 var active = group.Conditions.Where(c => c.Active).Select(c => $"{c.Field} {c.Operator} «{c.Value}»").ToArray();
-                if (active.Length > 0) parts.Add(active.Length == 1 ? active[0] :
+                if (active.Length > 0) groupRules.Add(active.Length == 1 ? active[0] :
                     "(" + string.Join(group.RequireAll ? " И " : " ИЛИ ", active) + ")");
             }
+            if (matchAny && groupRules.Count > 1) parts.Add("(" + string.Join(" ИЛИ ", groupRules) + ")");
+            else parts.AddRange(groupRules);
             expression.Text = parts.Count == 0 ? "Любой метод, протокол и статус." : string.Join(" И ", parts);
             ToolTip.SetTip(expression, expression.Text);
             refreshPreset?.Invoke();
+            _ = Preview(deferred: true);
         }
-        check.Click += async (_, _) =>
+        async Task Preview(bool deferred = false)
         {
+            if (closed) return;
+            counting?.Cancel();
             using var work = new CancellationTokenSource();
             counting = work;
-            check.IsEnabled = false;
+            result.Classes.Remove("noMatches");
+            result.Classes.Remove("error");
             result.Text = "Подсчёт…";
+            applyCount.Text = "…";
+            resultHint.IsVisible = false;
             try
             {
+                if (deferred) await Task.Delay(180, work.Token);
                 var matches = CreateFilter(Read());
                 var snapshot = entries.Values.ToArray();
                 int count = await Task.Run(() => snapshot.Count(row =>
@@ -95,30 +141,67 @@ public sealed partial class MainWindow
                     work.Token.ThrowIfCancellationRequested();
                     return matches(row);
                 }), work.Token);
-                if (!work.IsCancellationRequested) result.Text = $"Совпадений: {count:N0} из {snapshot.Length:N0}";
+                if (work.IsCancellationRequested) return;
+                result.Text = $"Совпадений: {count:N0} из {snapshot.Length:N0}";
+                result.Classes.Set("noMatches", count == 0 && snapshot.Length != 0);
+                applyCount.Text = count.ToString("N0");
+                meter.Maximum = Math.Max(1, snapshot.Length);
+                meter.Value = count;
+                resultHint.IsVisible = count == 0;
+                resultHint.Text = snapshot.Length == 0 ? "В журнале пока нет записей." : "Ослабьте условия или проверьте значения.";
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
-            catch (Exception ex) { if (!work.IsCancellationRequested) result.Text = ex.Message; }
-            finally { if (counting == work) { counting = null; check.IsEnabled = true; } }
-        };
-        window.Closed += (_, _) => counting?.Cancel();
+            catch (Exception ex)
+            {
+                if (work.IsCancellationRequested) return;
+                result.Classes.Add("error");
+                result.Text = ex.Message;
+            }
+            finally { if (counting == work) counting = null; }
+        }
+        check.Click += async (_, _) => await Preview();
+        window.Closed += (_, _) => { closed = true; counting?.Cancel(); };
+
+        void SyncGroupJoin()
+        {
+            foreach (var connector in separators)
+            {
+                connector.IsChecked = matchAny;
+                connector.Content = matchAny ? "ИЛИ" : "И";
+            }
+        }
         void RebuildGroups()
         {
             groups.Children.Clear();
+            separators.Clear();
             for (int i = 0; i < cards.Count; i++)
             {
                 var card = cards[i];
-                if (i > 0) groups.Children.Add(Note("И"));
+                if (i > 0)
+                {
+                    var connector = new ToggleButton
+                    {
+                        Classes = { "quickFilter", "groupConnector" }, HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    AutomationProperties.SetName(connector, "Объединять группы через ИЛИ");
+                    ToolTip.SetTip(connector, "Все группы (И) или любая группа (ИЛИ)");
+                    connector.Click += (_, _) => { matchAny = connector.IsChecked == true; SyncGroupJoin(); Changed(); };
+                    separators.Add(connector);
+                    groups.Children.Add(connector);
+                }
                 card.SetGroupPosition(i, cards.Count);
                 groups.Children.Add(card);
             }
+            SyncGroupJoin();
         }
         void AddGroup(FilterGroup group)
         {
             var card = new FilterGroupCard(group, Changed);
+            card.ShowLabels(labels.IsChecked == true);
             card.Remove.Click += (_, _) =>
             {
                 cards.Remove(card);
+                if (cards.Count == 1) matchAny = false;
                 RebuildGroups();
                 Changed();
             };
@@ -137,6 +220,7 @@ public sealed partial class MainWindow
         void Load(JournalFilterSet set)
         {
             loading = true;
+            matchAny = set.MatchAnyGroup;
             method.SelectedIndex = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
             foreach (var (protocol, chip) in protocols) chip.IsChecked = set.Protocols?.Contains(protocol, StringComparer.OrdinalIgnoreCase) == true;
             var savedStatuses = set.ReadStatuses();
@@ -145,11 +229,16 @@ public sealed partial class MainWindow
             groups.Children.Clear();
             foreach (var group in set.Groups) AddGroup(group);
             if (cards.Count == 0) AddGroup(new("", false, [BlankCondition()]));
+            if (set.Groups.Any(group => group.Conditions.Any(c => c.Name.Length != 0))) labels.IsChecked = true;
             loading = false;
             Changed();
         }
         method.SelectionChanged += (_, _) => Changed();
         foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsCheckedChanged += (_, _) => Changed();
+        labels.IsCheckedChanged += (_, _) =>
+        {
+            foreach (var card in cards) card.ShowLabels(labels.IsChecked == true);
+        };
         var basic = new WrapPanel
         {
             ItemSpacing = 16, LineSpacing = 8, Children =
@@ -159,104 +248,230 @@ public sealed partial class MainWindow
                 Field("Статус ответа", Row(statuses.Values.ToArray()))
             }
         };
+        var resetQuick = Button("Сбросить быстрые", () =>
+        {
+            loading = true;
+            method.SelectedIndex = 0;
+            foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsChecked = false;
+            loading = false;
+            Changed();
+        });
+        resetQuick.Classes.Add("filterLink");
         var presets = FilterPresets(window, Read, Load, out var clearPreset, out var refreshSavedPreset);
         refreshPreset = refreshSavedPreset;
-        var body = new StackPanel { Spacing = 10, Children =
+        var groupActions = Button("Добавить группу условий", () => AddGroup(new("", false, [BlankCondition()])));
+        groupActions.Classes.Add("filterAdd");
+        var conditions = new StackPanel { Spacing = 10, Children = { groups, groupActions } };
+        var preview = new StackPanel { Spacing = 7, Children = { expression, Footer(result, check), meter, resultHint } };
+        var body = new StackPanel { Spacing = 12, Margin = new Thickness(18, 14), Children =
         {
-            basic, FilterHeading("Условия"), groups,
-            Button("Добавить группу условий", () => AddGroup(new("", false, [BlankCondition()]))),
-            presets
+            FilterSection("Быстрые фильтры", "Play", basic, resetQuick),
+            FilterSection("Условия фильтрации", "Filter", conditions, labels),
+            presets,
+            FilterSection("Предпросмотр результата", "Eye", preview)
         }};
         var apply = new Button { Classes = { "tool", "primary" }, Content = "Применить к журналу", IsDefault = true };
         apply.Click += (_, _) => window.Close(true);
         var cancel = new Button { Classes = { "tool" }, Content = "Отмена", IsCancel = true };
         cancel.Click += (_, _) => window.Close(false);
         var reset = Button("Сбросить фильтр", () => { clearPreset(); Load(new(0, 0, [])); });
-        var layout = new Grid { Margin = new Thickness(16), RowDefinitions = new("*,Auto,Auto"), RowSpacing = 12 };
-        Add(layout, new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 0);
-        var preview = new StackPanel { Spacing = 4, Children = { FilterHeading("Правило отбора"), expression, Footer(result, check) } };
-        Add(layout, Panel(preview), 1);
-        var actions = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 6 };
-        Add(actions, reset, 0); Add(actions, cancel, 0, 2); Add(actions, apply, 0, 3);
-        Add(layout, actions, 2);
+        reset.Classes.Add("filterDanger");
+        var layout = new Grid { RowDefinitions = new("Auto,*,Auto") };
+        var close = IconButton("Close", "Закрыть фильтры", () => window.Close(false));
+        Add(layout, new Border
+        {
+            Classes = { "filterEditorHeader" },
+            Child = FilterSectionHeader("Фильтры журнала", "Filter", close)
+        }, 0);
+        Add(layout, new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 1);
+        var actions = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 9 };
+        Add(actions, reset, 0);
+        Add(actions, cancel, 0, 2);
+        Add(actions, Row(applyCount, apply), 0, 3);
+        Add(layout, new Border { Classes = { "filterEditorFooter" }, Child = actions }, 2);
+        window.AddHandler(KeyDownEvent, (_, key) =>
+        {
+            if (key.Key != Key.Enter || key.KeyModifiers != KeyModifiers.Control) return;
+            key.Handled = true;
+            window.Close(true);
+        }, RoutingStrategies.Tunnel);
         window.Content = layout;
         Load(CurrentFilter());
-        if (await window.ShowDialog<bool>(this)) ApplyFilterSet(Read());
+        FilterScrim.IsVisible = true;
+        try
+        {
+            if (await window.ShowDialog<bool>(this))
+            {
+                ApplyFilterSet(Read());
+                Feedback.Text = "Фильтр применён";
+            }
+        }
+        finally
+        {
+            FilterScrim.IsVisible = false;
+            FilterButton.Focus(NavigationMethod.Tab);
+        }
     }
 
     private sealed class FilterGroupCard : Border
     {
         private readonly TextBox name;
-        private readonly ComboBox match;
-        private readonly Grid options = new() { ColumnDefinitions = new("*,Auto,Auto,Auto"), ColumnSpacing = 6, IsVisible = false };
-        private readonly Button showOptions;
-        private readonly List<Func<JournalCondition>> conditions = [];
+        private readonly ToggleButton all;
+        private readonly ToggleButton any;
+        private readonly TextBlock nameHeading = FilterHeading("");
+        private readonly TextBlock labelHeading = Note("Метка");
+        private readonly StackPanel rows = new() { Spacing = 5 };
+        private readonly Grid headings = NewRow();
+        private readonly List<(Grid View, TextBox Label, TextBox Value, Func<JournalCondition> Read)> conditions = [];
+        private readonly Action changed;
+        private bool showLabels;
         internal Button Remove { get; } = IconButton("Clear", "Удалить группу", () => { });
         internal Button Up { get; } = IconButton("ArrowUp", "Переместить группу выше", () => { });
-        internal FilterGroup Read() => new(name.Text?.Trim() ?? "", match.SelectedIndex == 0, conditions.Select(f => f()).ToArray());
+        internal FilterGroup Read() => new(name.Text?.Trim() ?? "", all.IsChecked == true, conditions.Select(row => row.Read()).ToArray());
         internal void SetGroupPosition(int index, int count)
         {
-            name.Watermark = $"Группа {index + 1}";
-            Up.IsEnabled = index > 0;
-            if (count > 1 || conditions.Count > 1 || !string.IsNullOrEmpty(name.Text)) ShowOptions();
+            nameHeading.Text = $"Группа {index + 1}";
+            Up.IsVisible = index > 0;
+            Remove.IsVisible = count > 1;
         }
-        private void ShowOptions() { options.IsVisible = true; showOptions.IsVisible = false; }
+
+        private static Grid NewRow() => new() { ColumnDefinitions = new("25,1.1*,1.05*,1.65*,0,64"), ColumnSpacing = 5 };
+
+        private void SizeLabelColumn(Grid row) =>
+            row.ColumnDefinitions[4].Width = showLabels ? new GridLength(0.9, GridUnitType.Star) : new GridLength(0);
+
+        internal void ShowLabels(bool visible)
+        {
+            showLabels = visible;
+            labelHeading.IsVisible = visible;
+            SizeLabelColumn(headings);
+            foreach (var row in conditions)
+            {
+                row.Label.IsVisible = visible;
+                SizeLabelColumn(row.View);
+            }
+        }
 
         internal FilterGroupCard(FilterGroup group, Action changed)
         {
+            this.changed = changed;
+            Classes.Add("filterGroupCard");
             name = Input(group.Name, "Название группы");
-            match = Choices(["Все условия (И)", "Любое условие (ИЛИ)"], group.RequireAll ? "Все условия (И)" : "Любое условие (ИЛИ)", "Как объединять условия");
-            showOptions = Button("Параметры группы", ShowOptions);
-            Add(options, name, 0); Add(options, match, 0, 1); Add(options, Up, 0, 2); Add(options, Remove, 0, 3);
+            name.Watermark = "Название группы";
+            name.IsVisible = group.Name.Length > 0;
+            var editName = IconButton("Edit", "Изменить название группы", () =>
+            {
+                name.IsVisible = true;
+                name.Focus();
+                name.SelectAll();
+            });
+            all = FilterChip("И", "Accent", "Выполняются все условия");
+            any = FilterChip("ИЛИ", "Accent", "Выполняется любое условие");
+            SetJoin(group.RequireAll);
+            all.Click += (_, _) => { SetJoin(true); changed(); };
+            any.Click += (_, _) => { SetJoin(false); changed(); };
             name.TextChanged += (_, _) => changed();
-            match.SelectionChanged += (_, _) => changed();
-            var rows = new StackPanel { Spacing = 4 };
-            const string widths = "30,1.05*,1.05*,1.65*,0.95*,28";
-            var labels = new Grid { ColumnDefinitions = new(widths), ColumnSpacing = 5 };
-            string[] headings = ["Вкл.", "Поле", "Сравнение", "Значение", "Метка"];
-            for (int i = 0; i < headings.Length; i++) Add(labels, Note(headings[i]), 0, i);
-            void AddCondition(JournalCondition c, bool focus = false)
+            Add(headings, Note("Поле"), 0, 1);
+            Add(headings, Note("Сравнение"), 0, 2);
+            Add(headings, Note("Значение"), 0, 3);
+            Add(headings, labelHeading, 0, 4);
+            var header = new Grid { ColumnDefinitions = new("*,Auto") };
+            Add(header, Row(nameHeading, all, any), 0);
+            Add(header, Row(editName, Up, Remove), 0, 1);
+            foreach (var c in group.Conditions) AddCondition(c, conditions.Count);
+            var add = Button("Добавить условие", () => AddCondition(BlankCondition(), conditions.Count, focus: true));
+            add.Classes.Add("filterAdd");
+            Child = new StackPanel { Spacing = 7, Children = { header, name, headings, rows, add } };
+        }
+
+        private void SetJoin(bool requireAll)
+        {
+            all.IsChecked = requireAll;
+            any.IsChecked = !requireAll;
+        }
+
+        private void AddCondition(JournalCondition c, int index, bool focus = false)
+        {
+            var enabled = new CheckBox { IsChecked = c.Enabled };
+            AutomationProperties.SetName(enabled, "Учитывать условие");
+            var field = Choices(FilterFields, c.Field, "Поле");
+            var op = Choices(FilterOperators, c.Operator, "Сравнение");
+            field.HorizontalAlignment = op.HorizontalAlignment = HorizontalAlignment.Stretch;
+            var value = Input(c.Value, "Значение условия");
+            void Hint() => value.Watermark = field.SelectedItem switch
             {
-                var enabled = new CheckBox { IsChecked = c.Enabled };
-                AutomationProperties.SetName(enabled, "Учитывать условие");
-                var field = Choices(FilterFields, c.Field, "Поле");
-                var op = Choices(FilterOperators, c.Operator, "Сравнение");
-                field.HorizontalAlignment = op.HorizontalAlignment = HorizontalAlignment.Stretch;
-                var value = Input(c.Value, "Значение условия");
-                void Hint() => value.Watermark = field.SelectedItem switch
-                {
-                    "URL" or "Путь" => "Например, /orders", "Хост" => "Например, api.test",
-                    "Статус" => "Например, 404", "Метод" => "Например, POST", _ => "Введите значение"
-                };
-                Hint();
-                var label = Input(c.Name, "Метка условия в журнале");
-                label.Watermark = "Необязательно";
-                ToolTip.SetTip(label, "Краткое название условия для панели журнала.");
-                ToolTip.SetTip(enabled, "Учитывать это условие при фильтрации.");
-                var row = new Grid { ColumnDefinitions = new(widths), ColumnSpacing = 5 };
-                JournalCondition ReadRow() => new(label.Text ?? "", (string)field.SelectedItem!, (string)op.SelectedItem!, value.Text ?? "", enabled.IsChecked == true);
-                var remove = IconButton("Close", "Удалить условие", () => { conditions.Remove(ReadRow); rows.Children.Remove(row); changed(); });
-                Control[] editors = [enabled, field, op, value, label, remove];
-                for (int i = 0; i < editors.Length; i++) Add(row, editors[i], 0, i);
-                rows.Children.Add(row);
-                conditions.Add(ReadRow);
-                enabled.IsCheckedChanged += (_, _) => changed();
-                value.TextChanged += (_, _) => changed();
-                label.TextChanged += (_, _) => changed();
-                field.SelectionChanged += (_, _) => { Hint(); changed(); };
-                op.SelectionChanged += (_, _) => changed();
-                if (focus)
-                {
-                    if (conditions.Count > 1) ShowOptions();
-                    value.Focus();
-                    changed();
-                }
+                "URL" or "Путь" => "Например, /orders", "Хост" => "Например, api.test",
+                "Статус" => "Например, 404", "Метод" => "Например, POST", _ => "Введите значение"
+            };
+            Hint();
+            var label = Input(c.Name, "Метка условия в журнале");
+            label.Watermark = "Необязательно";
+            label.IsVisible = showLabels;
+            ToolTip.SetTip(label, "Краткое название условия для панели журнала.");
+            ToolTip.SetTip(enabled, "Учитывать это условие при фильтрации.");
+            var row = NewRow();
+            SizeLabelColumn(row);
+            JournalCondition ReadRow() => new(label.Text ?? "", (string)field.SelectedItem!, (string)op.SelectedItem!,
+                value.Text ?? "", enabled.IsChecked == true);
+            int Position() => conditions.FindIndex(item => item.View == row);
+            void Move(int offset)
+            {
+                int from = Position();
+                int to = from + offset;
+                if (from < 0 || to < 0 || to >= conditions.Count) return;
+                var item = conditions[from];
+                conditions.RemoveAt(from);
+                conditions.Insert(to, item);
+                rows.Children.Move(from, to);
+                value.Focus();
+                changed();
             }
-            foreach (var c in group.Conditions) AddCondition(c);
-            Child = Panel(new StackPanel { Spacing = 7, Children =
+            void Duplicate() => AddCondition(ReadRow(), Position() + 1, focus: true);
+            var remove = IconButton("Close", "Удалить условие", () =>
             {
-                options, labels, rows, Row(Button("Добавить условие", () => AddCondition(BlankCondition(), true)), showOptions)
-            }});
+                int current = Position();
+                conditions.RemoveAt(current);
+                rows.Children.RemoveAt(current);
+                if (conditions.Count != 0) conditions[Math.Min(current, conditions.Count - 1)].Value.Focus();
+                changed();
+            });
+            var more = new Button { Content = "⋯", Classes = { "tool", "iconOnly" } };
+            AutomationProperties.SetName(more, "Действия с условием");
+            ToolTip.SetTip(more, "Действия с условием");
+            more.Click += (_, _) =>
+            {
+                int current = Position();
+                var up = Command("Переместить выше", () => Move(-1), "ArrowUp");
+                up.IsEnabled = current > 0;
+                var down = Command("Переместить ниже", () => Move(1), "ArrowDown");
+                down.IsEnabled = current < conditions.Count - 1;
+                new MenuFlyout { Items =
+                {
+                    Command("Дублировать", Duplicate, "Copy"), up, down
+                }}.ShowAt(more);
+            };
+            row.AddHandler(KeyDownEvent, (_, key) =>
+            {
+                if (key.KeyModifiers == KeyModifiers.Alt && key.Key is Key.Up or Key.Down)
+                    Move(key.Key == Key.Up ? -1 : 1);
+                else if (key.KeyModifiers == KeyModifiers.Control && key.Key == Key.D) Duplicate();
+                else return;
+                key.Handled = true;
+            }, RoutingStrategies.Tunnel);
+            Control[] editors = [enabled, field, op, value, label, Row(more, remove)];
+            for (int i = 0; i < editors.Length; i++) Add(row, editors[i], 0, i);
+            rows.Children.Insert(index, row);
+            conditions.Insert(index, (row, label, value, ReadRow));
+            enabled.IsCheckedChanged += (_, _) => changed();
+            value.TextChanged += (_, _) => changed();
+            label.TextChanged += (_, _) => changed();
+            field.SelectionChanged += (_, _) => { Hint(); changed(); };
+            op.SelectionChanged += (_, _) => changed();
+            if (focus)
+            {
+                value.Focus();
+                changed();
+            }
         }
     }
 
@@ -268,7 +483,7 @@ public sealed partial class MainWindow
         clearSelection = () => names.SelectedItem = null;
         AutomationProperties.SetName(names, "Загрузить сохранённый набор");
         var note = Note("Выбор набора заполняет форму. Для изменения журнала нажмите «Применить к журналу».");
-        var expander = new Expander { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var expander = new Expander { HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = true };
         var update = Button("Обновить набор", null);
         bool refreshing = false;
         string? savedDraft = null;

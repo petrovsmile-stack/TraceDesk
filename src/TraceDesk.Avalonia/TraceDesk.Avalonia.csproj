@@ -17,5 +17,6 @@
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="TraceDesk.WindowIcon" />
     <EmbeddedResource Include="../TraceDesk.Desktop/Themes/*.xaml" LogicalName="TraceDesk.Palette.%(Filename)" />
+    <EmbeddedResource Include="SignalPalette.xaml" LogicalName="TraceDesk.Palette.Signal" />
   </ItemGroup>
 </Project>

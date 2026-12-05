@@ -5,7 +5,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -37,7 +36,7 @@ public sealed partial class MainWindow : Window
     private bool refreshing;
     private bool reconcilingFilter;
     private Preferences settings = new();
-    private GridLength sidebarWidth = new(235);
+    private GridLength sidebarWidth;
     private object? selectedDetails;
     private Task? captureTransition;
     private bool ready;
@@ -54,18 +53,18 @@ public sealed partial class MainWindow : Window
     internal MainWindow(string dataDirectory, SystemProxyConnection? systemProxy)
     {
         InitializeComponent();
+        sidebarWidth = JournalWorkspace.ColumnDefinitions[0].Width;
+        if (OperatingSystem.IsMacOS()) SearchShortcutHint.Text = "⌘ K";
         directory = dataDirectory;
         this.systemProxy = systemProxy;
         if (OperatingSystem.IsWindows())
         {
             ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
-            ExtendClientAreaTitleBarHeightHint = 32;
+            ExtendClientAreaTitleBarHeightHint = 44;
             ExtendClientAreaToDecorationsHint = true;
-            using var icon = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.WindowIcon")!;
-            CaptionIcon.Source = new Bitmap(icon);
             Opened += (_, _) =>
             {
-                CaptionBrand.IsVisible = CaptionDragArea.IsVisible = CaptionButtons.IsVisible = IsExtendedIntoWindowDecorations;
+                CaptionDragArea.IsVisible = CaptionButtons.IsVisible = IsExtendedIntoWindowDecorations;
                 UpdateCaptionMaximizeButton();
             };
             PropertyChanged += (_, change) =>
@@ -306,6 +305,7 @@ public sealed partial class MainWindow : Window
         CaptureButton.Classes.Set("active", running);
         CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
+        UpdateEmptyJournal();
         var networkAddress = NetworkProxyAddress;
         Listener.Content = networkAddress ?? Address;
         ToolTip.SetTip(Listener, networkAddress == null ? "Скопировать адрес прокси" :
@@ -405,7 +405,9 @@ public sealed partial class MainWindow : Window
     private bool TrackSource(Exchange item, int delta)
     {
         TrackPath(item, delta);
-        return ChangeCount(hostCounts, item.Host, delta) | ChangeCount(appCounts, item.ClientApplication ?? UnknownApplication, delta);
+        bool hostsChanged = ChangeCount(hostCounts, item.Host, delta);
+        UpdateHostBadge(item.Host);
+        return hostsChanged | ChangeCount(appCounts, item.ClientApplication ?? UnknownApplication, delta);
     }
 
     private static bool ChangeCount(Dictionary<string, int> counts, string key, int delta)
@@ -423,11 +425,14 @@ public sealed partial class MainWindow : Window
         var hostNames = new HashSet<string>(hosts, hosts.Comparer);
         var paths = selectedPaths.ToArray();
         var apps = new HashSet<string>(applications, applications.Comparer);
-        var groups = draft?.Groups ?? filterGroups;
+        var groups = (draft?.Groups ?? filterGroups).Where(group => group.Conditions.Any(condition => condition.Active)).ToArray();
+        bool anyGroup = draft?.MatchAnyGroup ?? matchAnyFilterGroup;
         int method = draft?.Method ?? selectedMethod;
         var statuses = draft?.ReadStatuses() ?? selectedStatuses;
         var protocols = draft == null ? selectedProtocols : draft.Protocols ?? [];
         string search = UrlSearch.Text?.Trim() ?? "";
+        int searchStatus = search.Length == 3 && int.TryParse(search, out int code) && code is >= 100 and <= 599 ? code : 0;
+        int searchStatusClass = Array.FindIndex(FilterStatuses, 1, status => status.Equals(search, StringComparison.OrdinalIgnoreCase));
         return item =>
         {
             try
@@ -440,8 +445,11 @@ public sealed partial class MainWindow : Window
                         FilterMethods[method] == "WSS" && item.Socket != null) &&
                     (protocols.Length == 0 || protocols.Contains(ProtocolOf(item))) &&
                     (statuses.Length == 0 || statuses.Contains(item.StatusClass)) &&
-                    (search.Length == 0 || item.UrlContains(search)) &&
-                    groups.All(group => group.Matches(item));
+                    (search.Length == 0 || item.UrlContains(search) ||
+                        item.Request.Method.Equals(search, StringComparison.OrdinalIgnoreCase) ||
+                        searchStatus != 0 && item.Response.Status == searchStatus ||
+                        searchStatusClass > 0 && item.StatusClass == searchStatusClass) &&
+                    (groups.Length == 0 || (anyGroup ? groups.Any(group => group.Matches(item)) : groups.All(group => group.Matches(item))));
             }
             catch (JournalEntryExpiredException) { return false; }
         };
@@ -531,10 +539,37 @@ public sealed partial class MainWindow : Window
     private void UpdateCounts()
     {
         CountLabel.Text = $"Показано {visibleEntries.Count:N0} из {entries.Count:N0}";
-        EmptyJournal.Text = entries.Count == 0 ? "Журнал пока пуст" : "Нет запросов с такими фильтрами";
-        EmptyJournal.IsVisible = visibleEntries.Count == 0;
+        UpdateEmptyJournal();
+        AllHostsCount.Text = entries.Count.ToString("N0");
         long length = FileLength(session.JournalPath) + FileLength(session.JournalPath + "-wal");
         SizeLabel.Text = $"{JournalFormat.FormatBytes(length)} / {session.JournalLimits.Megabytes:N0} МБ";
+    }
+
+    private void UpdateEmptyJournal()
+    {
+        bool noTraffic = entries.Count == 0;
+        EmptyJournalState.IsVisible = visibleEntries.Count == 0;
+        EmptyJournalIcon.Kind = noTraffic ? "Wave" : "Filter";
+        EmptyJournal.Text = noTraffic ? "Журнал пуст" : "Нет записей по текущему отбору";
+        EmptyJournalHint.Text = noTraffic ? "Записи появятся, когда пойдёт трафик через прокси." :
+            "Измените условия фильтра, поиск или выбор источников.";
+        EmptyJournalAction.IsVisible = !noTraffic || !session.Running;
+        EmptyJournalAction.Content = noTraffic ? "Начать захват" :
+            ClearFiltersButton.IsEnabled ? "Изменить фильтр" :
+            !string.IsNullOrWhiteSpace(UrlSearch.Text) ? "Очистить поиск" : "Сбросить выбор источников";
+        ResetEmptyJournalFilters.IsVisible = !noTraffic && ClearFiltersButton.IsEnabled;
+    }
+
+    private void EmptyJournalCommand(object? sender, RoutedEventArgs e)
+    {
+        if (entries.Count == 0) ToggleCapture(sender, e);
+        else if (ClearFiltersButton.IsEnabled) EditAdvancedFilters(sender, e);
+        else if (!string.IsNullOrWhiteSpace(UrlSearch.Text)) ClearUrlSearch(sender, e);
+        else
+        {
+            applications.Clear();
+            ClearHosts(sender, e);
+        }
     }
 
     private static long FileLength(string path)
@@ -617,6 +652,9 @@ public sealed partial class MainWindow : Window
     private void JournalSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (!ready || closing) return;
+        int selectedCount = Journal.SelectedItems.Count;
+        JournalSelectionBar.IsVisible = selectedCount > 1;
+        JournalSelectionCount.Text = $"Выбрано: {selectedCount:N0}";
         var entry = Journal.SelectedItem as Exchange;
         try
         {
@@ -629,6 +667,17 @@ public sealed partial class MainWindow : Window
         }
         catch (JournalEntryExpiredException) { Journal.SelectedItem = null; }
         ArrangeInspector();
+    }
+
+    private async void ExportSelection(object? sender, RoutedEventArgs e) =>
+        await ExportHarRows(Journal.SelectedItems.OfType<Exchange>().ToArray());
+
+    private void DeleteSelection(object? sender, RoutedEventArgs e) => RemoveJournalRows(Journal.SelectedItems.OfType<Exchange>());
+
+    private void ClearJournalSelection(object? sender, RoutedEventArgs e)
+    {
+        Journal.SelectedItems.Clear();
+        Journal.Focus(NavigationMethod.Tab);
     }
 
     private void ToggleLayout(object? sender, RoutedEventArgs e)

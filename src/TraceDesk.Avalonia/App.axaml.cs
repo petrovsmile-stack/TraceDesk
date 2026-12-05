@@ -21,7 +21,7 @@ public sealed partial class App : Application
 
     internal static readonly (string Key, string Label, bool Dark)[] Themes =
     [
-        ("Paper", "Фарфор", false), ("Midnight", "Графит", true), ("Harbor", "Ночная гавань", true),
+        ("Signal", "Сигнал", true), ("Paper", "Фарфор", false), ("Midnight", "Графит", true), ("Harbor", "Ночная гавань", true),
         ("Meadow", "Шалфей", false), ("Plum", "Слива", true),
         ("GrayLight", "Светло-серая", false), ("GrayMedium", "Серая", true),
         ("GrayDark", "Тёмно-серая", true)
@@ -149,18 +149,39 @@ public sealed partial class App : Application
         Resources["ComboBoxItemForegroundSelected"] = Resources["SelectionInk"];
         Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Hover"];
         Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
-        Resources["SearchField"] = theme.Key == "Harbor" ? Brush.Parse("#303342") : Resources["Surface"];
+        bool signal = theme.Key == "Signal";
+        Resources["SearchField"] = theme.Key switch
+        {
+            "Signal" => Brush.Parse("#0D1322"),
+            "Harbor" => Brush.Parse("#303342"),
+            _ => Resources["Surface"]
+        };
+        Resources["JournalToolbarSurface"] = signal ? Resources["Side"] : Resources["Surface"];
+        Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources["SurfaceAlt"];
+        var hostAccent = Palettes[theme.Key]["Accent"];
+        Resources["HostSelection"] = new SolidColorBrush(Color.FromArgb(25, hostAccent.R, hostAccent.G, hostAccent.B));
+        Resources["FilterGroupSurface"] = signal ? Resources["Canvas"] : Resources["Surface"];
+        Resources["FilterInputSurface"] = signal ? Resources["SearchField"] : Resources["Surface"];
+        Resources["FilterPrimary"] = signal ? new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+            GradientStops = { new(Color.Parse("#2BD9EC"), 0), new(Color.Parse("#4D8DFF"), 1) }
+        } : Resources["Accent"];
+        Resources["FilterStatus1"] = Resources["Muted"];
+        Resources["FilterStatus3"] = signal ? Brush.Parse("#79AAFF") : Resources["Accent"];
         Resources["InspectorSearchMatch"] = Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");
         if (theme.Key == "Harbor")
         {
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);
         }
         else Styles.Remove(harborStyles);
-        var secondary = theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
+        var secondary = signal ? Palettes[theme.Key]["Muted"] :
+            theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
         Resources["JournalText"] = new SolidColorBrush(secondary);
-        Resources["JournalDivider"] = Brush.Parse(theme.Dark ? "#13FFFFFF" : "#18000000");
-        Resources["JournalHighlight"] = Brush.Parse(theme.Dark ? "#300A84FF" : "#201272BC");
-        Resources["JournalOutline"] = Brush.Parse(theme.Dark ? "#A30A84FF" : "#A31272BC");
+        Resources["JournalDivider"] = Brush.Parse(signal ? "#80243049" : theme.Dark ? "#13FFFFFF" : "#18000000");
+        Resources["JournalHighlight"] = Brush.Parse(signal ? "#244D8DFF" : theme.Dark ? "#300A84FF" : "#201272BC");
+        Resources["JournalOutline"] = Brush.Parse(signal ? "#784D8DFF" : theme.Dark ? "#A30A84FF" : "#A31272BC");
         JournalFormat.ApplyPalette(theme.Dark, secondary);
     }
 }

@@ -120,7 +120,7 @@ public sealed partial class MainWindow
             if (Shortcut(e, "filters")) EditAdvancedFilters(null, new RoutedEventArgs());
             else ToggleWrap(null, new RoutedEventArgs());
         }
-        else if (activeWorkspace == null && e.Key == Key.F &&
+        else if (activeWorkspace == null && e.Key is Key.F or Key.K &&
             e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) &&
             !RequestInspector.IsKeyboardFocusWithin && !ResponseInspector.IsKeyboardFocusWithin)
         {

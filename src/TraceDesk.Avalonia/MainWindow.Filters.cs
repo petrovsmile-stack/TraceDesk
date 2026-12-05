@@ -57,18 +57,20 @@ public sealed partial class MainWindow
                 : !active.Any() || active.Any(condition => condition.Matches(row));
         }
     }
-    private sealed record JournalFilterSet(int Method, int Status, FilterGroup[] Groups, string[]? Protocols = null, int[]? StatusClasses = null)
+    private sealed record JournalFilterSet(int Method, int Status, FilterGroup[] Groups, string[]? Protocols = null,
+        int[]? StatusClasses = null, bool MatchAnyGroup = false)
     {
         internal int[] ReadStatuses() => (StatusClasses ?? [Status]).Where(s => s is >= 1 and <= 5).Distinct().Order().ToArray();
     }
     private FilterGroup[] filterGroups = [];
+    private bool matchAnyFilterGroup;
     private bool FilterReadsPayload => filterGroups.Any(group => group.Conditions.Any(condition => condition.ReadsPayload));
     private readonly DispatcherTimer urlDebounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private int selectedMethod;
     private string[] selectedProtocols = [];
     private int[] selectedStatuses = [];
     private JournalFilterSet CurrentFilter() => new(selectedMethod, selectedStatuses.Length == 1 ? selectedStatuses[0] : 0,
-        filterGroups, selectedProtocols, selectedStatuses);
+        filterGroups, selectedProtocols, selectedStatuses, matchAnyFilterGroup);
 
     private void ScheduleUrlSearch()
     {
@@ -91,7 +93,8 @@ public sealed partial class MainWindow
     {
         int count = filterGroups.Sum(group => group.Conditions.Count(condition => condition.Active)) +
             (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length;
-        FilterLabel.Text = count == 0 ? "Фильтры…" : $"Фильтры · {count}";
+        FilterBadge.IsVisible = count > 0;
+        FilterBadgeCount.Text = count.ToString();
         FilterButton.Classes.Set("active", count != 0);
         FilterTags.Children.Clear();
         if (selectedMethod > 0) AddFilterTag(FilterMethods[selectedMethod], true, "Метод",
@@ -137,15 +140,17 @@ public sealed partial class MainWindow
         }
         ToolTip.SetTip(tag, hint);
         var row = Row(tag);
+        var chip = new Border { Child = row, Classes = { "appliedFilter" } };
+        chip.Classes.Set("active", enabled);
         var close = Button("", () =>
         {
-            int index = row.IsKeyboardFocusWithin ? FilterTags.Children.IndexOf(row) : -1;
+            int index = chip.IsKeyboardFocusWithin ? FilterTags.Children.IndexOf(chip) : -1;
             remove();
             if (index < 0) return;
 
             var target = FilterButton;
             if (FilterTags.Children.Count > 0 &&
-                FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is StackPanel neighbour &&
+                FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: StackPanel neighbour } &&
                 neighbour.Children[^1] is Button removeNeighbour)
                 target = removeNeighbour;
             target.Focus(NavigationMethod.Tab);
@@ -155,7 +160,7 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(close, $"Удалить фильтр «{caption}»");
         ToolTip.SetTip(close, "Удалить фильтр");
         row.Children.Add(close);
-        FilterTags.Children.Add(row);
+        FilterTags.Children.Add(chip);
     }
 
     private void ChangeCondition(int groupIndex, int conditionIndex, bool remove)
@@ -182,6 +187,7 @@ public sealed partial class MainWindow
         selectedStatuses = set.ReadStatuses();
         selectedProtocols = FilterProtocols.Intersect(set.Protocols ?? [], StringComparer.OrdinalIgnoreCase).ToArray();
         filterGroups = set.Groups;
+        matchAnyFilterGroup = set.MatchAnyGroup;
         FinishFilterChange();
     }
 

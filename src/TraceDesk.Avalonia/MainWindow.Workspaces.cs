@@ -65,7 +65,7 @@ public sealed partial class MainWindow
     {
         activeWorkspace = page;
         ToolWorkspaces.IsVisible = page != null;
-        JournalWorkspace.IsVisible = JournalStatistics.IsVisible = page == null;
+        JournalToolbarBand.IsVisible = JournalWorkspace.IsVisible = JournalStatistics.IsVisible = page == null;
         JournalTab.Classes.Set("current", page == null);
         foreach (var tab in workTabs)
         {

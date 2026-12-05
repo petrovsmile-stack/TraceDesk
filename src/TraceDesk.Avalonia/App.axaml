@@ -127,5 +127,6 @@
     </Style>
     <StyleInclude Source="avares://TraceDesk.Avalonia/JournalChromeStyles.axaml" />
     <StyleInclude Source="avares://TraceDesk.Avalonia/DesktopStyles.axaml" />
+    <StyleInclude Source="avares://TraceDesk.Avalonia/JournalFilterStyles.axaml" />
   </Application.Styles>
 </Application>

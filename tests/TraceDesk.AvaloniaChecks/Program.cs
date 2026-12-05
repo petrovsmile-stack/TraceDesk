@@ -111,19 +111,19 @@ try
     var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
     var toolbarActions = toolbar.GetVisualDescendants().OfType<Control>()
         .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel")).ToArray();
-    Check(toolbar.Bounds.Height == 35 && toolbarActions.Length > 6 && toolbarActions.All(c =>
-        c.Bounds.Height > 0 && c.Bounds.Height <= 29 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
-        "journal toolbar is 35 pixels high and centers its labels, search field and actions");
+    Check(toolbar.Bounds.Height == 51 && toolbarActions.Length > 6 && toolbarActions.All(c =>
+        c.Bounds.Height > 0 && c.Bounds.Height <= 34 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
+        "the full-width journal toolbar centers the search field and actions");
     var hostField = owner.FindControl<TextBox>("HostSearch")!;
     var urlField = owner.FindControl<TextBox>("UrlSearch")!;
     var header = (Grid)owner.FindControl<TextBlock>("HostHeading")!.Parent!;
     var sources = owner.FindControl<ScrollViewer>("SourcesScroll")!;
     double Top(Control control) => control.TranslatePoint(default, owner)!.Value.Y;
-    Check(hostField.Bounds.Height == 29 && urlField.Bounds.Height == 29 &&
-        Top(urlField) - Top(toolbar) == 3 && Top(toolbar) + toolbar.Bounds.Height - (Top(urlField) + urlField.Bounds.Height) == 3 &&
+    Check(hostField.Bounds.Height == 29 && urlField.Bounds.Height == 34 &&
+        Math.Abs(CenterY(urlField) - CenterY(toolbar)) <= 1 &&
         Top(hostField) - (Top(header) + header.Bounds.Height) == 3 &&
         Top(sources) - (Top(hostField) + hostField.Bounds.Height) == 3,
-        "host and URL search fields are 29 pixels high with three pixels above and below each field");
+        "host and URL search fields keep their heights and vertical spacing");
     using (var frame = owner.CaptureRenderedFrame()!)
     using (var encoded = new MemoryStream())
     {
@@ -135,9 +135,9 @@ try
         int first = (int)origin.Y, after = first + (int)urlField.Bounds.Height;
         var surface = ((Avalonia.Media.ISolidColorBrush)Application.Current!.Resources["Surface"]!).Color;
         var background = new SkiaSharp.SKColor(surface.R, surface.G, surface.B, surface.A);
-        Check(Enumerable.Range(0, 3).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
-            bitmap.GetPixel(x, after + i) == background) && bitmap.GetPixel(x, after + 3) != background,
-            "URL search has three painted background pixels on both sides before the toolbar divider");
+        Check(Enumerable.Range(0, 8).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
+            bitmap.GetPixel(x, after + i) == background),
+            "URL search has eight or more painted background pixels on both sides");
     }
     Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
         && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
@@ -176,7 +176,7 @@ static void CheckJournalFilterAppearance(MainWindow owner)
         Point Position(Control control) => control.TranslatePoint(default, dialog)!.Value;
         IconGlyph Tick() => condition.GetVisualDescendants().OfType<IconGlyph>().Single(icon => icon.Name == "Tick");
 
-        foreach (var theme in new[] { "Paper", "Midnight", "Harbor", "Midnight" })
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor", "Signal", "Midnight" })
         {
             app.ApplyTheme(theme);
             Wait(() => Equals(Tick().Foreground, app.Resources["OnAccent"]));
@@ -266,9 +266,10 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Chip(dialog, "4xx").IsChecked = true;
     Chip(dialog, "5xx").IsChecked = true;
     Chip(dialog, "WS").IsChecked = true;
-    Press(dialog, "Проверить");
     Wait(() => HasText(dialog, "Совпадений: 2 из"));
     Chip(dialog, "HTTPS").IsChecked = true;
+    Check(dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("filterApplyCount")).Text == "2",
+        "the live preview updates the apply count without pressing Check");
     Press(dialog, "Проверить");
     Wait(() => HasText(dialog, "Совпадений: 4 из"));
     Chip(dialog, "WS").IsChecked = false;
@@ -370,6 +371,28 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => RowCount() == before);
     Check(string.IsNullOrEmpty(search.Text), "the URL clear action clears the search");
 
+    var searchable = journal.ItemsSource.Cast<Exchange>().ToArray();
+    search.Text = "4xx";
+    Wait(() => RowCount() == searchable.Count(e => e.StatusClass == 4) &&
+        journal.ItemsSource.Cast<Exchange>().All(e => e.StatusClass == 4));
+    search.Text = "POST";
+    Wait(() => RowCount() == searchable.Count(e => e.Request.Method == "POST") &&
+        journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Method == "POST"));
+    search.Clear();
+    Wait(() => RowCount() == before);
+
+    dialog = Open();
+    Values(dialog).Single().Text = "filter-preview.test/alpha";
+    Press(dialog, "Добавить группу условий");
+    Values(dialog)[1].Text = "filter-preview.test/beta";
+    Wait(() => HasText(dialog, "Совпадений: 0 из"));
+    var groupJoin = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+        .Single(b => AutomationProperties.GetName(b) == "Объединять группы через ИЛИ");
+    groupJoin.IsChecked = true;
+    groupJoin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => HasText(dialog, $"Совпадений: {samples.Length} из"));
+    Press(dialog, "Отмена");
+    Check(RowCount() == before, "switching groups to OR changes only the preview until applied");
     dialog = Open();
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Поле")
         .SelectedItem = "Тело ответа";
@@ -674,11 +697,23 @@ static void CheckHostUpdates(MainWindow owner)
     var root = (Grid)hostRows["a.test"];
     var choice = root.Children.OfType<CheckBox>().Single();
     var expand = root.Children.OfType<Button>().Single(b => b.Classes.Contains("sourceAction"));
-    Wait(() => choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "Track"));
-    Check(choice.Content is TextBlock { Text: "a.test" } && expand.Content is IconGlyph { Kind: "ChevronDown" },
-        "pinned host has a plain caption and disclosure chevron");
-    app.ApplyTheme("Midnight");
-    Wait(() => !choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "Track"));
+    Wait(() => choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "HostIndicator"));
+    var title = ((Grid)choice.Content!).Children.OfType<TextBlock>().Single();
+    var marker = choice.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "HostIndicator");
+    Check(title.Text == "a.test" && expand.Content is IconGlyph { Kind: "ChevronDown" },
+        "pinned host has a status marker, caption and disclosure chevron");
+    foreach (var theme in new[] { "Harbor", "Paper", "Signal", "Midnight" })
+    {
+        app.ApplyTheme(theme);
+        Wait(() => Equals(marker.Background, app.Resources["SideMuted"]) && Equals(title.Foreground, marker.Background));
+        Check(choice.Focus(NavigationMethod.Tab), $"host indicator accepts keyboard focus in {theme}");
+        owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        Wait(() => choice.IsChecked == true && Equals(marker.Background, app.Resources["Accent"]) &&
+            Equals(title.Foreground, marker.Background));
+        choice.IsChecked = false;
+        Dispatcher.UIThread.RunJobs();
+    }
     expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     var panels = Field<Dictionary<string, StackPanel>>(owner, "pathPanels");
     var original = panels["a.test"].Children.Single();

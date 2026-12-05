@@ -83,11 +83,7 @@ public sealed partial class MainWindow
 
     private Control[] JournalCommands(Exchange[] rows)
     {
-        MenuItem Delete() => ShortcutItem("delete", Command("Удалить из журнала", () => Run(() =>
-        {
-            session.Remove(rows.Select(row => row.Id));
-            RefreshJournal();
-        }), "Clear"));
+        MenuItem Delete() => ShortcutItem("delete", Command("Удалить из журнала", () => RemoveJournalRows(rows), "Clear"));
         MenuItem Export() => Command(rows.Length == 1 ? "Экспортировать запрос в HAR" : "Экспортировать выбранные запросы в HAR",
             () => ExportHarRows(rows), icon: "Export");
         MenuItem Compare() => ShortcutItem("compare", Command(rows.Length == 1 ? "Добавить в сравнение" : $"Сравнить выбранные ({rows.Length})",
@@ -164,6 +160,12 @@ public sealed partial class MainWindow
             catch (Exception ex) { Feedback.Text = ex.Message; }
         }
     }
+
+    private void RemoveJournalRows(IEnumerable<Exchange> rows) => Run(() =>
+    {
+        session.Remove(rows.Select(row => row.Id).ToArray());
+        RefreshJournal();
+    });
 
     private MenuItem ShortcutItem(string name, MenuItem item)
     {
@@ -243,7 +245,7 @@ public sealed partial class MainWindow
         if (Shortcut(e, "delete"))
         {
             e.Handled = true;
-            Run(() => { session.Remove(Journal.SelectedItems.OfType<Exchange>().Select(row => row.Id).ToArray()); RefreshJournal(); });
+            RemoveJournalRows(Journal.SelectedItems.OfType<Exchange>());
             return;
         }
         if (Journal.SelectedItems.Count != 1 || Journal.SelectedItem is not Exchange row) return;
