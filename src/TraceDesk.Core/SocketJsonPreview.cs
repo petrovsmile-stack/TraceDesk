@@ -6,7 +6,7 @@ internal static class SocketJsonPreview
 {
     internal const int Limit = 32 * 1024;
 
-    internal static byte[] ForText(byte[] bytes, ulong size, bool allowPlainText, out string detail)
+    internal static byte[] ForText(byte[] bytes, ulong size, out string detail)
     {
         detail = "";
         var json = bytes.AsSpan();
@@ -15,8 +15,8 @@ internal static class SocketJsonPreview
         bool container = !json.IsEmpty && json[0] is (byte)'{' or (byte)'[';
         if (size > (ulong)bytes.Length)
         {
-            detail = allowPlainText && !container ? "Первые 32 КиБ" : "Сообщение превышает лимит просмотра JSON (32 КиБ)";
-            return allowPlainText && !container ? bytes : [];
+            detail = container ? "Сообщение превышает лимит просмотра JSON (32 КиБ)" : "Первые 32 КиБ";
+            return container ? [] : bytes;
         }
 
         // Replace only the byte ranges occupied by Token values. Keep all other JSON
@@ -47,8 +47,8 @@ internal static class SocketJsonPreview
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
-            if (allowPlainText && !container) return bytes;
-            detail = "Доступны метаданные";
+            if (!container) return bytes;
+            detail = "Некорректный JSON. Содержимое не сохранено, поскольку значения Token нельзя надёжно скрыть.";
             return [];
         }
     }

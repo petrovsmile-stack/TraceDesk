@@ -7,7 +7,8 @@ internal sealed class JournalWriteQueue
     internal const int PendingRowLimit = 128;
     internal const long PendingBodyLimit = 16L * TraceSession.BodyLimit;
 
-    internal readonly record struct Write(Exchange? Row, long BodyBytes, TaskCompletionSource? Barrier = null);
+    internal readonly record struct SocketEvent(long Id, SocketMessage Message);
+    internal readonly record struct Write(Exchange? Row, long BodyBytes, TaskCompletionSource? Barrier = null, SocketEvent? Event = null);
 
     private readonly Channel<Write> ready = Channel.CreateUnbounded<Write>(new() { SingleReader = true });
     private readonly Queue<(Write Write, TaskCompletionSource Admitted)> waiting = new();
@@ -29,6 +30,9 @@ internal sealed class JournalWriteQueue
 
     internal ValueTask EnqueueBarrierAsync(TaskCompletionSource barrier) => EnqueueAsync(new Write(null, 0, barrier));
 
+    internal ValueTask EnqueueAsync(long id, SocketMessage message) =>
+        EnqueueAsync(new Write(null, message.Cost, Event: new SocketEvent(id, message)));
+
     private ValueTask EnqueueAsync(Write write)
     {
         lock (gate)
@@ -45,12 +49,12 @@ internal sealed class JournalWriteQueue
         }
     }
 
-    private bool Fits(Write write) => write.Row == null || pendingRows == 0 ||
+    private bool Fits(Write write) => write.Barrier != null || pendingRows == 0 ||
         (pendingRows < PendingRowLimit && write.BodyBytes <= PendingBodyLimit - pendingBodyBytes);
 
     private void Admit(Write write)
     {
-        if (write.Row != null)
+        if (write.Barrier == null)
         {
             pendingRows++;
             pendingBodyBytes += write.BodyBytes;

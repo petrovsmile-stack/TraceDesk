@@ -261,28 +261,46 @@ internal sealed class DiskJournal : IDisposable
         }
     }
 
-    internal (long Total,List<long> Removed) Append(long id, SocketMessage message)
+    internal (Dictionary<long, long> Totals, List<long> Removed) AppendSocketEvents(IEnumerable<JournalWriteQueue.SocketEvent> events)
     {
         lock (db) return db.Write(() =>
         {
-            long total, bytes;
-            using (var q=db.Query("SELECT total,socket_bytes FROM entries WHERE id=?",id))
+            var states = new Dictionary<long, (long Total, long Bytes)>();
+            foreach (var (id, message) in events)
             {
-                if (!q.Next()) return (0L, new List<long>());
-                total=q.Number(0)+1; bytes=q.Number(1)+message.Cost;
+                if (!states.TryGetValue(id, out var state))
+                {
+                    using var query = db.Query("SELECT total,socket_bytes FROM entries WHERE id=?", id);
+                    state = query.Next() ? (query.Number(0), query.Number(1)) : (-1L, 0L);
+                }
+                if (state.Total < 0)
+                {
+                    states[id] = state;
+                    continue;
+                }
+                long total = state.Total + 1;
+                WriteEvent(id, total, message);
+                states[id] = (total, state.Bytes + message.Cost);
             }
-            WriteEvent(id,total,message);
-            while (true)
+            var totals = new Dictionary<long, long>();
+            foreach (var (id, (total, initialBytes)) in states)
             {
-                using var oldest=db.Query("SELECT n,cost FROM events WHERE id=? ORDER BY n LIMIT 1",id);
-                if (!oldest.Next() || (total-oldest.Number(0)<10000 && bytes<=4*1024*1024)) break;
-                long n=oldest.Number(0);
-                bytes-=oldest.Number(1);
-                oldest.Dispose();
-                db.Execute("DELETE FROM events WHERE id=? AND n=?",id,n);
+                if (total < 0) continue;
+                long bytes = initialBytes;
+                long deleteThrough = 0;
+                using (var oldest = db.Query("SELECT n,cost FROM events WHERE id=? ORDER BY n", id))
+                {
+                    while (oldest.Next() && (total - oldest.Number(0) >= 10000 || bytes > 4 * 1024 * 1024))
+                    {
+                        deleteThrough = oldest.Number(0);
+                        bytes -= oldest.Number(1);
+                    }
+                }
+                if (deleteThrough > 0) db.Execute("DELETE FROM events WHERE id=? AND n<=?", id, deleteThrough);
+                db.Execute("UPDATE entries SET total=?,socket_bytes=? WHERE id=?", total, bytes, id);
+                totals[id] = total;
             }
-            db.Execute("UPDATE entries SET total=?,socket_bytes=? WHERE id=?",total,bytes,id);
-            return (total,Trim(Limits));
+            return (totals, Trim(Limits));
         });
     }
 

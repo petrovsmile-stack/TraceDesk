@@ -217,6 +217,8 @@ internal sealed class ToolTextEditor : TextEditor
     internal void UseInspectorSearch()
     {
         search.Classes.Add("inspectorSearch");
+        Bind(SearchResultsBrushProperty,
+            new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("InspectorSearchMatch"));
         SizeChanged += (_, e) => search.Width = Math.Clamp(e.NewSize.Width - 16, 0, 351);
         search.SearchOptionsChanged += (_, _) =>
             global::Avalonia.Threading.Dispatcher.UIThread.Post(UpdateInspectorMatch, global::Avalonia.Threading.DispatcherPriority.Background);

@@ -47,13 +47,13 @@ internal static class TransportChecks
         try
         {
             JournalFeatureChecks.Run();
-            CheckSocketJsonPreview();
+            await CheckSocketCapture();
             WindowsRecovery(directory);
             await TlsAndTunnels(directory);
         }
         finally
         {
-            // Only the two authorities and the recovery file created by this test may exist here.
+            // Clean up the profiles and recovery file owned by this test.
             foreach (var name in new[] { "client", "origin" })
             {
                 var child = Path.Combine(directory, name);
@@ -64,6 +64,8 @@ internal static class TransportChecks
                     Directory.Delete(child);
                 }
             }
+            var liveJournal = Path.Combine(directory, "live-websocket-journal");
+            if (Directory.Exists(liveJournal)) Directory.Delete(liveJournal, recursive: true);
             File.Delete(Path.Combine(directory, "proxy-recovery.json"));
             Directory.Delete(directory);
         }
@@ -74,16 +76,96 @@ internal static class TransportChecks
         const string source = """[{"То поле":[1.2300e+10,null,false],"T\u006fKeN":{"nested":["secret"]},"tokenCount":42,"TOKEN":123,"TOKEN":[]}]""";
         const string expected = """[{"То поле":[1.2300e+10,null,false],"T\u006fKeN":"[скрыто]","tokenCount":42,"TOKEN":"[скрыто]","TOKEN":"[скрыто]"}]""";
         var input = Encoding.UTF8.GetBytes(source);
-        foreach (bool allowPlainText in new[] { false, true })
+        var preview = SocketJsonPreview.ForText(input, (ulong)input.Length, out _);
+        Check(Encoding.UTF8.GetString(preview) == expected, "only Token values are replaced, including duplicate and escaped keys");
+        Check(SocketJsonPreview.ForText(input, (ulong)input.Length + 1, out _).Length == 0,
+            "truncated JSON has no raw fallback");
+        var invalid = """{"Token":"secret","""u8.ToArray();
+        Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, out _).Length == 0,
+            "malformed JSON has no raw fallback");
+    }
+
+    internal static async Task CheckSocketCapture()
+    {
+        CheckSocketJsonPreview();
+        byte[] binary = Enumerable.Range(0, SocketJsonPreview.Limit + 5).Select(i => (byte)i).ToArray();
+        byte[] ping = [0x00, 0xFF, 0x01];
+        byte[] close = [0x03, 0xE8];
+        var directory = Directory.CreateTempSubdirectory("tracedesk-websocket-");
+        try
         {
-            var preview = SocketJsonPreview.ForText(input, (ulong)input.Length, allowPlainText, out _);
-            Check(Encoding.UTF8.GetString(preview) == expected, "only Token values are replaced, including duplicate and escaped keys");
-            Check(SocketJsonPreview.ForText(input, (ulong)input.Length + 1, allowPlainText, out _).Length == 0,
-                "truncated JSON has no raw fallback");
-            var invalid = """{"Token":"secret","""u8.ToArray();
-            Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, allowPlainText, out _).Length == 0,
-                "malformed JSON has no raw fallback");
+            const string wireUrl = "wss://events.example.test/socket";
+            const string burstUrl = "wss://events.example.test/burst";
+            const int burstCount = 140;
+            await using (var session = new TraceSession(directory.FullName))
+            {
+                var record = session.RecordSocket(new Packet { Url = wireUrl }, new Packet { Status = 101 }, 0);
+                foreach (var (direction, masked) in new[] { ("К серверу", true), ("От сервера", false) })
+                {
+                    using var input = new MemoryStream();
+                    using var forwarded = new MemoryStream();
+                    WriteFrame(0x81, "hello"u8, input, masked);
+                    WriteFrame(0x02, binary.AsSpan(0, 3), input, masked);
+                    WriteFrame(0x89, ping, input, masked);
+                    WriteFrame(0x80, binary.AsSpan(3), input, masked);
+                    WriteFrame(0x8A, ping, input, masked);
+                    WriteFrame(0x88, close, input, masked);
+                    input.Position = 0;
+                    await ProxyTransport.RelayWebSocketFrames(input, forwarded, direction, record, CancellationToken.None);
+                    Check(forwarded.ToArray().SequenceEqual(input.ToArray()), "capturing payloads preserves the wire bytes");
+                }
+                var burst = session.RecordSocket(new Packet { Url = burstUrl }, new Packet { Status = 101 }, 0);
+                for (int i = 0; i < burstCount; i++)
+                {
+                    var body = new byte[SocketJsonPreview.Limit];
+                    body[0] = (byte)i;
+                    await burst(new(DateTimeOffset.Now, "От сервера", "binary", (ulong)body.Length, body));
+                }
+                await burst(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто"));
+                var socket = session.Snapshot().Single(row => row.Request.Url == burstUrl).Socket!;
+                Check(socket.ReadDelta(-1)!.Value.Total == burstCount + 1, "snapshot flushes queued WebSocket events");
+            }
+            await using var reopened = new TraceSession(directory.FullName);
+            var stored = reopened.Snapshot();
+            var events = stored.Single(row => row.Request.Url == wireUrl).Socket!.ReadSince(-1)!.Value.Messages;
+            foreach (string direction in new[] { "К серверу", "От сервера" })
+            {
+                var saved = events.Where(message => message.Direction == direction).ToArray();
+                Check(saved.Select(message => message.Kind).SequenceEqual(["text", "ping", "binary", "pong", "close"]),
+                    "control frames are stored separately from fragmented messages");
+                Check(saved[0].Content == "hello" && saved[1].Content == "00FF01" && saved[3].Content == "00FF01"
+                    && saved[4].Content == "03E8", "text and control frame content can be opened after restarting");
+                Check(saved[2].Size == (ulong)binary.Length && saved[2].Detail == "Первые 32 КиБ"
+                    && saved[2].Preview.SequenceEqual(binary.Take(SocketJsonPreview.Limit)),
+                    "fragmented binary content keeps its original size and the first 32 KiB");
+            }
+            var retained = stored.Single(row => row.Request.Url == burstUrl).Socket!.ReadDelta(-1)!.Value;
+            Check(retained.Total == burstCount + 1 && retained.Dropped == burstCount - 127 && retained.Messages[^1].Kind == "disconnect" &&
+                retained.Messages[..^1].Select(message => message.Preview[0]).SequenceEqual(Enumerable.Range(burstCount - 127, 127).Select(i => (byte)i)),
+                "batched events retain the byte limit, order and disconnect after reopening");
+            Console.WriteLine("PASS WSS payloads: masked and unmasked frames, fragmentation, byte limit and journal reopen");
         }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static void WriteFrame(byte flagsAndOpcode, ReadOnlySpan<byte> payload, Stream wire, bool masked)
+    {
+        wire.WriteByte(flagsAndOpcode);
+        int lengthCode = payload.Length <= 125 ? payload.Length : 126;
+        wire.WriteByte((byte)(lengthCode | (masked ? 128 : 0)));
+        if (lengthCode == 126)
+        {
+            wire.WriteByte((byte)(payload.Length >> 8));
+            wire.WriteByte((byte)payload.Length);
+        }
+        if (!masked)
+        {
+            wire.Write(payload);
+            return;
+        }
+        ReadOnlySpan<byte> mask = [0x12, 0x34, 0x56, 0x78];
+        wire.Write(mask);
+        for (int i = 0; i < payload.Length; i++) wire.WriteByte((byte)(payload[i] ^ mask[i % 4]));
     }
 
     private sealed class Settings(ProxyProfile value) : IUserProxySettings
@@ -183,12 +265,18 @@ internal static class TransportChecks
             Console.WriteLine("PASS inspected HTTPS reuses one TLS connection and honors Connection: close");
             var seen=new System.Collections.Concurrent.ConcurrentQueue<string>();
             int opened = 0;
-            proxy.SocketOpened += (request, response, _) =>
+            await using var liveJournal = new TraceSession(Path.Combine(directory, "live-websocket-journal"));
+            proxy.SocketOpened += (request, response, elapsed) =>
             {
                 Interlocked.Increment(ref opened);
                 CheckSource(request.ClientApplication);
                 Check(request.Url.StartsWith("wss://") && request.Method == "GET" && response.Status == 101, "WSS connection metadata");
-                return message => seen.Enqueue(message.Direction + " " + message.Kind + " " + message.Content);
+                var record = liveJournal.RecordSocket(request, response, elapsed);
+                return async message =>
+                {
+                    await record(message);
+                    seen.Enqueue(message.Direction + " " + message.Kind + " " + message.Content);
+                };
             };
             var echoed=await ViaConnect(proxy.Port,originPort,clientCA.Root,token,true);
             while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
@@ -200,11 +288,11 @@ internal static class TransportChecks
                 string path = allowsPreview ? "/preview" : "/socket";
                 var reply = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, true, PreviewHost, path);
                 while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
-                Check(reply == "ok" && seen.Contains("К серверу text ok") == allowsPreview &&
-                    seen.Contains("От сервера text ok") == allowsPreview, "external WSS preview scoped to each origin handshake");
+                Check(reply == "ok" && seen.Contains("К серверу text ok") && seen.Contains("От сервера text ok"),
+                    "external WSS text is recorded with or without the preview response header");
                 Check(seen.Count(x => x.Contains(" text ")) == 2, "both external WSS directions recorded");
             }
-            Console.WriteLine("PASS external WSS: live outgoing and fragmented incoming messages, per-connection opt-in");
+            Console.WriteLine("PASS external WSS: live outgoing and fragmented incoming messages");
             seen.Clear();
             const string json = """{"type":"custom-event","names":["ABC@XYZ","demo"],"v":0.12345678901234567890,"payload":{"Token":"fixture-only"}}""";
             Check(await ViaConnect(proxy.Port, originPort, clientCA.Root, token, true, PreviewHost, "/socket", json) == json,
@@ -217,6 +305,10 @@ internal static class TransportChecks
                     "external JSON without a response header retains original values except Token");
             }
             Check(!seen.Any(x => x.Contains("fixture-only")), "original private string is absent from the journal");
+            var liveSockets = liveJournal.Snapshot();
+            Check(liveSockets.Length == opened && liveSockets.All(row => row.Socket?.ReadSince(-1) is { } history &&
+                history.Messages.Count(message => message.Kind == "text") == 2 && history.Messages[^1].Kind == "disconnect"),
+                "the live relay drains both directions and the disconnect into the journal");
             Console.WriteLine("PASS proxy WSS: both live JSON directions on an external hostname without a preview header");
             inspect = false;
             var opaque = await ViaConnect(proxy.Port, originPort, originCA.Root, token);

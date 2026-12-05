@@ -150,6 +150,7 @@ public sealed partial class App : Application
         Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Selection"];
         Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
         Resources["SearchField"] = theme.Key == "Harbor" ? Brush.Parse("#303342") : Resources["Surface"];
+        Resources["InspectorSearchMatch"] = Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");
         if (theme.Key == "Harbor")
         {
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);

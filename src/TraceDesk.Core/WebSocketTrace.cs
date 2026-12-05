@@ -6,7 +6,7 @@ namespace TraceDesk.Core;
 public sealed partial class ProxyTransport
 {
     private const string LivePreviewHeader = "TraceDesk-WebSocket-Preview";
-    internal event Func<Packet, Packet, long, Action<SocketMessage>>? SocketOpened;
+    internal event Func<Packet, Packet, long, Func<SocketMessage, ValueTask>>? SocketOpened;
     private async Task WebSocketUpgrade(TransportWire client, Uri uri,List<Header> headers,string? application,Action committed,CancellationToken token)
     {
         var connection=TransportWire.Values(headers,"Connection").SelectMany(v=>v.Split(',',StringSplitOptions.TrimEntries));
@@ -33,72 +33,96 @@ public sealed partial class ProxyTransport
         committed(); await client.WriteAsync(Encoding.Latin1.GetBytes(head.ToString()),token);
         using var remote=await res.Content.ReadAsStreamAsync(token);
         if(!upgrade){await remote.CopyToAsync(client,token);return;}
-        bool rawPreview = uri.IsLoopback || TransportWire.Values(fields, LivePreviewHeader) is [var mode]
-            && string.Equals(mode.Trim(), "allow", StringComparison.OrdinalIgnoreCase);
         string url=new UriBuilder(uri){Scheme="wss",Port=uri.Port}.Uri.AbsoluteUri;
         var record = SocketOpened?.Invoke(new Packet { Method = "GET", Url = url, Headers = headers, ClientApplication = application },
             new Packet { Status = 101, Url = url, Headers = fields }, elapsed.ElapsedMilliseconds);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
-        async Task Pump(Stream from,Stream to,string direction)
-        {
-            var buf=new byte[16384];var headBytes=new byte[14];
-            using var parts = new MemoryStream();
-            int? firstOpcode = null;
-            ulong messageSize = 0;
-            bool compressed = false;
-            while(!stop.IsCancellationRequested)
-            {
-                if(await from.ReadAsync(headBytes.AsMemory(0,1),stop.Token)==0)return;
-                await from.ReadExactlyAsync(headBytes.AsMemory(1,1),stop.Token);
-                int len=headBytes[1]&127, ext=len==126?2:len==127?8:0, extra=ext+((headBytes[1]&128)!=0?4:0);
-                await from.ReadExactlyAsync(headBytes.AsMemory(2,extra),stop.Token);
-                ulong n=ext switch{2=>BinaryPrimitives.ReadUInt16BigEndian(headBytes.AsSpan(2)),8=>BinaryPrimitives.ReadUInt64BigEndian(headBytes.AsSpan(2)),_=>(ulong)len};
-                int opcode=headBytes[0]&15;
-                bool data = opcode is 0 or 1 or 2;
-                if (opcode is 1 or 2)
-                {
-                    firstOpcode = opcode;
-                    parts.SetLength(0);
-                    messageSize = 0;
-                    compressed = (headBytes[0] & 0x70) != 0;
-                }
-                int capacity = data && firstOpcode.HasValue && (rawPreview || firstOpcode == 1) && !compressed
-                    ? (int)Math.Min(n, (ulong)(SocketJsonPreview.Limit - parts.Length)) : 0;
-                byte[] preview=new byte[capacity];int copied=0;
-                await to.WriteAsync(headBytes.AsMemory(0,2+extra),stop.Token);
-                for(ulong left=n;left>0;)
-                {
-                    int count=await from.ReadAsync(buf.AsMemory(0,(int)Math.Min(left,(ulong)buf.Length)),stop.Token);
-                    if(count==0)throw new EndOfStreamException();
-                    await to.WriteAsync(buf.AsMemory(0,count),stop.Token);
-                    int take=Math.Min(count,capacity-copied);
-                    for(int i=0;i<take;i++)
-                        preview[copied+i]=(byte)(buf[i]^((headBytes[1]&128)!=0?headBytes[2+ext+((copied+i)%4)]:0));
-                    copied+=take;left-=(ulong)count;
-                }
-                if (data && firstOpcode.HasValue)
-                {
-                    parts.Write(preview);
-                    messageSize += n;
-                    if ((headBytes[0] & 128) == 0) continue;
-                    opcode = firstOpcode.Value;
-                    firstOpcode = null;
-                    preview = parts.ToArray();
-                    n = messageSize;
-                }
-                string type = SocketMessage.KindOf(opcode);
-                string detail;
-                if (n == 0) detail = "Пустое сообщение";
-                else if (data && compressed) detail = "Сообщение закодировано расширением WebSocket";
-                else if (opcode == 1) preview = SocketJsonPreview.ForText(preview, n, rawPreview, out detail);
-                else detail = preview.Length == 0 ? "Доступны метаданные" : (ulong)preview.Length < n ? "Первые 32 КиБ" : "";
-                record?.Invoke(new(DateTimeOffset.Now, direction, type, n, preview, detail));
-            }
-        }
-        var outgoing=Pump(client,remote,"К серверу");var incoming=Pump(remote,client,"От сервера");
-        await Task.WhenAny(outgoing,incoming);
+        var outgoing = RelayWebSocketFrames(client, remote, "К серверу", record, stop.Token);
+        var incoming = RelayWebSocketFrames(remote, client, "От сервера", record, stop.Token);
+        await Task.WhenAny(outgoing, incoming);
         await stop.CancelAsync();
-        try{await Task.WhenAll(outgoing,incoming);}catch(OperationCanceledException)when(stop.IsCancellationRequested){}
-        finally { record?.Invoke(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто")); }
+        try { await Task.WhenAll(outgoing, incoming); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            if (record != null) await record(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто"));
+        }
+    }
+
+    internal static async Task RelayWebSocketFrames(Stream from, Stream to, string direction,
+        Func<SocketMessage, ValueTask>? record, CancellationToken token)
+    {
+        var buffer = new byte[16384];
+        var header = new byte[14];
+        using var parts = new MemoryStream();
+        int? firstOpcode = null;
+        ulong messageSize = 0;
+        bool messageEncoded = false;
+        while (!token.IsCancellationRequested)
+        {
+            if (await from.ReadAsync(header.AsMemory(0, 1), token) == 0) return;
+            await from.ReadExactlyAsync(header.AsMemory(1, 1), token);
+            int lengthCode = header[1] & 127;
+            int extendedLength = lengthCode == 126 ? 2 : lengthCode == 127 ? 8 : 0;
+            bool masked = (header[1] & 128) != 0;
+            int maskOffset = 2 + extendedLength;
+            int headerLength = maskOffset + (masked ? 4 : 0);
+            await from.ReadExactlyAsync(header.AsMemory(2, headerLength - 2), token);
+            ulong size = extendedLength switch
+            {
+                2 => BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(2)),
+                8 => BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(2)),
+                _ => (ulong)lengthCode
+            };
+            int opcode = header[0] & 15;
+            bool encoded = (header[0] & 0x70) != 0;
+            if (opcode is 1 or 2)
+            {
+                firstOpcode = opcode;
+                parts.SetLength(0);
+                messageSize = 0;
+                messageEncoded = encoded;
+            }
+            bool joinsMessage = (opcode is 0 or 1 or 2) && firstOpcode.HasValue;
+            if (joinsMessage)
+            {
+                messageEncoded |= encoded;
+                encoded = messageEncoded;
+            }
+            int budget = SocketJsonPreview.Limit - (joinsMessage ? (int)parts.Length : 0);
+            int capacity = encoded || record is null ? 0 : (int)Math.Min(size, (ulong)budget);
+            byte[] preview = capacity == 0 ? [] : new byte[capacity];
+            int copied = 0;
+            await to.WriteAsync(header.AsMemory(0, headerLength), token);
+            for (ulong remaining = size; remaining > 0;)
+            {
+                int count = await from.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, (ulong)buffer.Length)), token);
+                if (count == 0) throw new EndOfStreamException();
+                await to.WriteAsync(buffer.AsMemory(0, count), token);
+                int take = Math.Min(count, capacity - copied);
+                for (int i = 0; i < take; i++)
+                    preview[copied + i] = (byte)(buffer[i] ^ (masked ? header[maskOffset + (copied + i) % 4] : 0));
+                copied += take;
+                remaining -= (ulong)count;
+            }
+            if (joinsMessage)
+            {
+                parts.Write(preview);
+                messageSize += size;
+                if ((header[0] & 128) == 0) continue;
+                opcode = firstOpcode!.Value;
+                firstOpcode = null;
+                preview = encoded ? [] : parts.ToArray();
+                size = messageSize;
+            }
+            if (record is null) continue;
+
+            string detail = "";
+            if (size == 0) detail = "Пустое сообщение";
+            else if (encoded) detail = "Сообщение закодировано расширением WebSocket";
+            else if (opcode == 1) preview = SocketJsonPreview.ForText(preview, size, out detail);
+            else if ((ulong)preview.Length < size) detail = "Первые 32 КиБ";
+            await record(new(DateTimeOffset.Now, direction, SocketMessage.KindOf(opcode), size, preview, detail));
+        }
     }
 }

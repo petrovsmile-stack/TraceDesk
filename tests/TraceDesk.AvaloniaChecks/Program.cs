@@ -34,6 +34,12 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-inspector"])
+    {
+        CheckJournalInspector(owner);
+        return;
+    }
+
     CheckRuleEditors(owner);
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
     var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
@@ -789,17 +795,151 @@ static void CheckJournalInspector(MainWindow owner)
         && !activeCell.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "CurrencyVisual" or "FocusVisual"),
         "current journal cell uses an underline without a white focus frame");
     var history = new SocketHistory();
-    history.Append(new SocketMessage(DateTimeOffset.Now, "От сервера", "text", 2, "{}"u8.ToArray()));
+    var incoming = new SocketMessage(DateTimeOffset.Now, "От сервера", "text", 2, "{}"u8.ToArray());
+    var ping = new SocketMessage(DateTimeOffset.Now, "От сервера", "ping", 8, [], "Доступны метаданные");
+    var outgoing = new SocketMessage(DateTimeOffset.Now, "К серверу", "text", 2, "{}"u8.ToArray());
+    var disconnect = new SocketMessage(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто");
+    history.Append(incoming);
+    history.Append(ping);
+    history.Append(disconnect);
     inspector.Show(new Exchange { Request = new Packet { Url = "wss://a.test/feed" }, Response = new Packet { Status = 101 }, Socket = history });
     var socket = inspector.FindControl<DataGrid>("SocketTable")!;
     Wait(() => socket.SelectedItem is SocketMessage && socket.GetVisualDescendants().OfType<DataGridRow>().Any(r => r.IsSelected));
     var socketRow = socket.GetVisualDescendants().OfType<DataGridRow>().Single(r => r.IsSelected);
     var socketHighlight = socketRow.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
-    Check(socket.RowHeight == grid.RowHeight && socket.ColumnHeaderHeight == grid.ColumnHeaderHeight
+    Check(socket.HeadersVisibility == DataGridHeadersVisibility.None && socket.Columns[0] is DataGridTemplateColumn
+        && socketRow.GetVisualDescendants().OfType<IconGlyph>().Any(icon => icon is { Kind: "ArrowDown", Width: 12, Height: 12 }),
+        "WebSocket events show a compact direction icon in the first column and no column headers");
+    Check(socket.RowHeight == grid.RowHeight
         && Equals(socketRow.Foreground, row.Foreground) && Equals(socketRow.Background, row.Background)
         && Equals(socketHighlight.Fill, highlight.Fill) && Equals(socketHighlight.Stroke, highlight.Stroke)
         && socketHighlight.StrokeThickness == highlight.StrokeThickness && socketHighlight.RadiusX == highlight.RadiusX,
         "WebSocket events share journal row sizing, colors and selection outline");
+    var direction = inspector.FindControl<ComboBox>("SocketDirectionFilter")!;
+    var firstTab = inspector.FindControl<TabItem>("HeadersTab")!;
+    var socketTab = inspector.FindControl<TabItem>("SocketTab")!;
+    Point Position(Control control) => control.TranslatePoint(default, inspector)!.Value;
+    double CenterY(Control control) => Position(control).Y + control.Bounds.Height / 2;
+    bool FilterFitsHeader() => direction.IsEffectivelyVisible && direction.Bounds.Width > 0
+        && Math.Abs(CenterY(direction) - CenterY(firstTab)) <= 2
+        && Position(direction).Y + direction.Bounds.Height <= Position(socket).Y
+        && Math.Abs(inspector.Bounds.Width - Position(direction).X - direction.Bounds.Width - 7) <= 1
+        && tabs.Items.OfType<TabItem>().Where(tab => tab.IsEffectivelyVisible)
+            .All(tab => Position(tab).X + tab.Bounds.Width <= Position(direction).X);
+    Wait(FilterFitsHeader);
+    inspector.MaxWidth = 420;
+    Wait(() => inspector.Bounds.Width <= 420 && FilterFitsHeader());
+    inspector.ClearValue(Control.MaxWidthProperty);
+    tabs.SelectedItem = firstTab;
+    Check(!direction.IsEffectivelyVisible, "WebSocket direction filter hides on other inspector tabs");
+    tabs.SelectedItem = socketTab;
+    Wait(FilterFitsHeader);
+    Console.WriteLine("PASS WebSocket direction filter aligns with the tabs at the right edge, including in a narrow inspector");
+    var socketEditor = (ToolTextEditor)inspector.FindControl<ContentControl>("SocketBodyHost")!.Content!;
+    socket.SelectedItem = ping;
+    direction.SelectedIndex = 1;
+    Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([incoming, ping]) && ReferenceEquals(socket.SelectedItem, ping),
+        "incoming WebSocket filter preserves a matching selection");
+    Check(ping.Sample.Contains("ping · 8 Б") && socketEditor.Text.Contains("служебных кадров"),
+        "metadata-only WebSocket events show the saved type, size and reason");
+    direction.SelectedIndex = 2;
+    Check(!socket.ItemsSource.Cast<SocketMessage>().Any() && socket.SelectedItem is null && socketEditor.Text.Length == 0,
+        "empty WebSocket filter clears the previous selection and preview");
+    history.Append(outgoing);
+    inspector.RefreshSocket();
+    Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([outgoing]) && Equals(socket.SelectedItem, outgoing),
+        "live WebSocket events respect the active filter");
+    direction.SelectedIndex = 0;
+    Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([incoming, ping, disconnect, outgoing]),
+        "resetting the WebSocket filter restores all events in order");
+    var capturedPong = new SocketMessage(DateTimeOffset.Now, "От сервера", "pong", 3, [0x00, 0xFF, 0x41]);
+    history.Append(capturedPong);
+    inspector.RefreshSocket();
+    socket.SelectedItem = capturedPong;
+    Check(capturedPong.Sample.Contains("pong · 3 Б") && socketEditor.Text == "00FF41",
+        "WebSocket inspector opens saved control frame bytes as hex");
+    var socketSearch = inspector.FindControl<TextBox>("SocketSearch")!;
+    var socketCount = inspector.FindControl<TextBlock>("SocketCount")!;
+    var closeSocketSearch = inspector.FindControl<Button>("CloseSocketSearchButton")!;
+    var socketSearchPanel = inspector.FindControl<Border>("SocketSearchPanel")!;
+    var findModifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+    void PressFind()
+    {
+        owner.KeyPress(Key.F, findModifier, PhysicalKey.F, "f");
+        owner.KeyRelease(Key.F, findModifier, PhysicalKey.F, "f");
+    }
+    void OpenFrameSearch()
+    {
+        Check(socket.Focus(), "WebSocket frame list accepts focus");
+        PressFind();
+        Wait(() => socketSearchPanel.IsEffectivelyVisible && socketSearch.IsFocused && closeSocketSearch.Bounds.Height > 0);
+    }
+    var searchBytes = System.Text.Encoding.UTF8.GetBytes(new string('x', 170) + "Сигнал");
+    var receivedMatch = new SocketMessage(DateTimeOffset.Now, "От сервера", "text", (ulong)searchBytes.Length, searchBytes);
+    history.Append(receivedMatch);
+    inspector.RefreshSocket();
+    Check(!socketSearchPanel.IsEffectivelyVisible, "WebSocket content search starts hidden");
+    owner.UpdateLayout();
+    inspector.MaxWidth = 300;
+    OpenFrameSearch();
+    owner.UpdateLayout();
+    double searchCenterShift = CenterY(socketSearch) - CenterY(closeSocketSearch);
+    Check(Position(socketSearchPanel).Y + socketSearchPanel.Bounds.Height <= Position(socket).Y && Math.Abs(searchCenterShift) <= 1,
+        "WebSocket search and its close button sit above the results in a narrow inspector");
+    owner.KeyTextInput("сигнал");
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch]));
+    Check(!receivedMatch.Sample.Contains("Сигнал") && socketCount.Text == "Найдено: 1" &&
+        Equals(socket.SelectedItem, receivedMatch) && socketEditor.Text.EndsWith("Сигнал"),
+        "WebSocket search matches full frame content case-insensitively and opens the result");
+    direction.SelectedIndex = 2;
+    Check(!socket.ItemsSource.Cast<SocketMessage>().Any() && socketCount.Text == "Найдено: 0" &&
+        socketEditor.Text.Length == 0, "WebSocket search combines with the direction filter");
+    var sentMatch = receivedMatch with { Direction = "К серверу" };
+    history.Append(sentMatch);
+    history.Append(outgoing);
+    inspector.RefreshSocket();
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([sentMatch]));
+    Check(socketCount.Text == "Найдено: 1", "new WebSocket frames are searched with the active filters");
+    owner.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([outgoing, sentMatch, outgoing]));
+    Check(!socketSearchPanel.IsEffectivelyVisible && socket.IsKeyboardFocusWithin && socketCount.Text == "Показано: 3",
+        "closing WebSocket search restores table focus and preserves the direction filter");
+    direction.SelectedIndex = 0;
+    OpenFrameSearch();
+    socketSearch.Text = "ff41";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([capturedPong]));
+    Check(socketEditor.Text == "00FF41", "WebSocket search includes hex payloads");
+    socketSearch.Text = "служебных кадров";
+    Wait(() => !socket.ItemsSource.Cast<SocketMessage>().Any());
+    Check(socketCount.Text == "Найдено: 0", "WebSocket content search excludes metadata-only reasons");
+    socketSearch.Text = "0fF";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([capturedPong]));
+    Check(socketCount.Text == "Найдено: 1", "hex search accepts mixed case and a match starting on the second nibble");
+    socketSearch.Text = "служебных кадров";
+    socketSearch.Text = "сигнал";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch, sentMatch]));
+    Check(socketCount.Text == "Найдено: 2", "changing queries quickly publishes only the latest WebSocket matches");
+    socket.SelectedItem = receivedMatch;
+    Check(socketEditor.TextArea.Focus(), "WebSocket frame content accepts focus");
+    PressFind();
+    var frameSearch = Field<AvaloniaEdit.Search.SearchPanel>(socketEditor, "search");
+    Wait(() => !frameSearch.IsClosed && frameSearch.GetVisualDescendants().OfType<TextBox>()
+        .Any(box => box.Name == "PART_searchTextBox" && box.IsFocused));
+    owner.KeyTextInput("Сигнал");
+    Wait(() => socketEditor.SelectedText == "Сигнал");
+    Check(socketSearchPanel.IsEffectivelyVisible && socketSearch.Text == "сигнал"
+        && socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch, sentMatch]),
+        "Ctrl+F in the selected WebSocket frame works while the list search is active");
+    owner.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Wait(() => frameSearch.IsClosed);
+    Check(socketSearchPanel.IsEffectivelyVisible && socketSearch.Text == "сигнал",
+        "Escape in the frame closes only the focused search");
+    OpenFrameSearch();
+    closeSocketSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !socketSearchPanel.IsEffectivelyVisible && socket.ItemsSource.Cast<SocketMessage>().Contains(receivedMatch));
+    inspector.ClearValue(Control.MaxWidthProperty);
     var composer = new PacketInspector();
     composer.Configure(true);
     Check(composer.FindControl<TabItem>("QueryTab")!.IsVisible, "composer retains its query tab");
@@ -860,16 +1000,49 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
     var editor = (ToolTextEditor)inspector.FindControl<TabItem>("BodyTab")!.Content!;
     Wait(() => editor.IsEffectivelyVisible && editor.TextArea.TextView.Bounds.Width > 0 && editor.TextArea.IsLoaded);
+    editor.LoadInspectorText($"{{\"theme\":\"{theme} {theme}\"}}", json: true);
     editor.Focus();
     editor.Find();
     Wait(() => owner.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible));
     var searchBox = owner.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible);
-    searchBox.Text = "Allow";
+    searchBox.Text = theme;
     CheckFieldSurface(searchBox);
     var presenter = searchBox.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().Single();
     var center = presenter.TranslatePoint(new Rect(presenter.Bounds.Size).Center, searchBox)!.Value.Y;
     Check(Math.Abs(center - searchBox.Bounds.Height / 2) <= 1, $"typed inspector search text is vertically centered ({theme})");
-    Field<AvaloniaEdit.Search.SearchPanel>(editor, "search").Close();
+    var searchPanel = Field<AvaloniaEdit.Search.SearchPanel>(editor, "search");
+    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, searchPanel)!.Value.Y;
+    var searchActions = searchPanel.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("inspectorSearchAction")).ToArray();
+    var status = searchPanel.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Name == "SearchStatus");
+    Wait(() => status.IsEffectivelyVisible && status.Bounds.Width > 0);
+    Check(searchActions.Length == 6 && searchActions.All(action => Math.Abs(CenterY(action) - CenterY(searchBox)) <= 1
+        && action.VerticalContentAlignment == global::Avalonia.Layout.VerticalAlignment.Center)
+        && Math.Abs(CenterY(status) - CenterY(searchBox)) <= 1,
+        $"inspector search controls and status align on one line ({theme})");
+    foreach (var palette in App.Themes)
+    {
+        app.ApplyTheme(palette.Key);
+        var marker = ((Avalonia.Media.ISolidColorBrush)editor.SearchResultsBrush).Color;
+        var foregrounds = new[] { "Ink", "SelectionInk", "JsonKey", "JsonString", "JsonNumber", "JsonLiteral", "JsonNull", "JsonPunctuation" };
+        Check(Equals(editor.SearchResultsBrush, app.Resources["InspectorSearchMatch"]) &&
+            foregrounds.All(key => Contrast(marker, ((Avalonia.Media.ISolidColorBrush)app.Resources[key]!).Color) >= 4.5),
+            $"inspector search match stays readable in {palette.Key}");
+    }
+    app.ApplyTheme(theme);
+    searchPanel.Close();
+
+    static double Contrast(Avalonia.Media.Color first, Avalonia.Media.Color second)
+    {
+        static double Linear(byte channel)
+        {
+            double value = channel / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        static double Luminance(Avalonia.Media.Color color) => 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+        double a = Luminance(first);
+        double b = Luminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
 
     void CheckFieldSurface(TextBox field)
     {

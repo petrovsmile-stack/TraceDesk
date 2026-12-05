@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -40,21 +41,37 @@ public sealed partial class PacketInspector : UserControl
         AttachEditor(RawHost, raw, json: false);
         raw.Options.EnableHyperlinks = false;
         raw.Options.EnableEmailHyperlinks = false;
+        socketView = new DataGridCollectionView(socketRows);
         SetupPreviews();
         Tabs.SelectionChanged += (_, e) =>
         {
             if (e.Source != Tabs) return;
+            if (Tabs.SelectedItem != SocketTab) CloseSocketSearch();
             RefreshSelectedBody();
             RefreshTree();
             RefreshTimings();
             RefreshRaw();
             RefreshSocket();
             RenderImage();
+            UpdateHeading();
         };
         SizeChanged += (_, _) => UpdateHeading();
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None &&
+                SocketSearchPanel.IsVisible && !socketBody.IsKeyboardFocusWithin)
+            {
+                CloseSocketSearch(focusTable: true);
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.F || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
+            if (Tabs.SelectedItem == SocketTab && !socketBody.IsKeyboardFocusWithin)
+            {
+                OpenSocketSearch();
+                e.Handled = true;
+                return;
+            }
             if (journalLayout && Tabs.SelectedItem == HeadersTab)
             {
                 if (!HeaderSearchView.IsVisible)
@@ -67,8 +84,7 @@ public sealed partial class PacketInspector : UserControl
                 e.Handled = true;
                 return;
             }
-            var editor = Tabs.SelectedItem == RawTab ? raw :
-                Tabs.SelectedItem == SocketTab ? socketBody : (Tabs.SelectedItem as TabItem)?.Content as ToolTextEditor;
+            var editor = Tabs.SelectedItem == RawTab ? raw : (Tabs.SelectedItem as TabItem)?.Content as ToolTextEditor;
             if (editor is null || editor.IsKeyboardFocusWithin) return;
             editor.Find();
             e.Handled = true;
@@ -276,7 +292,7 @@ public sealed partial class PacketInspector : UserControl
             return;
         }
         int extra = (QueryTab.IsVisible ? 60 : 0) + (TimingTab.IsVisible ? 75 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
-        LegacyCaption.IsVisible = Bounds.Width >= (response ? 286 : 361) + extra;
+        LegacyCaption.IsVisible = Tabs.SelectedItem != SocketTab && Bounds.Width >= (response ? 286 : 361) + extra;
         TransformButton.IsVisible = canTransform && Bounds.Width >= (response ? 206 : 278) + extra;
     }
 

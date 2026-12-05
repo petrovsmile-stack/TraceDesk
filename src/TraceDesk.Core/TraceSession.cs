@@ -82,7 +82,7 @@ public sealed class TraceSession : IAsyncDisposable
                     return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
                         new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
                 });
-            transport.SocketOpened += (request, response, elapsed) => RecordSocket(request, response, elapsed, "WebSocket");
+            transport.SocketOpened += RecordSocket;
             sequence = journal.LastId;
             void ReadIndex()
             {
@@ -97,10 +97,10 @@ public sealed class TraceSession : IAsyncDisposable
         catch { journal.Dispose(); throw; }
     }
 
-    private Action<SocketMessage> RecordSocket(Packet request, Packet response, long elapsed, string source)
+    internal Func<SocketMessage, ValueTask> RecordSocket(Packet request, Packet response, long elapsed)
     {
-        long id = Store(request, response, null, BeginExchange(), elapsed, source, socket: new()).Id;
-        return message => AppendSocket(id, message);
+        long id = Store(request, response, null, BeginExchange(), elapsed, "WebSocket", socket: new()).Id;
+        return message => writes.EnqueueAsync(id, message);
     }
 
     public void SetInspectHost(string host, bool enabled)
@@ -337,26 +337,38 @@ public sealed class TraceSession : IAsyncDisposable
 
     private async Task WriteJournalAsync()
     {
-        var batch = new List<Exchange>(16);
+        const int exchangeBatchSize = 16, socketBatchSize = 64;
+        var batch = new List<JournalWriteQueue.Write>(socketBatchSize);
         while (await writes.Reader.WaitToReadAsync().ConfigureAwait(false))
         {
-            TaskCompletionSource? barrier = null;
-            long bodyBytes = 0;
-            while (batch.Count < 16 && writes.Reader.TryRead(out var work))
+            if (!writes.Reader.TryRead(out var first)) continue;
+            var barrier = first.Barrier;
+            long bodyBytes = first.BodyBytes;
+            bool socketBatch = first.Event.HasValue;
+            if (barrier == null)
             {
-                if (work.Row == null) { barrier = work.Barrier; break; }
-                batch.Add(work.Row);
-                bodyBytes += work.BodyBytes;
+                batch.Add(first);
+                // Give a live stream a short window to fill a transaction when the queue is idle.
+                if (socketBatch && !writes.Reader.TryPeek(out _)) await Task.Delay(5).ConfigureAwait(false);
+                int limit = socketBatch ? socketBatchSize : exchangeBatchSize;
+                while (batch.Count < limit && writes.Reader.TryPeek(out var next) &&
+                    (next.Barrier != null || next.Event.HasValue == socketBatch) && writes.Reader.TryRead(out var work))
+                {
+                    if (work.Barrier != null) { barrier = work.Barrier; break; }
+                    batch.Add(work);
+                    bodyBytes += work.BodyBytes;
+                }
             }
             try
             {
                 await IndexReady.ConfigureAwait(false);
-                if (batch.Count > 0)
+                if (socketBatch) WriteSocketBatch(batch);
+                else if (batch.Count > 0)
                 {
                     lock (mutation)
                     {
                         long time = Stopwatch.GetTimestamp();
-                        var stored = journal.Import(batch);
+                        var stored = journal.Import(batch.Select(work => work.Row!));
                         CommitTime.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
                         lock (gate)
                         {
@@ -369,7 +381,7 @@ public sealed class TraceSession : IAsyncDisposable
                         }
                     }
                     dispatching = this;
-                    try { foreach (var row in batch) Recorded?.Invoke(row); }
+                    try { foreach (var work in batch) Recorded?.Invoke(work.Row!); }
                     finally { dispatching = null; }
                 }
                 barrier?.TrySetResult();
@@ -398,24 +410,29 @@ public sealed class TraceSession : IAsyncDisposable
         await barrier.Task.ConfigureAwait(false);
     }
 
-    private void AppendSocket(long id, SocketMessage message)
+    private void WriteSocketBatch(List<JournalWriteQueue.Write> batch)
     {
-        Exchange? evicted = null;
+        Exchange? changed = null;
         lock (mutation)
         {
-            LinkedListNode<Exchange>? node;
-            lock (gate) byId.TryGetValue(id, out node);
-            if (node?.Value.Socket is not {} socket) return;
-            try
+            long time = Stopwatch.GetTimestamp();
+            var result = journal.AppendSocketEvents(batch.Select(work => work.Event!.Value));
+            CommitTime.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
+            lock (gate)
             {
-                var result = journal.Append(id,message);
-                socket.SetDiskTotal(result.Total);
-                lock (gate) Forget(result.Removed);
-                if (result.Removed.Count > 0) evicted = node.Value;
+                foreach (var (id, total) in result.Totals)
+                    if (byId.TryGetValue(id, out var node) && node.Value.Socket is { } socket)
+                    {
+                        socket.SetDiskTotal(total);
+                        if (result.Removed.Count > 0) changed ??= node.Value;
+                    }
+                Forget(result.Removed);
             }
-            catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); }
         }
-        if (evicted != null) Recorded?.Invoke(evicted);
+        if (changed == null) return;
+        dispatching = this;
+        try { Recorded?.Invoke(changed); }
+        finally { dispatching = null; }
     }
     private void Forget(List<long> removed)
     {

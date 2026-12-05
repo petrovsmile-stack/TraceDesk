@@ -11,6 +11,12 @@
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="55,2,34,2" />
   </Style>
+  <Style Selector="TabControl.socketFilterVisible /template/ ItemsPresenter#PART_ItemsPresenter">
+    <Setter Property="Margin" Value="0,0,152,0" />
+  </Style>
+  <Style Selector="TabControl.packetTabs.socketFilterVisible /template/ ItemsPresenter#PART_ItemsPresenter">
+    <Setter Property="Margin" Value="55,2,152,2" />
+  </Style>
   <Style Selector="TabControl.packetTabs StackPanel#TimingRows TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
   </Style>
@@ -53,12 +59,28 @@
     <Setter Property="Background" Value="{DynamicResource Hover}" />
     <Setter Property="Foreground" Value="{DynamicResource Ink}" />
   </Style>
+  <Style Selector="Border.inspectorSearchFrame">
+    <Setter Property="Padding" Value="4,3" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+  </Style>
+  <Style Selector="TextBox.inspectorSearchField">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
   <Style Selector=":is(Button).inspectorSearchAction">
     <Setter Property="Padding" Value="3,0" />
     <Setter Property="MinWidth" Value="22" />
     <Setter Property="MinHeight" Value="24" />
     <Setter Property="FontSize" Value="12" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource Ink}" />
@@ -74,11 +96,10 @@
     <Setter Property="Margin" Value="3,5,7,0" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border x:Name="PART_Border" Padding="4,3" CornerRadius="5" BorderThickness="1"
-                Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}">
+        <Border x:Name="PART_Border" Classes="inspectorSearchFrame">
           <Grid ColumnDefinitions="*,Auto,Auto,Auto,76,Auto,Auto,Auto" ColumnSpacing="2">
-            <TextBox x:Name="PART_searchTextBox" Classes="input" Watermark="Найти" FontSize="12"
-                     MinHeight="24" MinWidth="25" Padding="4,2" AutomationProperties.Name="Искомый текст"
+            <TextBox x:Name="PART_searchTextBox" Classes="input inspectorSearchField" Watermark="Найти"
+                     MinWidth="25" AutomationProperties.Name="Искомый текст"
                      Text="{Binding SearchPattern, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
             <TextBox x:Name="PART_replaceTextBox" IsVisible="False" />
             <ToggleButton Grid.Column="1" Content="Aa" Classes="inspectorSearchAction" ToolTip.Tip="Учитывать регистр"

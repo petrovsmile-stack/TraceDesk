@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
@@ -17,6 +18,7 @@ namespace TraceDesk.Avalonia;
 public sealed partial class PacketInspector
 {
     private readonly ObservableCollection<SocketMessage> socketRows = [];
+    private readonly DataGridCollectionView socketView;
     private readonly ToolTextEditor socketBody = new("Данные сообщения WebSocket", editable: false);
     private Exchange? previewExchange;
     private bool rawPending;
@@ -29,49 +31,56 @@ public sealed partial class PacketInspector
 
     private void SetupPreviews()
     {
+        SocketTable.Columns.Add(new DataGridTemplateColumn
+        {
+            Width = new(32), CellTemplate = new FuncDataTemplate<SocketMessage>((message, _) => DirectionCell(message))
+        });
         SocketTable.Columns.Add(new DataGridTextColumn
         {
             Header = "Время", Width = new(108), Binding = new Binding(nameof(SocketMessage.Clock))
-        });
-        SocketTable.Columns.Add(new DataGridTemplateColumn
-        {
-            Width = new(30), CellTemplate = new FuncDataTemplate<SocketMessage>((message, _) => DirectionCell(message))
         });
         SocketTable.Columns.Add(new DataGridTextColumn
         {
             Header = "Данные", Width = new(1, DataGridLengthUnitType.Star), Binding = new Binding(nameof(SocketMessage.Sample))
         });
-        SocketTable.ItemsSource = socketRows;
+        SocketTable.ItemsSource = socketView;
         SocketTable.SelectionChanged += (_, _) => ShowSocketMessage();
+        SetupSocketSearch();
         socketBody.Padding = new Thickness(9, 7);
         socketBody.UseInspectorSearch();
         SocketBodyHost.Content = socketBody;
         AttachedToVisualTree += (_, _) =>
         {
             RefreshSocket();
+            if (SocketSearch.Text is { Length: > 0 } query && query != appliedSocketQuery) RestartSocketSearch();
             RenderImage();
         };
-        DetachedFromVisualTree += (_, _) => ResetImage();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            CancelSocketSearch();
+            ResetImage();
+        };
     }
 
-    private static TextBlock DirectionCell(SocketMessage? message)
+    private static Border DirectionCell(SocketMessage? message)
     {
-        var (glyph, color, label) = message switch
+        var (kind, color, label) = message switch
         {
-            { Direction: "К серверу" } => ("↑", "SocketOutgoing", "К серверу"),
-            { Direction: "От сервера" } => ("↓", "SocketIncoming", "От сервера"),
-            { Kind: "disconnect" } => ("×", "Muted", "Соединение закрыто"),
+            { Direction: "К серверу" } => ("ArrowUp", "SocketOutgoing", "Исходящее · к серверу"),
+            { Direction: "От сервера" } => ("ArrowDown", "SocketIncoming", "Входящее · от сервера"),
+            { Kind: "disconnect" } => ("Disconnect", "Muted", "Соединение закрыто"),
             _ => ("", "Muted", "")
         };
-        var arrow = new TextBlock
+        double size = kind is "ArrowUp" or "ArrowDown" ? 12 : 16;
+        var arrow = new IconGlyph
         {
-            Text = glyph, HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center,
-            VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center
+            Kind = kind, Width = size, Height = size, HorizontalAlignment = global::Avalonia.Layout.HorizontalAlignment.Center
         };
-        arrow.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(color));
-        ToolTip.SetTip(arrow, label);
-        AutomationProperties.SetName(arrow, label);
-        return arrow;
+        arrow.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension(color));
+        var cell = new Border { Child = arrow, Background = Brushes.Transparent };
+        ToolTip.SetTip(cell, label);
+        AutomationProperties.SetName(cell, label);
+        return cell;
     }
 
     private void UpdatePreviews(Exchange? exchange)
@@ -112,7 +121,8 @@ public sealed partial class PacketInspector
         socketHistory = history;
         socketTotal = -1;
         socketRows.Clear();
-        SocketCount.Text = "";
+        socketMatches = null;
+        RestartSocketSearch();
         if (history is not null)
         {
             SocketTab.IsVisible = true;
@@ -132,19 +142,47 @@ public sealed partial class PacketInspector
             socketHistory?.ReadDelta(socketTotal) is not { } snapshot) return;
         long dropped = snapshot.Dropped;
         int retained = (int)Math.Clamp(socketTotal - dropped, 0, socketRows.Count);
-        if (retained == 0) socketRows.Clear();
-        else while (socketRows.Count > retained) socketRows.RemoveAt(0);
+        if (retained == 0)
+        {
+            socketRows.Clear();
+            socketMatches?.Clear();
+            pendingSocketMatches.Clear();
+        }
+        else while (socketRows.Count > retained)
+        {
+            var expired = socketRows[0];
+            socketRows.RemoveAt(0);
+            socketMatches?.Remove(expired);
+            pendingSocketMatches.Remove(expired);
+        }
         foreach (var message in snapshot.Messages) socketRows.Add(message);
         socketTotal = snapshot.Total;
-        SocketCount.Text = $"Событий: {socketTotal}" +
-            (dropped > 0 ? $" · Ранних событий за пределами журнала: {dropped}" : "");
-        if (SocketTable.SelectedIndex < 0 && socketRows.Count > 0) SocketTable.SelectedIndex = 0;
+        if (SocketSearch.Text is { Length: > 0 })
+        {
+            pendingSocketMatches.UnionWith(snapshot.Messages);
+            StartSocketSearch();
+        }
+        UpdateSocketRows();
+    }
+
+    private void UpdateSocketRows()
+    {
+        long total = Math.Max(0, socketTotal);
+        long dropped = total - socketRows.Count;
+        string count = SocketSearch.Text is { Length: > 0 } query
+            ? query == appliedSocketQuery ? $"Найдено: {socketView.Count:N0}" : "Поиск…"
+            : socketView.Filter is null ? $"Событий: {total:N0}" : $"Показано: {socketView.Count:N0}";
+        SocketCount.Text = count +
+            (dropped > 0 ? $" · Ранних событий за пределами журнала: {dropped:N0}" : "");
+        if (SocketTable.SelectedIndex < 0 && socketView.Count > 0) SocketTable.SelectedIndex = 0;
     }
 
     private void ShowSocketMessage()
     {
         var message = SocketTable.SelectedItem as SocketMessage;
         SocketDetail.Text = message is { Preview.Length: > 0 } ? message.Detail : "";
+        SocketDetail.IsVisible = SocketDetail.Text.Length > 0;
+        socketBody.WordWrap = message is { Preview.Length: 0 } or { Kind: not "text" };
         string content = message?.Content ?? "";
         if (message is { Kind: "text", Preview.Length: > 0 } && TryReadJson(content.TrimStart('\uFEFF'), out var json))
             socketBody.LoadInspectorText(JsonSerializer.Serialize(json, prettyJson), json: true);

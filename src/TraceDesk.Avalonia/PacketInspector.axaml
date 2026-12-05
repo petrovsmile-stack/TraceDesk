@@ -4,7 +4,10 @@
              xmlns:core="using:TraceDesk.Core"
              x:Class="TraceDesk.Avalonia.PacketInspector">
   <Panel>
-    <TabControl x:Name="Tabs">
+    <TabControl x:Name="Tabs" Classes.socketFilterVisible="{Binding #SocketTab.IsSelected}">
+      <TabControl.ItemsPanel>
+        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+      </TabControl.ItemsPanel>
       <TabItem x:Name="HeadersTab" Header="Заголовки">
         <Panel>
           <ScrollViewer x:Name="HeaderScroll" HorizontalScrollBarVisibility="Disabled">
@@ -44,18 +47,26 @@
       </TabItem>
       <TabItem x:Name="QueryTab" Header="Поиск" IsVisible="False" />
       <TabItem x:Name="SocketTab" Header="WebSocket" IsVisible="False">
-        <Grid RowDefinitions="Auto,2*,4,*" Background="{DynamicResource Surface}">
-          <DockPanel Margin="7,4">
-            <TextBlock x:Name="SocketCount" DockPanel.Dock="Left" Classes="muted" />
-            <TextBlock x:Name="SocketDetail" Classes="muted" Margin="8,0,0,0"
-                       TextTrimming="CharacterEllipsis" />
-          </DockPanel>
-          <DataGrid x:Name="SocketTable" Classes="compactJournal" Grid.Row="1" IsReadOnly="True" AutoGenerateColumns="False"
-                    CanUserSortColumns="False" SelectionMode="Single" HeadersVisibility="Column"
+        <Grid RowDefinitions="Auto,Auto,2*,4,*" Background="{DynamicResource Surface}">
+          <TextBlock x:Name="SocketCount" Classes="muted" Margin="7,2" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+          <Border x:Name="SocketSearchPanel" Grid.Row="1" Classes="inspectorSearchFrame" IsVisible="False" Margin="7,0,7,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2">
+              <TextBox x:Name="SocketSearch" Classes="input inspectorSearchField"
+                       Watermark="Поиск по содержимому" AutomationProperties.Name="Поиск по содержимому кадров WebSocket" />
+              <Button x:Name="CloseSocketSearchButton" Grid.Column="1" Content="×" Classes="inspectorSearchAction"
+                      ToolTip.Tip="Закрыть поиск по кадрам" AutomationProperties.Name="Закрыть поиск по кадрам" />
+            </Grid>
+          </Border>
+          <DataGrid x:Name="SocketTable" Classes="compactJournal" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False"
+                    CanUserSortColumns="False" CanUserReorderColumns="False" SelectionMode="Single" HeadersVisibility="None"
                     AutomationProperties.Name="События WebSocket" />
-          <GridSplitter Grid.Row="2" Background="{DynamicResource Line}" HorizontalAlignment="Stretch"
+          <GridSplitter Grid.Row="3" Background="{DynamicResource Line}" HorizontalAlignment="Stretch"
                         ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" />
-          <ContentControl x:Name="SocketBodyHost" Grid.Row="3" />
+          <Grid Grid.Row="4" RowDefinitions="Auto,*">
+            <TextBlock x:Name="SocketDetail" Classes="muted" Margin="9,5,9,0" TextWrapping="Wrap" IsVisible="False" />
+            <ContentControl x:Name="SocketBodyHost" Grid.Row="1" />
+          </Grid>
         </Grid>
       </TabItem>
       <TabItem x:Name="RawTab" Header="Raw">
@@ -87,6 +98,13 @@
         <local:IconGlyph Kind="JsonBraces" Width="14" Height="14" />
       </Button>
       <TextBlock x:Name="LegacyCaption" Text="{Binding #Caption.Text}" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" Margin="0,5,0,0" IsVisible="False" IsHitTestVisible="False" />
+      <ComboBox x:Name="SocketDirectionFilter" Width="112" Height="22" MinHeight="22" Padding="6,0"
+                VerticalAlignment="Center" SelectedIndex="0" IsVisible="{Binding #SocketTab.IsSelected}"
+                AutomationProperties.Name="Направление событий WebSocket">
+        <ComboBoxItem Content="Все события" />
+        <ComboBoxItem Content="Входящие" Tag="От сервера" />
+        <ComboBoxItem Content="Исходящие" Tag="К серверу" />
+      </ComboBox>
     </StackPanel>
   </Panel>
 </UserControl>
