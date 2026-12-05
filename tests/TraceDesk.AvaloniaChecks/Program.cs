@@ -372,11 +372,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(Position(strip).X >= Position(searchBox).X + searchBox.Bounds.Width &&
         Position(strip).X + strip.Bounds.Width <= Position(filterButton).X,
         "applied filters sit between search and the filter button on the toolbar");
-    double width = owner.Width;
-    owner.Width = owner.MinWidth;
-    Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
-    Check(filterButton.IsEffectivelyVisible, "the toolbar scrolls the filter list at minimum window width");
-    owner.Width = width;
     Button FilterAction(string label)
     {
         Button? button = null;
@@ -389,12 +384,25 @@ static void CheckJournalFilterEditor(MainWindow owner)
         customEye.Parent is StackPanel row && row.Children[0] is TextBlock { Text: "/alpha" } &&
         row.Children.OfType<Button>().All(button => button.Background is ISolidColorBrush brush && brush.Color.A == 0),
         "the filter label is plain text and the eye and close have transparent backgrounds");
-    customEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(customEye.Focus(NavigationMethod.Tab), "the custom filter eye can receive keyboard focus");
+    customEye.BringIntoView();
+    owner.UpdateLayout();
+    var eyePoint = customEye.TranslatePoint(new Rect(customEye.Bounds.Size).Center, owner)!.Value;
+    owner.MouseMove(eyePoint);
+    Wait(() => customEye.IsPointerOver);
+    owner.MouseDown(eyePoint, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(eyePoint, MouseButton.Left, RawInputModifiers.None);
     Wait(() => journal.ItemsSource.Cast<Exchange>().Select(entry => entry.Response.Status).SequenceEqual([503]));
-    Check(FilterAction("Включить фильтр «/alpha»").Content is IconGlyph { Kind: "EyeOff" },
-        "the disabled custom filter remains in the toolbar");
+    var pausedEye = FilterAction("Включить фильтр «/alpha»");
+    Check(pausedEye.Content is IconGlyph { Kind: "EyeOff" } && pausedEye.IsFocused && !pausedEye.Classes.Contains(":focus-visible"),
+        "clicking the filter eye keeps the paused filter without showing a focus ring");
     FilterAction("Включить фильтр «/alpha»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
+    double width = owner.Width;
+    owner.Width = owner.MinWidth;
+    Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
+    Check(filterButton.IsEffectivelyVisible, "the toolbar scrolls the filter list at minimum window width");
+    owner.Width = width;
     dialog = Open();
     Press(dialog, "Сбросить фильтр");
     Press(dialog, "Применить к журналу");
@@ -436,7 +444,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     Wait(() => RowCount() == 2);
     var enableStatus = FilterAction("Включить фильтр «4xx»");
-    Check(enableStatus.IsFocused && enableStatus.Content is IconGlyph { Kind: "EyeOff" },
+    Check(enableStatus.IsFocused && enableStatus.Classes.Contains(":focus-visible") && enableStatus.Content is IconGlyph { Kind: "EyeOff" },
         "pausing the status filter restores keyboard focus to its eye");
     dialog = Open();
     Press(dialog, "Применить к журналу");

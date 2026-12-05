@@ -169,6 +169,7 @@ public sealed partial class MainWindow
 
         Button TagAction(string kind, string action, Action update, bool toggles)
         {
+            var focusMethod = NavigationMethod.Tab;
             var button = Button("", () =>
             {
                 int index = chip.IsKeyboardFocusWithin ? FilterTags.Children.IndexOf(chip) : -1;
@@ -180,8 +181,13 @@ public sealed partial class MainWindow
                     FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: StackPanel neighbour } &&
                     neighbour.Children[toggles ? 1 : 2] is Button actionButton)
                     target = actionButton;
-                target.Focus(NavigationMethod.Tab);
+                target.Focus(focusMethod);
             });
+            button.AddHandler(PointerReleasedEvent, (_, e) =>
+            {
+                if (e.InitialPressMouseButton == MouseButton.Left) focusMethod = NavigationMethod.Pointer;
+            }, RoutingStrategies.Tunnel);
+            button.AddHandler(KeyDownEvent, (_, _) => focusMethod = NavigationMethod.Tab, RoutingStrategies.Tunnel);
             button.Content = new IconGlyph { Kind = kind, Width = 13, Height = 13 };
             button.Classes.Add("filterTag");
             AutomationProperties.SetName(button, $"{action} «{caption}»");
