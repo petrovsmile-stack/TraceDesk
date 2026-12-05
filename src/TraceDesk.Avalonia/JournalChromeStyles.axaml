@@ -311,11 +311,10 @@
       <ControlTemplate>
         <Border x:Name="SourceBackground" Background="Transparent" CornerRadius="7"
                 BorderThickness="1" BorderBrush="Transparent">
-          <Grid ColumnDefinitions="2,6,*" ColumnSpacing="7" Margin="0,0,5,0">
-            <Border x:Name="HostSelectionEdge" Background="Transparent" CornerRadius="1" Margin="0,2" />
-            <Border Grid.Column="1" x:Name="HostIndicator" Width="6" Height="6" CornerRadius="2"
+          <Grid ColumnDefinitions="6,*" ColumnSpacing="7" Margin="9,0,5,0">
+            <Border x:Name="HostIndicator" Width="6" Height="6" CornerRadius="2"
                     VerticalAlignment="Center" Background="{DynamicResource SideMuted}" />
-            <ContentPresenter Grid.Column="2" Content="{TemplateBinding Content}"
+            <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}"
                               HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
           </Grid>
         </Border>
@@ -331,8 +330,7 @@
   <Style Selector="CheckBox.hostChoice:checked TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
-  <Style Selector="CheckBox.hostChoice:checked /template/ Border#HostIndicator,
-                   CheckBox.hostChoice:checked /template/ Border#HostSelectionEdge">
+  <Style Selector="CheckBox.hostChoice:checked /template/ Border#HostIndicator">
     <Setter Property="Background" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="CheckBox.sourceChoice:checked /template/ Border#SourceBackground">

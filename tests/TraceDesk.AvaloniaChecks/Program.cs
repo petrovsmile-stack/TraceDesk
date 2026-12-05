@@ -40,6 +40,11 @@ try
         CheckRawInspectors(owner);
         return;
     }
+    if (args is ["--verify-hosts"])
+    {
+        CheckHostUpdates(owner);
+        return;
+    }
 
     CheckRuleEditors(owner);
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
@@ -712,6 +717,8 @@ static void CheckHostUpdates(MainWindow owner)
         owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
         Wait(() => choice.IsChecked == true && Equals(marker.Background, app.Resources["Accent"]) &&
             Equals(title.Foreground, marker.Background));
+        Check(!choice.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "HostSelectionEdge"),
+            $"selected host has a dot without a preceding line in {theme}");
         choice.IsChecked = false;
         Dispatcher.UIThread.RunJobs();
     }
@@ -727,6 +734,34 @@ static void CheckHostUpdates(MainWindow owner)
     session.Remove(session.Snapshot().Single(x => x.Path == "/second").Id);
     Call(owner, "RefreshJournal");
     Check(panels["a.test"].Children.Count == 1, "last removed path disappears");
+
+    Call(owner, "TogglePinnedHost", "0-pinned.test");
+    Add("0-journal.test", "/one");
+    var hostChoices = owner.FindControl<StackPanel>("HostChoices")!;
+    var groups = new[] { "Закреплённые", "В журнале" };
+    var testHosts = new[] { "0-pinned.test", "a.test", "0-journal.test", "b.test" };
+    string[] VisibleOrder() => hostChoices.Children.Select(control => control is TextBlock label ? label.Text :
+        hostRows.First(pair => ReferenceEquals(pair.Value, control)).Key)
+        .OfType<string>().Where(name => groups.Contains(name) || testHosts.Contains(name) || name == "Выбранные").ToArray();
+    string[] normalOrder = ["Закреплённые", "0-pinned.test", "a.test", "В журнале", "0-journal.test", "b.test"];
+    string[] selectedOrder = ["Закреплённые", "a.test", "0-pinned.test", "В журнале", "b.test", "0-journal.test"];
+    Check(VisibleOrder().SequenceEqual(normalOrder), "unselected hosts are alphabetical within their sections");
+    var pinnedChoice = hostRows["a.test"].GetVisualDescendants().OfType<CheckBox>()
+        .Single(box => AutomationProperties.GetName(box) == "a.test");
+    var journalChoice = (CheckBox)hostRows["b.test"];
+    pinnedChoice.IsChecked = true;
+    journalChoice.IsChecked = true;
+    Wait(() => VisibleOrder().SequenceEqual(selectedOrder));
+    Check(panels.ContainsKey("a.test") && ReferenceEquals(hostRows["b.test"], journalChoice),
+        "selected hosts move to the top of their own sections without collapsing their paths");
+    pinnedChoice.IsChecked = false;
+    journalChoice.IsChecked = false;
+    Wait(() => VisibleOrder().SequenceEqual(normalOrder));
+    ((CheckBox)panels["a.test"].Children.Single()).IsChecked = true;
+    Wait(() => VisibleOrder().Take(3).SequenceEqual(["Закреплённые", "a.test", "0-pinned.test"]));
+    Check(!VisibleOrder().Contains("Выбранные"), "selecting a path moves its host up within the pinned section");
+    Call(owner, "ClearHosts", null, new RoutedEventArgs());
+    Wait(() => VisibleOrder().SequenceEqual(normalOrder));
 }
 
 static void CheckComparison(MainWindow owner)

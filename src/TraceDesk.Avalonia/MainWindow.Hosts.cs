@@ -90,11 +90,12 @@ public sealed partial class MainWindow
         var desired = new List<Control>();
         string search = HostSearch.Text?.Trim() ?? "";
         var pinned = journalConfig.PinnedHosts.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var selectedHosts = hosts.Concat(selectedPaths.Select(path => path.Host)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var all = hostCounts.Keys.Concat(hosts).Concat(pinned).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(host => host.Contains(search, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        AddGroup("Выбранные", all.Where(host => hosts.Contains(host) || selectedPaths.Any(path => path.Host == host)));
-        AddGroup("Закреплённые", all.Where(host => pinned.Contains(host) && !hosts.Contains(host) && !selectedPaths.Any(path => path.Host == host)));
-        AddGroup("В журнале", all.Where(host => !pinned.Contains(host) && !hosts.Contains(host) && !selectedPaths.Any(path => path.Host == host)));
+            .Where(host => host.Contains(search, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(selectedHosts.Contains).ThenBy(host => host, StringComparer.OrdinalIgnoreCase).ToArray();
+        AddGroup("Закреплённые", all.Where(pinned.Contains));
+        AddGroup("В журнале", all.Where(host => !pinned.Contains(host)));
 
         var wanted = desired.ToHashSet();
         for (int i = HostChoices.Children.Count - 1; i >= 0; i--)
