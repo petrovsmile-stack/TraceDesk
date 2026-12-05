@@ -287,10 +287,13 @@ static void CheckCaptureIcons(MainWindow owner)
 
 static void CheckJournalFilterEditor(MainWindow owner)
 {
+    var scrim = owner.FindControl<Border>("FilterScrim")!;
     Window Open()
     {
+        const string title = "Фильтры журнала";
+        Wait(() => !scrim.IsVisible);
         Call(owner, "EditAdvancedFilters", null, new RoutedEventArgs());
-        var dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала");
+        var dialog = owner.OwnedWindows.Single(w => w.Title == title && w.IsVisible);
         Wait(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(b => AutomationProperties.GetName(b) == "Значение условия"));
         return dialog;
     }
@@ -382,7 +385,9 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => naming.GetVisualDescendants().OfType<TextBox>().Any());
     naming.GetVisualDescendants().OfType<TextBox>().Single().Text = "API";
     Press(naming, "Сохранить");
-    Wait(() => HasText(dialog, "Набор «API» сохранён"));
+    Wait(() => !naming.IsVisible && HasText(dialog, "Набор «API» сохранён"));
+    Check(owner.OwnedWindows.Single(w => w.Title == dialog.Title && w.IsVisible) == dialog,
+        "saving a filter preset leaves a single filter editor open");
     Press(dialog, "Отмена");
     dialog = Open();
     Check(Values(dialog).Single().Text is null or "", "cancel discards filter edits");

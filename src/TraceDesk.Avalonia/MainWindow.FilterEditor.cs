@@ -57,6 +57,7 @@ public sealed partial class MainWindow
 
     private async void EditAdvancedFilters(object? sender, RoutedEventArgs e)
     {
+        if (FilterScrim.IsVisible) return;
         var window = new Window
         {
             Title = "Фильтры журнала", Width = Math.Clamp(ClientSize.Width - 36, 640, 920),
