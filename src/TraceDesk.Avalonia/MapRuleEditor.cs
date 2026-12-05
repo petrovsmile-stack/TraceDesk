@@ -27,7 +27,9 @@ internal sealed class MapRuleEditor : Grid
         var http = Input(rule.Status.ToString());
         http.Width = 100;
         http.HorizontalAlignment = HorizontalAlignment.Left;
-        Add(this, new StackPanel { Spacing = 8, Children = { heading, fields.View, Field("HTTP-статус", http) } }, 0);
+        var warning = new ToolDisabledWarning(engine, RuleTool.Maps, _ => fields.Enabled.IsChecked == true);
+        fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
+        Add(this, new StackPanel { Spacing = 8, Children = { heading, fields.View, warning, Field("HTTP-статус", http) } }, 0);
 
         var status = Note();
         var body = new ToolTextEditor("Тело ответа", editable: true);
@@ -71,7 +73,22 @@ internal sealed class MapRuleEditor : Grid
         };
         Add(this, tabs, 1);
         var closeButton = Button(editing ? "Закрыть" : "Отмена", close, icon: "Close");
-        Add(this, Footer(status, closeButton, Button("Сохранить", () => Run(Save), primary: true, icon: "Save")), 2);
+        var save = Button("Сохранить", null, primary: true, icon: "Save");
+        Add(this, Footer(status, closeButton, save), 2);
+
+        var savedFields = ReadFields();
+        var savedBody = body.Text;
+        var savedHeaders = headers.Draft().ToArray();
+        bool newFromExchange = !editing && entry != null;
+        void RefreshSave() => save.IsEnabled = newFromExchange || (originalUnavailable && !missing)
+            || ReadFields() != savedFields || body.Text != savedBody || !headers.Draft().SequenceEqual(savedHeaders);
+        (string Name, string Url, string Method, string Match, bool Enabled, string Http) ReadFields()
+        {
+            var draft = fields.Draft;
+            return (draft.Name, draft.Url, draft.Method, draft.Match, draft.Enabled, http.Text?.Trim() ?? "");
+        }
+        RefreshSave();
+        save.Click += (_, _) => Run(Save);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (!IsSave(e)) return;
@@ -81,13 +98,15 @@ internal sealed class MapRuleEditor : Grid
 
         if (missing && !originalUnavailable) Message(status, "Захвачено только начало ответа. Введите полное тело.", "Error");
         else if (!missing) ShowHint();
-        fields.Changed += () => { if (!missing) ShowHint(); };
-        http.TextChanged += (_, _) => { if (!missing) ShowHint(); };
+        fields.Changed += () => { RefreshSave(); if (!missing) ShowHint(); };
+        http.TextChanging += (_, _) => { RefreshSave(); if (!missing) ShowHint(); };
+        headers.Changed += RefreshSave;
         PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty && IsVisible && !missing) ShowHint(); };
         body.TextChanged += (_, _) =>
         {
             bool hadMissingBody = missing;
             missing = false;
+            RefreshSave();
             if (hadMissingBody || status.Text == "Подмена сохранена." ||
                 status.Text?.StartsWith("При таком методе", StringComparison.Ordinal) == true)
                 ShowHint();
@@ -96,9 +115,8 @@ internal sealed class MapRuleEditor : Grid
         void ShowHint()
         {
             var set = engine.Read();
-            string hint = !set.MapsEnabled ? "Инструмент «Локальная подмена» выключен." :
-                fields.Enabled.IsChecked == true ? "Подмена применится при следующем подходящем запросе." :
-                "Правило будет сохранено выключенным.";
+            string hint = fields.Enabled.IsChecked != true ? "Правило будет сохранено выключенным." :
+                set.MapsEnabled ? "Подмена применится при следующем подходящем запросе." : "";
             if (set.MapsEnabled && fields.Enabled.IsChecked == true)
             {
                 var previous = set.Maps.TakeWhile(item => item.Id != rule.Id).FirstOrDefault(CoversDraft);
@@ -127,6 +145,7 @@ internal sealed class MapRuleEditor : Grid
 
         void Save()
         {
+            if (!save.IsEnabled) return;
             if (missing) throw new InvalidOperationException("Введите полное тело ответа.");
             if (!int.TryParse(http.Text, out int code) || code is < 200 or > 599)
             {
@@ -168,6 +187,11 @@ internal sealed class MapRuleEditor : Grid
             baseline = JsonSerializer.Serialize(updated);
             lastEnabled = updated.Enabled;
             fields.Enabled.IsChecked = updated.Enabled;
+            newFromExchange = false;
+            savedFields = ReadFields();
+            savedBody = body.Text;
+            savedHeaders = headers.Draft().ToArray();
+            RefreshSave();
             heading.Text = "Редактирование подмены";
             closeButton.Content = "Закрыть";
             saved(updated);

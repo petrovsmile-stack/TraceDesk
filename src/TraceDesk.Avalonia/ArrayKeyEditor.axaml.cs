@@ -14,6 +14,7 @@ public sealed partial class ArrayKeyEditor : Window
     private readonly string right;
     private readonly Func<Dictionary<string, string>, bool> save;
     private readonly Dictionary<string, string> draft;
+    private readonly Dictionary<string, string> initialRules;
     private readonly ObservableCollection<ArrayChoice> arrays = [];
     private readonly DispatcherTimer validateTimer;
     private JsonComparison.ArrayKeyAnalysis? analysis;
@@ -31,6 +32,8 @@ public sealed partial class ArrayKeyEditor : Window
         var locations = data.Locations;
         this.save = save;
         draft = rules == null ? new(StringComparer.Ordinal) : new(rules, StringComparer.Ordinal);
+        initialRules = draft.Where(pair => !string.IsNullOrWhiteSpace(pair.Value))
+            .ToDictionary(pair => pair.Key, pair => Normalize(pair.Value), StringComparer.Ordinal);
         InitializeComponent();
         ScopeLabel.Text = scope;
         validateTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(160) };
@@ -144,7 +147,10 @@ public sealed partial class ArrayKeyEditor : Window
     {
         draft[choice.Path] = (KeyInput.Text ?? "").Trim();
         choice.HasRule = draft[choice.Path].Length > 0;
+        SaveButton.IsEnabled = draft.Any(pair => Normalize(pair.Value) != initialRules.GetValueOrDefault(pair.Key, ""));
     }
+
+    private static string Normalize(string expression) => string.Join(" + ", JsonComparison.KeyFields(expression));
 
     private void UpdateChecks()
     {
@@ -239,6 +245,7 @@ public sealed partial class ArrayKeyEditor : Window
     private void SaveRules(object? sender, RoutedEventArgs e)
     {
         if (Arrays.SelectedItem is ArrayChoice active) StoreKey(active);
+        if (!SaveButton.IsEnabled) return;
         var rules = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (path, expression) in draft)
         {

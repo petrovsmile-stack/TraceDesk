@@ -160,7 +160,8 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException)
             { Message(note, ex.Message, "Error"); return false; }
-        })) return;
+        }, draft: () => string.Join('\n', drafts.Select(item => item.Recorder.Gesture)),
+            watch: refresh => { foreach (var item in drafts) item.Recorder.GestureChanged += refresh; })) return;
         journalConfig = journalConfig with { Shortcuts = next };
         SaveJournalConfiguration();
         ApplyShortcuts();
@@ -188,7 +189,8 @@ public sealed partial class MainWindow
         {
             Content = rows, MaxHeight = 438, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        var attachHandle = EnableJournalColumnDrag(rows, scroll);
+        Action? orderChanged = null;
+        var attachHandle = EnableJournalColumnDrag(rows, scroll, () => orderChanged?.Invoke());
         foreach (var column in Journal.Columns.OrderBy(column => column.DisplayIndex))
         {
             string title = Equals(column.Header, "◷") ? "Длительность" : column.Header?.ToString() ?? "";
@@ -241,7 +243,12 @@ public sealed partial class MainWindow
             }
         };
         var columns = new List<JournalColumn>();
-        if (!await Dialog("Столбцы журнала", pane, "Сохранить", validate: ReadColumns)) return;
+        if (!await Dialog("Столбцы журнала", pane, "Сохранить", validate: ReadColumns, draft: () =>
+            JsonSerializer.Serialize(rows.Children.OfType<Grid>().Select(row =>
+            {
+                var draft = (JournalColumnDraft)row.Tag!;
+                return new { draft.Column.Header, draft.Visible.IsChecked, Width = draft.Width.Text?.Trim() ?? "" };
+            })), watch: refresh => orderChanged = refresh)) return;
         journalConfig = journalConfig with { Columns = columns.ToArray() };
         ApplyColumns();
         SaveJournalConfiguration();
@@ -273,7 +280,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private static Action<Grid, Border> EnableJournalColumnDrag(StackPanel rows, ScrollViewer scroll)
+    private static Action<Grid, Border> EnableJournalColumnDrag(StackPanel rows, ScrollViewer scroll, Action changed)
     {
         Grid? moving = null;
         Grid? target = null;
@@ -324,6 +331,7 @@ public sealed partial class MainWindow
             if (from == to || to < 0 || to >= rows.Children.Count) return;
             rows.Children.RemoveAt(from);
             rows.Children.Insert(to, row);
+            changed();
         }
 
         rows.PointerMoved += (_, e) =>
@@ -382,7 +390,8 @@ public sealed partial class MainWindow
     {
         var editor = new DurationPaletteEditor(journalConfig.Duration);
         JournalDurationPalette.Settings? settings = null;
-        if (!await Dialog("Цвета длительности", editor, "Сохранить", validate: () => (settings = editor.Read()) != null)
+        if (!await Dialog("Цвета длительности", editor, "Сохранить", validate: () => (settings = editor.Read()) != null,
+            draft: editor.Draft)
             || settings == null) return;
         JournalFormat.DurationPalette = new(settings);
         journalConfig = journalConfig with { Duration = settings };
@@ -417,7 +426,8 @@ public sealed partial class MainWindow
             Children = { Field("Шрифт интерфейса", font), Field("Шрифт текста запросов", codeFont), missingFont,
                 Field("Размер шрифта", size), Field("Масштаб интерфейса", scale) }
         };
-        if (!await Dialog("Шрифт и масштаб", panel, "Применить")) return;
+        if (!await Dialog("Шрифт и масштаб", panel, "Применить", draft: () =>
+            (font.SelectedIndex, codeFont.SelectedIndex, size.SelectedIndex, scale.SelectedIndex))) return;
         var appearance = new AppearanceSettings((string)font.SelectedItem!, (string)codeFont.SelectedItem!,
             sizes[size.SelectedIndex], scales[scale.SelectedIndex]);
         journalConfig = journalConfig with { Appearance = appearance };
@@ -450,6 +460,7 @@ public sealed partial class MainWindow
         var megabytes = Number(limits.Megabytes, int.MaxValue);
         var resource = Note(directory);
         string? pendingFolder = null;
+        Action? folderChanged = null;
         var browse = Button("Выбрать папку…", async () =>
         {
             try
@@ -458,6 +469,7 @@ public sealed partial class MainWindow
                 if (result.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
                 pendingFolder = path;
                 resource.Text = path + Environment.NewLine + "Будет использована после перезапуска.";
+                folderChanged?.Invoke();
             }
             catch (Exception ex) { Message(resource, ex.Message, "Error"); }
         });
@@ -481,7 +493,8 @@ public sealed partial class MainWindow
                 return true;
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(resource, ex.Message, "Error"); return false; }
-        })) return;
+        }, draft: () => (port.Value, network.SelectedIndex, timing.SelectedIndex, requests.Value, megabytes.Value, pendingFolder),
+            watch: refresh => folderChanged = refresh)) return;
         session.Timings = (TimingMode)timing.SelectedIndex;
         var networkAddress = network.SelectedIndex > 0 ? (string?)network.SelectedItem : null;
         settings = settings with { Port = (int)port.Value!.Value, Timings = session.Timings, NetworkAddress = networkAddress };

@@ -20,14 +20,17 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
     private readonly Action<string, string> appendLog;
     private bool disposed;
 
-    internal ScriptRuleEditor(Window owner, RuleEngine engine, ScriptRule rule, bool editing, Action<ScriptRule> saved, Action close)
+    internal ScriptRuleEditor(Window owner, RuleEngine engine, ScriptRule rule, bool editing, bool newFromExchange,
+        Action<ScriptRule> saved, Action close)
     {
         this.engine = engine;
         Margin = new Thickness(12, 8, 12, 10);
         RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto");
         RowSpacing = 8;
         var fields = new ToolRuleFields(rule, rule.Pattern, rule.MatchKind, script: true);
-        Add(this, fields.View, 0);
+        var warning = new ToolDisabledWarning(engine, RuleTool.Scripts, _ => fields.Enabled.IsChecked == true);
+        fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
+        Add(this, new StackPanel { Spacing = 6, Children = { fields.View, warning } }, 0);
 
         var request = new ToolTextEditor("Код обработчика запроса", editable: true, "JavaScript", lineNumbers: true) { Text = rule.RequestCode };
         var response = new ToolTextEditor("Код обработчика ответа", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ResponseCode };
@@ -117,11 +120,24 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
 
         string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
         bool lastEnabled = rule.Enabled;
-        void MarkChanged() => Message(status, "Есть несохранённые изменения");
+        var savedDraft = ReadDraft();
+        var save = Button("Сохранить", null, primary: true, icon: "Save");
+        save.Click += (_, _) => Save();
+        void MarkChanged()
+        {
+            save.IsEnabled = newFromExchange || ReadDraft() != savedDraft;
+            Message(status, save.IsEnabled ? "Есть несохранённые изменения" : baseline != null ? "Правило сохранено" : "Новый скрипт");
+        }
         fields.Changed += MarkChanged;
         format.SelectionChanged += (_, _) => { SetFormat(); MarkChanged(); };
+        onRequest.IsCheckedChanged += (_, _) => MarkChanged();
+        onResponse.IsCheckedChanged += (_, _) => MarkChanged();
         foreach (var editor in new[] { request, response, imported }) editor.TextChanged += (_, _) => MarkChanged();
-        Message(status, editing ? "Правило сохранено" : "Новый скрипт");
+        MarkChanged();
+
+        ((string Name, string Url, string Method, string Match, bool Enabled) Rule, bool Proxyman, bool OnRequest, bool OnResponse,
+            string Request, string Response, string Imported) ReadDraft() =>
+            (fields.Draft, IsProxyman(), onRequest.IsChecked == true, onResponse.IsChecked == true, request.Text, response.Text, imported.Text);
 
         ScriptRule ReadRule()
         {
@@ -160,7 +176,13 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
         }
 
-        void Save() => Run(() =>
+        void Save()
+        {
+            if (!save.IsEnabled) return;
+            Run(SaveRule);
+        }
+
+        void SaveRule()
         {
             var updated = ReadRule();
             Validate(updated);
@@ -185,9 +207,12 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             lastEnabled = updated.Enabled;
             baseline = JsonSerializer.Serialize(updated);
             fields.Enabled.IsChecked = updated.Enabled;
+            newFromExchange = false;
+            savedDraft = ReadDraft();
+            save.IsEnabled = false;
             saved(updated);
             Message(status, "Правило сохранено", "SocketOutgoing");
-        });
+        }
         void Preview()
         {
             Run(() =>
@@ -203,7 +228,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             Validate(ReadRule());
             Message(status, "Синтаксис проверен", "SocketOutgoing");
         }), icon: "Check"), Button("Пробный запуск…", Preview, icon: "Play"),
-            Button("Закрыть", close, icon: "Close"), Button("Сохранить", Save, primary: true, icon: "Save")), 3);
+            Button("Закрыть", close, icon: "Close"), save), 3);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (!IsSave(e)) return;

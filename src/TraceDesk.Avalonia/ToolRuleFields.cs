@@ -21,6 +21,8 @@ internal sealed class ToolRuleFields
     internal string MethodValue => (string)method.SelectedItem!;
     internal string MatchKind => MatchModes[mode.SelectedIndex];
     internal event Action? Changed;
+    internal (string Name, string Url, string Method, string Match, bool Enabled) Draft =>
+        (Name, Url, MethodValue, MatchKind, Enabled.IsChecked == true);
 
     internal ToolRuleFields(Rule rule, string expression, string matchKind, bool script)
     {
@@ -67,9 +69,9 @@ internal sealed class ToolRuleFields
         View = script ? Panel(form) : form;
         mode.SelectionChanged += (_, _) => { SetHint(); Changed?.Invoke(); };
         method.SelectionChanged += (_, _) => Changed?.Invoke();
-        name.TextChanged += (_, _) => Changed?.Invoke();
-        url.TextChanged += (_, _) => Changed?.Invoke();
-        Enabled.Click += (_, _) => Changed?.Invoke();
+        name.TextChanging += (_, _) => Changed?.Invoke();
+        url.TextChanging += (_, _) => Changed?.Invoke();
+        Enabled.IsCheckedChanged += (_, _) => Changed?.Invoke();
     }
 
     internal void Apply(Rule rule)
@@ -93,6 +95,9 @@ internal sealed class HeaderEditor : Grid
     private readonly string fieldKind;
     private readonly bool preserveNames;
     private readonly DataGrid table = new() { AutoGenerateColumns = false, SelectionMode = DataGridSelectionMode.Single };
+    private TextBox? editingCell;
+    private Entry? editingRow;
+    private int editingColumn;
     internal event Action? Changed;
 
     internal HeaderEditor(IEnumerable<Header> headers, string fieldKind = "заголовка", bool preserveNames = false)
@@ -114,7 +119,21 @@ internal sealed class HeaderEditor : Grid
             Width = new DataGridLength(2, DataGridLengthUnitType.Star)
         });
         Add(this, table, 0);
-        table.CellEditEnded += (_, _) => Changed?.Invoke();
+        table.PreparingCellForEdit += (_, e) =>
+        {
+            if (e.EditingElement is not TextBox input || e.Row.DataContext is not Entry row) return;
+            editingCell = input;
+            editingRow = row;
+            editingColumn = table.Columns.IndexOf(e.Column);
+            input.TextChanging += CellTextChanged;
+        };
+        table.CellEditEnded += (_, _) =>
+        {
+            if (editingCell != null) editingCell.TextChanging -= CellTextChanged;
+            editingCell = null;
+            editingRow = null;
+            Changed?.Invoke();
+        };
         var remove = Button("Удалить строку", () =>
         {
             if (table.SelectedItem is not Entry row) return;
@@ -135,6 +154,15 @@ internal sealed class HeaderEditor : Grid
             table.BeginEdit();
         }), remove), 1);
     }
+
+    private void CellTextChanged(object? sender, TextChangingEventArgs e) => Changed?.Invoke();
+
+    internal IEnumerable<Header> Draft() => rows.Select(row =>
+    {
+        string name = row == editingRow && editingColumn == 0 ? editingCell?.Text ?? "" : row.Name;
+        string value = row == editingRow && editingColumn == 1 ? editingCell?.Text ?? "" : row.Value;
+        return new Header(preserveNames ? name : name.Trim(), value);
+    }).Where(header => !string.IsNullOrWhiteSpace(header.Name) || !string.IsNullOrWhiteSpace(header.Value));
 
     internal List<Header> Read()
     {

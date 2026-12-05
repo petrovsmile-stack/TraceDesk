@@ -11,7 +11,7 @@
    <DockPanel>
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
      <Button Content="Отмена" Classes="tool" IsCancel="True" Click="Cancel"/>
-     <Button Content="Сохранить" Classes="tool primary" Click="SaveRules"/>
+     <Button x:Name="SaveButton" Content="Сохранить" Classes="tool primary" IsEnabled="False" Click="SaveRules"/>
     </StackPanel>
     <TextBlock x:Name="SaveStatus" Foreground="{DynamicResource Error}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="4,0,10,0"/>
    </DockPanel>

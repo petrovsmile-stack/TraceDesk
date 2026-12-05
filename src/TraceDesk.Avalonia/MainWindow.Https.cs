@@ -55,7 +55,7 @@ public sealed partial class MainWindow
                 error.IsVisible = true;
                 return false;
             }
-        });
+        }, draft: () => editor.Text);
     }
 
     private ContextMenu CreateHttpsHostMenu(string host)

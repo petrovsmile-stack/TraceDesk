@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
@@ -229,7 +230,8 @@ public sealed partial class MainWindow
         input.AcceptsReturn = true;
         input.MinWidth = 390;
         input.MinHeight = 90;
-        if (await Dialog($"Комментарий · #{row.Id}", input, "Сохранить")) AnnotateEntry(row, row.Pinned, input.Text ?? "", row.Color);
+        if (await Dialog($"Комментарий · #{row.Id}", input, "Сохранить", draft: () => input.Text ?? ""))
+            AnnotateEntry(row, row.Pinned, input.Text ?? "", row.Color);
     }
 
     private async void JournalShortcuts(object? sender, KeyEventArgs e)
@@ -280,7 +282,8 @@ public sealed partial class MainWindow
             Field($"Только этот хост · {row.Host}", local), Field("Все хосты", global),
             Note("Алиас хоста имеет приоритет. Пустое поле удаляет алиас.")
         }};
-        if (!await Dialog("Алиас метода", panel, "Сохранить")) return;
+        if (!await Dialog("Алиас метода", panel, "Сохранить", draft: () => (local.Text?.Trim() ?? "", global.Text?.Trim() ?? "")))
+            return;
         SetAlias(journalConfig.LocalAliases, row.EndpointKey, local.Text);
         SetAlias(journalConfig.GlobalAliases, route, global.Text);
         SaveJournalConfiguration();
@@ -309,10 +312,17 @@ public sealed partial class MainWindow
                 return true;
             }
             catch (ArgumentException ex) { Message(status, ex.Message, "Error"); return false; }
+        }, draft: () => (AliasDraft(global), AliasDraft(local)), watch: refresh =>
+        {
+            global.Changed += refresh;
+            local.Changed += refresh;
         })) return;
         journalConfig = journalConfig with { GlobalAliases = all!, LocalAliases = origin! };
         SaveJournalConfiguration();
         RefreshAliases();
+
+        static string AliasDraft(HeaderEditor editor) => JsonSerializer.Serialize(editor.Draft()
+            .Where(row => !string.IsNullOrWhiteSpace(row.Value)).Select(row => new Header(row.Name, row.Value.Trim())));
     }
 
     private async void EditAliasRules(object? sender, RoutedEventArgs e)
@@ -324,6 +334,33 @@ public sealed partial class MainWindow
             ("Путь", nameof(AliasRule.Path)), ("Шаблон имени", nameof(AliasRule.Template)) })
             table.Columns.Add(new DataGridTextColumn { Header = title, Binding = new Binding(property) { Mode = BindingMode.TwoWay },
                 Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+        (AliasRule Rule, int Column, Control Element)? editing = null;
+        table.PreparingCellForEdit += (_, e) =>
+        {
+            if (e.Row.DataContext is AliasRule rule) editing = (rule, table.Columns.IndexOf(e.Column), e.EditingElement);
+        };
+        Action? editEnded = null;
+        table.CellEditEnded += (_, _) => { editing = null; editEnded?.Invoke(); };
+
+        string Draft() => JsonSerializer.Serialize(rules.Select(rule =>
+        {
+            var value = rule.Copy();
+            if (editing is { } cell && cell.Rule == rule)
+            {
+                if (cell.Element is CheckBox check) value.Enabled = check.IsChecked == true;
+                if (cell.Element is TextBox input)
+                {
+                    switch (cell.Column)
+                    {
+                        case 1: value.Host = input.Text ?? ""; break;
+                        case 2: value.Method = input.Text ?? ""; break;
+                        case 3: value.Path = input.Text ?? ""; break;
+                        case 4: value.Template = input.Text ?? ""; break;
+                    }
+                }
+            }
+            return value;
+        }));
         void Move(int offset)
         {
             table.CommitEdit();
@@ -346,7 +383,7 @@ public sealed partial class MainWindow
             if (rules.All(rule => new[] { rule.Host, rule.Method, rule.Path, rule.Template }.All(value => !string.IsNullOrWhiteSpace(value)))) return true;
             Message(status, "Заполните все поля правила.", "Error");
             return false;
-        })) return;
+        }, draft: Draft, watch: refresh => editEnded = refresh)) return;
         journalConfig = journalConfig with { AliasRules = rules.ToArray() };
         SaveJournalConfiguration();
         RefreshAliases();

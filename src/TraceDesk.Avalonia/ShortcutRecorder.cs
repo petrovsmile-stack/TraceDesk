@@ -10,6 +10,7 @@ internal sealed class ShortcutRecorder : Button
 {
     private bool recording;
     internal string Gesture { get; private set; } = "";
+    internal event Action? GestureChanged;
     protected override Type StyleKeyOverride => typeof(Button);
 
     internal ShortcutRecorder(string label, string gesture)
@@ -32,8 +33,10 @@ internal sealed class ShortcutRecorder : Button
     internal void SetGesture(string value)
     {
         recording = false;
+        bool changed = Gesture != value;
         Gesture = value;
         Content = value;
+        if (changed) GestureChanged?.Invoke();
     }
 
     private void Record(object? sender, KeyEventArgs e)

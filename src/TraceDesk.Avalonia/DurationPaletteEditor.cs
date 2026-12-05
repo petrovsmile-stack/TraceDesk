@@ -29,6 +29,13 @@ internal sealed class DurationPaletteEditor : StackPanel
     private readonly List<(TextBox Limit, TextBox Hex)> fields = [];
     private readonly JournalFormat format = new();
 
+    internal string Draft() => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        Intervals = fields.Select(field => new { Limit = field.Limit.Text?.Trim(), Color = field.Hex.Text?.Trim().ToUpperInvariant() }),
+        Overflow = overflow.Text?.Trim().ToUpperInvariant(),
+        Timeout = timeout.Text?.Trim().ToUpperInvariant()
+    });
+
     public DurationPaletteEditor(JournalDurationPalette.Settings settings)
     {
         Width = 400;

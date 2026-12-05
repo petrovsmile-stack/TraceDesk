@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -745,7 +746,8 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
-    private Task<bool> Dialog(string title, Control content, string? action = null, Window? owner = null, Func<bool>? validate = null)
+    private Task<bool> Dialog(string title, Control content, string? action = null, Window? owner = null,
+        Func<bool>? validate = null, Func<object?>? draft = null, Action<Action>? watch = null)
     {
         var close = new Button { Content = action == null ? "Закрыть" : "Отмена", Classes = { "tool" }, IsCancel = true };
         var buttons = new StackPanel
@@ -764,7 +766,19 @@ public sealed partial class MainWindow : Window
         if (action != null)
         {
             var confirm = new Button { Content = action, Classes = { "tool", "primary" }, IsDefault = true };
-            confirm.Click += (_, _) => { if (validate?.Invoke() != false) dialog.Close(true); };
+            if (draft != null)
+            {
+                var initial = draft();
+                void Refresh() => confirm.IsEnabled = !Equals(draft(), initial);
+                content.AddHandler(TextBox.TextChangingEvent, (_, _) => Refresh(), handledEventsToo: true);
+                content.AddHandler(SelectingItemsControl.SelectionChangedEvent, (_, _) => Refresh(), handledEventsToo: true);
+                content.AddHandler(ToggleButton.IsCheckedChangedEvent, (_, _) => Refresh(), handledEventsToo: true);
+                content.AddHandler(NumericUpDown.ValueChangedEvent, (_, _) => Refresh(), handledEventsToo: true);
+                content.AddHandler(Button.ClickEvent, (_, _) => Refresh(), handledEventsToo: true);
+                watch?.Invoke(Refresh);
+                Refresh();
+            }
+            confirm.Click += (_, _) => { if (confirm.IsEnabled && validate?.Invoke() != false) dialog.Close(true); };
             buttons.Children.Add(confirm);
         }
         return dialog.ShowDialog<bool>(owner ?? this);

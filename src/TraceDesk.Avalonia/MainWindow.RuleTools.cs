@@ -129,7 +129,7 @@ public sealed partial class MainWindow
                 return true;
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); return false; }
-        });
+        }, draft: () => input.Text);
     }
 
     private void EditSelectedMap(object? sender, RoutedEventArgs e)
@@ -206,7 +206,7 @@ public sealed partial class MainWindow
         string key = editing || entry == null ? "script:" + rule.Id : "script:exchange:" + entry.Id;
         if (ActivateWorkspace(key)) return;
         ScriptRuleEditor editor = null!;
-        editor = new ScriptRuleEditor(this, engine, rule, editing, saved =>
+        editor = new ScriptRuleEditor(this, engine, rule, editing, !editing && entry != null, saved =>
         {
             ChangeWorkspaceKey(editor, "script:" + saved.Id);
             RenameWorkspace(editor, "Скрипт · " + saved.Name);
@@ -235,12 +235,14 @@ public sealed partial class MainWindow
         string[] stageNames = ["Запрос", "Ответ", "Оба"];
         var stage = Choices(stageNames, stageNames[Math.Max(0, Array.IndexOf(stages, rule.Stage))], "Этап паузы");
         var enabled = new CheckBox { Content = "Правило включено", IsChecked = rule.Enabled };
+        var warning = new ToolDisabledWarning(engine, RuleTool.Breakpoints, _ => enabled.IsChecked == true);
+        enabled.IsCheckedChanged += (_, _) => warning.Refresh();
         var status = Note();
         var form = new StackPanel
         {
             Width = 530, Spacing = 6, Children =
             {
-                Field("Название правила", name), enabled, Field("Метод", method),
+                Field("Название правила", name), enabled, warning, Field("Метод", method),
                 rule.Pattern == null ? Field("Хост", host) : Field($"Выражение URL ({rule.MatchKind})", pattern),
                 new StackPanel { IsVisible = rule.Pattern == null, Children = { Field("Путь", path) } },
                 Field("Этап паузы", stage), status
@@ -268,7 +270,10 @@ public sealed partial class MainWindow
                 return true;
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); return false; }
-        });
+        }, draft: current != null || entry == null ? ReadDraft : null);
+
+        object ReadDraft() => (name.Text?.Trim(), method.SelectedItem, stage.SelectedIndex, enabled.IsChecked,
+            rule.Pattern == null ? host.Text?.Trim() : pattern.Text?.Trim(), path.Text?.Trim());
     }
 
     private void RefreshPauses()

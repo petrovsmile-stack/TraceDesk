@@ -27,7 +27,7 @@ internal static class ToolEditorUi
     internal static readonly string[] MatchLabels = ["Точный URL", "Маска", "Регулярное выражение"];
     internal static readonly string[] Methods = ["ANY", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT"];
 
-    internal static Button Button(string label, Action click, bool primary = false, string? icon = null)
+    internal static Button Button(string label, Action? click, bool primary = false, string? icon = null)
     {
         var button = new Button { Content = label, Classes = { "tool" } };
         if (icon != null)
@@ -36,7 +36,7 @@ internal static class ToolEditorUi
             AutomationProperties.SetName(button, label);
         }
         if (primary) button.Classes.Add("primary");
-        button.Click += (_, _) => click();
+        if (click != null) button.Click += (_, _) => click();
         return button;
     }
 

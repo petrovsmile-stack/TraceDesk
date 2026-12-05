@@ -222,7 +222,9 @@ public sealed partial class MainWindow
             Panel(new StackPanel { Spacing = 5, Children = { includeEnabled, include } }),
             Panel(new StackPanel { Spacing = 5, Children = { excludeEnabled, exclude } })
         }};
-        if (!await Dialog("Хосты для журнала", panel, "Сохранить")) return;
+        if (!await Dialog("Хосты для журнала", panel, "Сохранить", draft: () =>
+            (string.Join('\n', Read(include)), string.Join('\n', Read(exclude)), includeEnabled.IsChecked, excludeEnabled.IsChecked)))
+            return;
         static string[] Read(TextBox input) => (input.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries |
             StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         journalConfig = journalConfig with

@@ -41,17 +41,12 @@ internal sealed class ToolRuleList : Grid
             RuleTool.Maps => "Включить локальную подмену",
             _ => "Выполнять скрипты"
         };
-        toolSwitch.Click += (_, _) => Save(set =>
+        toolSwitch.Click += (_, _) => Save(set => SetToolEnabled(set, kind, toolSwitch.IsChecked == true));
+        Add(this, new StackPanel
         {
-            bool enabled = toolSwitch.IsChecked == true;
-            switch (kind)
-            {
-                case RuleTool.Breakpoints: set.BreakpointsEnabled = enabled; break;
-                case RuleTool.Maps: set.MapsEnabled = enabled; break;
-                case RuleTool.Scripts: set.ScriptsEnabled = enabled; break;
-            }
-        });
-        Add(this, toolSwitch, 0);
+            Spacing = 4,
+            Children = { toolSwitch, new ToolDisabledWarning(engine, kind, set => Rules(set, kind).Any(rule => rule.Enabled)) }
+        }, 0);
 
         var editButton = Button("Изменить", () => { if (table.SelectedItem is Rule rule) edit(rule); }, icon: "Edit");
         var toggleButton = Button("Вкл. / выкл.", () => { if (table.SelectedItem is Rule rule) SetEnabled(rule, !rule.Enabled); }, icon: "Check");
@@ -118,6 +113,16 @@ internal sealed class ToolRuleList : Grid
     {
         RuleTool.Breakpoints => set.BreakpointsEnabled, RuleTool.Maps => set.MapsEnabled, _ => set.ScriptsEnabled
     };
+
+    internal static void SetToolEnabled(RuleSet set, RuleTool kind, bool enabled)
+    {
+        switch (kind)
+        {
+            case RuleTool.Breakpoints: set.BreakpointsEnabled = enabled; break;
+            case RuleTool.Maps: set.MapsEnabled = enabled; break;
+            case RuleTool.Scripts: set.ScriptsEnabled = enabled; break;
+        }
+    }
 
     internal static IEnumerable<Rule> Rules(RuleSet set, RuleTool kind) => kind switch
     {

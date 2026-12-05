@@ -34,6 +34,7 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    CheckRuleEditors(owner);
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
     var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
     var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
@@ -295,6 +296,12 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Загрузить сохранённый набор").SelectedItem = "API";
     Check(Chip(dialog, "HTTPS").IsChecked == true && Chip(dialog, "4xx").IsChecked == true && Chip(dialog, "5xx").IsChecked == true &&
         Chip(dialog, "WS").IsChecked == false, "quick filter chips survive saving and loading a preset");
+    var update = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Обновить набор"));
+    Check(!update.IsEnabled, "unchanged filter preset cannot be updated");
+    Chip(dialog, "5xx").IsChecked = false;
+    Check(update.IsEnabled, "changing filter conditions enables the preset update");
+    Chip(dialog, "5xx").IsChecked = true;
+    Check(!update.IsEnabled, "restoring filter conditions disables the preset update");
     Press(dialog, "Применить к журналу");
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
     Check(journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Url.StartsWith("https://filter-preview.test/") && e.Response.Status is 404 or 503),
@@ -936,6 +943,94 @@ static void CheckDurationEditor(MainWindow owner)
     (dialog, editor) = Open();
     Check(editor.Read()!.Intervals[0].BelowMs == 75, "cancel preserves saved duration settings");
     Press(dialog, "Отмена");
+}
+
+static void CheckRuleEditors(MainWindow owner)
+{
+    const string url = "https://example.test/items";
+    var engine = Field<TraceSession>(owner, "session").Rules;
+    var initial = engine.Read();
+    var map = new MapRule { Name = "Items", Pattern = url, Enabled = false, Headers = [new("X-Example", "original")] };
+    engine.SaveMap(map, "original"u8.ToArray());
+    var script = new ScriptRule { Name = "Items", Pattern = url, Enabled = false, Format = ScriptRule.ProxymanFormat };
+    var breakpoint = new BreakpointRule { Name = "Items", Pattern = url, Enabled = false };
+    var set = engine.Read();
+    set.Scripts.Add(script);
+    set.Breakpoints.Add(breakpoint);
+    foreach (var tool in Enum.GetValues<RuleTool>()) ToolRuleList.SetToolEnabled(set, tool, false);
+    engine.Save(set);
+
+    static Button FindButton(Control control, string label) => control.GetVisualDescendants().OfType<Button>()
+        .Single(button => Equals(button.Content, label) || AutomationProperties.GetName(button) == label);
+    static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    static CheckBox EnabledRule(Control control) => control.GetVisualDescendants().OfType<CheckBox>()
+        .Single(check => Equals(check.Content, "Правило включено"));
+
+    Call(owner, "OpenMapEditor", map, null);
+    var mapEditor = Field<Control>(owner, "activeWorkspace");
+    var mapSave = FindButton(mapEditor, "Сохранить");
+    Wait(() => mapEditor.GetVisualDescendants().OfType<ToolTextEditor>().Any());
+    var body = mapEditor.GetVisualDescendants().OfType<ToolTextEditor>().Single();
+    Check(!mapSave.IsEnabled, "unchanged map cannot be saved");
+    body.Text = "changed";
+    Check(mapSave.IsEnabled, "changing a map body enables save");
+    body.Text = "original";
+    Check(!mapSave.IsEnabled, "restoring a map body disables save again");
+    mapEditor.GetVisualDescendants().OfType<TabControl>().Single().SelectedIndex = 1;
+    Wait(() => mapEditor.GetVisualDescendants().OfType<DataGrid>().Any());
+    var headers = mapEditor.GetVisualDescendants().OfType<DataGrid>().Single();
+    Wait(() => headers.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.IsEffectivelyVisible));
+    headers.SelectedIndex = 0;
+    headers.CurrentColumn = headers.Columns[1];
+    headers.Focus();
+    Check(headers.BeginEdit(), "map header cell enters edit mode");
+    Wait(() => headers.GetVisualDescendants().OfType<TextBox>().Any());
+    var value = headers.GetVisualDescendants().OfType<TextBox>().Single();
+    value.Text = "changed";
+    Check(mapSave.IsEnabled, "typing in a map header enables save before leaving its cell");
+    headers.CancelEdit();
+    Check(!mapSave.IsEnabled, "cancelling the header edit disables save");
+    EnabledRule(mapEditor).IsChecked = true;
+    var mapWarning = FindButton(mapEditor, "Включить инструмент");
+    Check(mapWarning.IsEffectivelyVisible && !engine.Read().MapsEnabled, "enabling a map rule warns about the disabled tool");
+    Press(mapWarning);
+    Check(!mapWarning.IsEffectivelyVisible && engine.Read().MapsEnabled && !engine.Read().Maps.Single().Enabled,
+        "warning action enables the map tool without saving the draft");
+    Press(mapSave);
+    Check(!mapSave.IsEnabled && engine.Read().Maps.Single().Enabled, "saving a map resets the draft");
+    Call(owner, "CloseWorkspace", mapEditor);
+
+    Call(owner, "OpenScriptEditor", script, null);
+    var scriptEditor = Field<Control>(owner, "activeWorkspace");
+    var scriptSave = FindButton(scriptEditor, "Сохранить");
+    var runOnRequest = scriptEditor.GetVisualDescendants().OfType<CheckBox>().Single(check => Equals(check.Content, "Запрос"));
+    Check(!scriptSave.IsEnabled, "unchanged script cannot be saved");
+    runOnRequest.IsChecked = false;
+    Check(scriptSave.IsEnabled, "changing a script handler toggle enables save");
+    runOnRequest.IsChecked = true;
+    Check(!scriptSave.IsEnabled, "restoring a script handler toggle disables save");
+    Call(owner, "CloseWorkspace", scriptEditor);
+
+    Call(owner, "EditBreakpoint", breakpoint, null);
+    var dialog = owner.OwnedWindows.Single(window => window.Title == "Брейкпоинт");
+    var breakpointSave = FindButton(dialog, "Сохранить");
+    Check(!breakpointSave.IsEnabled, "unchanged breakpoint cannot be saved");
+    EnabledRule(dialog).IsChecked = true;
+    Check(breakpointSave.IsEnabled && FindButton(dialog, "Включить инструмент").IsEffectivelyVisible,
+        "enabling a breakpoint rule shows the warning and enables save");
+    Press(breakpointSave);
+    Wait(() => !dialog.IsVisible);
+
+    Call(owner, "OpenScripts", null, new RoutedEventArgs());
+    var scripts = Field<Control>(owner, "activeWorkspace");
+    Press(FindButton(scripts, "Вкл. / выкл."));
+    var scriptWarning = FindButton(scripts, "Включить инструмент");
+    Wait(() => scriptWarning.IsEffectivelyVisible);
+    Check(engine.Read().Scripts.Single().Enabled && !engine.Read().ScriptsEnabled, "enabling a rule from the list shows the warning");
+    Press(scriptWarning);
+    Check(!scriptWarning.IsEffectivelyVisible && engine.Read().ScriptsEnabled, "warning action enables the tool from its rule list");
+    Call(owner, "CloseWorkspace", scripts);
+    engine.Save(initial);
 }
 
 static T Field<T>(object target, string name) =>

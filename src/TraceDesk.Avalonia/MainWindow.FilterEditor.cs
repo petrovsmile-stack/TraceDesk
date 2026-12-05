@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using System.Text.Json;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
@@ -52,6 +53,7 @@ public sealed partial class MainWindow
         ToolTip.SetTip(check, "Посчитать совпадения с учётом поиска по URL и выбора хостов и приложений.");
         CancellationTokenSource? counting = null;
         bool loading = false;
+        Action? refreshPreset = null;
         JournalFilterSet Read() => new(method.SelectedIndex, 0, cards.Select(card => card.Read())
             .Select(g => g with { Conditions = g.Conditions.Where(c => !string.IsNullOrWhiteSpace(c.Value) || c.Name.Length > 0).ToArray() })
             .Where(g => g.Conditions.Length > 0 || g.Name.Length > 0).ToArray(),
@@ -76,6 +78,7 @@ public sealed partial class MainWindow
             }
             expression.Text = parts.Count == 0 ? "Любой метод, протокол и статус." : string.Join(" И ", parts);
             ToolTip.SetTip(expression, expression.Text);
+            refreshPreset?.Invoke();
         }
         check.Click += async (_, _) =>
         {
@@ -147,7 +150,6 @@ public sealed partial class MainWindow
         }
         method.SelectionChanged += (_, _) => Changed();
         foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsCheckedChanged += (_, _) => Changed();
-        var presets = FilterPresets(window, Read, Load, out var clearPreset);
         var basic = new WrapPanel
         {
             ItemSpacing = 16, LineSpacing = 8, Children =
@@ -157,6 +159,8 @@ public sealed partial class MainWindow
                 Field("Статус ответа", Row(statuses.Values.ToArray()))
             }
         };
+        var presets = FilterPresets(window, Read, Load, out var clearPreset, out var refreshSavedPreset);
+        refreshPreset = refreshSavedPreset;
         var body = new StackPanel { Spacing = 10, Children =
         {
             basic, FilterHeading("Условия"), groups,
@@ -256,7 +260,8 @@ public sealed partial class MainWindow
         }
     }
 
-    private Expander FilterPresets(Window window, Func<JournalFilterSet> read, Action<JournalFilterSet> load, out Action clearSelection)
+    private Expander FilterPresets(Window window, Func<JournalFilterSet> read, Action<JournalFilterSet> load,
+        out Action clearSelection, out Action refreshDraft)
     {
         var sets = new Dictionary<string, JournalFilterSet>(journalConfig.FilterSets, StringComparer.OrdinalIgnoreCase);
         var names = new ComboBox { PlaceholderText = "Выберите набор", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -264,7 +269,11 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(names, "Загрузить сохранённый набор");
         var note = Note("Выбор набора заполняет форму. Для изменения журнала нажмите «Применить к журналу».");
         var expander = new Expander { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var update = Button("Обновить набор", null);
         bool refreshing = false;
+        string? savedDraft = null;
+        void RefreshDraft() => update.IsEnabled = names.SelectedItem is string && savedDraft != JsonSerializer.Serialize(read());
+        refreshDraft = RefreshDraft;
         void Refresh(string? selected)
         {
             refreshing = true;
@@ -279,6 +288,7 @@ public sealed partial class MainWindow
             journalConfig = journalConfig with { FilterSets = new(sets, StringComparer.OrdinalIgnoreCase) };
             SaveJournalConfiguration();
             Refresh(selected);
+            RefreshDraft();
             note.Text = message;
         }
         async Task NameSet(bool rename)
@@ -296,21 +306,27 @@ public sealed partial class MainWindow
                 Message(error, key.Length == 0 ? "Введите название." : "Набор с таким названием уже есть.", "Error");
                 return false;
             }
-            if (!await Dialog(rename ? "Переименовать набор" : "Сохранить новый набор", form, "Сохранить", window, Valid)) return;
+            if (!await Dialog(rename ? "Переименовать набор" : "Сохранить новый набор", form, "Сохранить", window, Valid,
+                draft: () => input.Text?.Trim() ?? "")) return;
             string name = input.Text!.Trim();
             var value = rename ? sets[old!] : read();
             if (rename) sets.Remove(old!);
             sets[name] = value;
+            if (!rename) savedDraft = JsonSerializer.Serialize(value);
             Save(name, $"Набор «{name}» сохранён.");
         }
         var create = new Button { Content = "Сохранить как новый набор…", Classes = { "tool" } };
         create.Click += async (_, _) => await NameSet(false);
-        var update = Button("Обновить набор", () =>
+        update.Click += (_, _) =>
         {
             if (names.SelectedItem is not string key) return;
-            sets[key] = read();
+            var value = read();
+            string draft = JsonSerializer.Serialize(value);
+            if (draft == savedDraft) return;
+            sets[key] = value;
+            savedDraft = draft;
             Save(key, $"Условия набора «{key}» обновлены.");
-        });
+        };
         var rename = new Button { Content = "Переименовать…", Classes = { "tool" } };
         rename.Click += async (_, _) => await NameSet(true);
         var remove = new Button { Content = "Удалить…", Classes = { "tool" } };
@@ -328,10 +344,13 @@ public sealed partial class MainWindow
             if (!refreshing && names.SelectedItem is string key)
             {
                 load(sets[key]);
+                savedDraft = JsonSerializer.Serialize(read());
                 note.Text = $"Условия из набора «{key}» загружены в форму.";
             }
+            RefreshDraft();
         };
         Refresh(null);
+        RefreshDraft();
         expander.Content = new StackPanel { Spacing = 6, Children = { names, manage, create, note } };
         return expander;
     }
