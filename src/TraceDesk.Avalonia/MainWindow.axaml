@@ -75,10 +75,6 @@
           <MenuItem Header="О программе…" local:IconGlyph.MenuIcon="Help" Click="ShowAbout" />
         </MenuItem>
       </Menu>
-      <Button Grid.Column="2" Classes="tool command" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
-              Click="ShowFullHelp" ToolTip.Tip="Справка TraceDesk" AutomationProperties.Name="Справка TraceDesk">
-        <local:IconGlyph Kind="Help" />
-      </Button>
       <StackPanel Grid.Column="3" x:Name="CaptionButtons" IsVisible="False" Orientation="Horizontal">
         <Button Classes="captionAction" Click="MinimizeWindow" ToolTip.Tip="Свернуть окно" AutomationProperties.Name="Свернуть окно">
           <local:IconGlyph Kind="Minimize" Width="13" Height="13" />
@@ -332,7 +328,7 @@
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="TLS" IsVisible="False" Binding="{ReflectionBinding Encrypted, Converter={StaticResource JournalFormat}, ConverterParameter=Tls}"
+                <DataGridTextColumn Header="TLS" IsVisible="False" Binding="{ReflectionBinding Encrypted, Mode=OneWay, Converter={StaticResource JournalFormat}, ConverterParameter=Tls}"
                                     SortMemberPath="Encrypted" Width="66" />
                 <DataGridTextColumn Header="Приложение" IsVisible="False" Binding="{ReflectionBinding ClientApplication}" Width="140" />
                 <DataGridTextColumn Header="Примечание" IsVisible="False" Binding="{ReflectionBinding Note}" Width="160" />

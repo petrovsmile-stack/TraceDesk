@@ -3,6 +3,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -120,6 +121,7 @@ try
         Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
     }
     CheckAppearanceMenu(owner);
+    CheckNativeCaptionMenu(owner);
     CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
     var statusLabel = owner.FindControl<TextBlock>("CaptureState")!;
@@ -292,7 +294,8 @@ static void CheckJournalFilterEditor(MainWindow owner)
     static void Press(Window window, string label)
     {
         Button? button = null;
-        Wait(() => (button = window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => Equals(b.Content, label)))?.IsEffectivelyVisible == true);
+        Wait(() => (button = window.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b => Equals(b.Content, label) || AutomationProperties.GetName(b) == label))?.IsEffectivelyVisible == true);
         button!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
     static TextBox[] Values(Window w) => w.GetVisualDescendants().OfType<TextBox>().Where(b => AutomationProperties.GetName(b) == "Значение условия").ToArray();
@@ -306,20 +309,60 @@ static void CheckJournalFilterEditor(MainWindow owner)
         new Packet { Status = s.Item3 }, DateTimeOffset.Now, 1)).ToArray());
     Call(owner, "RefreshJournal");
     var dialog = Open();
+    var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса");
+    var quickChips = new[] { "HTTP", "HTTPS", "WS", "1xx", "2xx", "3xx", "4xx", "5xx" }.Select(label => Chip(dialog, label)).ToArray();
+    Wait(() => method.Bounds.Height > 0 && quickChips.All(chip => chip.Bounds.Height > 0));
+    Check(quickChips.All(chip => chip.Bounds.Height == method.Bounds.Height &&
+        chip.TranslatePoint(default, dialog)!.Value.Y == method.TranslatePoint(default, dialog)!.Value.Y),
+        "protocol and status chips align with the request method");
+
+    var labels = Chip(dialog, "Метки условий");
+    var conditionLabel = dialog.GetVisualDescendants().OfType<TextBox>()
+        .Single(b => AutomationProperties.GetName(b) == "Метка условия в журнале");
+    Check(!conditionLabel.IsEffectivelyVisible, "condition labels start hidden");
+    labels.IsChecked = true;
+    Check(conditionLabel.IsEffectivelyVisible && HasText(dialog, "Метки вкл"), "the eye shows the optional label column");
+    labels.IsChecked = false;
+    Check(!conditionLabel.IsEffectivelyVisible && HasText(dialog, "Метки выкл"), "the eye hides the optional label column");
+
     Values(dialog).Single().Text = "/alpha";
     Press(dialog, "Добавить условие");
     Values(dialog)[1].Text = "/beta";
+    var titleEditor = dialog.GetVisualDescendants().OfType<TextBox>()
+        .Single(b => AutomationProperties.GetName(b) == "Название группы");
+    Check(!titleEditor.IsEffectivelyVisible, "the group name is plain text outside editing");
+    Press(dialog, "Изменить название группы");
+    Wait(() => titleEditor.IsEffectivelyVisible && titleEditor.IsFocused);
+    titleEditor.Text = "Заявки";
+    dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    dialog.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    Check(!titleEditor.IsEffectivelyVisible && HasText(dialog, "Заявки") && dialog.IsVisible,
+        "Enter saves the group name inline without applying the filter");
+    Press(dialog, "Изменить название группы");
+    titleEditor.Text = "Отменённое имя";
+    dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    dialog.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Check(!titleEditor.IsEffectivelyVisible && HasText(dialog, "Заявки") && dialog.IsVisible,
+        "Escape cancels editing the group name without closing the filter editor");
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса").SelectedItem = "POST";
     Press(dialog, "Добавить группу условий");
     Values(dialog)[2].Text = "filter-preview.test";
+    if (Environment.GetEnvironmentVariable("TRACEDESK_FILTER_PREVIEW") is { } previewPath)
+    {
+        var previewApp = (App)Application.Current!;
+        previewApp.ApplyTheme("Signal");
+        using var rendered = dialog.CaptureRenderedFrame()!;
+        using var imageFile = File.Create(previewPath);
+        rendered.Save(imageFile);
+    }
     Wait(() => HasText(dialog, "POST И (URL содержит «/alpha» ИЛИ URL содержит «/beta») И URL содержит «filter-preview.test»"));
     Chip(dialog, "4xx").IsChecked = true;
     Chip(dialog, "5xx").IsChecked = true;
     Chip(dialog, "WS").IsChecked = true;
     Wait(() => HasText(dialog, "Совпадений: 2 из"));
-    Chip(dialog, "HTTPS").IsChecked = true;
     Check(dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("filterApplyCount")).Text == "2",
         "the live preview updates the apply count without pressing Check");
+    Chip(dialog, "HTTPS").IsChecked = true;
     Press(dialog, "Проверить");
     Wait(() => HasText(dialog, "Совпадений: 4 из"));
     Chip(dialog, "WS").IsChecked = false;
@@ -351,6 +394,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true).IsExpanded = true;
     Wait(() => dialog.GetVisualDescendants().OfType<ComboBox>().Any(b => AutomationProperties.GetName(b) == "Загрузить сохранённый набор" && b.IsEffectivelyVisible));
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Загрузить сохранённый набор").SelectedItem = "API";
+    Check(HasText(dialog, "Заявки"), "the preset restores the group name as a heading");
     Check(Chip(dialog, "HTTPS").IsChecked == true && Chip(dialog, "4xx").IsChecked == true && Chip(dialog, "5xx").IsChecked == true &&
         Chip(dialog, "WS").IsChecked == false, "quick filter chips survive saving and loading a preset");
     var update = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Обновить набор"));
@@ -472,7 +516,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     clearSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => RowCount() == before);
     Check(string.IsNullOrEmpty(search.Text), "the URL clear action clears the search");
-
     var searchable = journal.ItemsSource.Cast<Exchange>().ToArray();
     search.Text = "4xx";
     Wait(() => RowCount() == searchable.Count(e => e.StatusClass == 4) &&
@@ -495,6 +538,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => HasText(dialog, $"Совпадений: {samples.Length} из"));
     Press(dialog, "Отмена");
     Check(RowCount() == before, "switching groups to OR changes only the preview until applied");
+
     dialog = Open();
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Поле")
         .SelectedItem = "Тело ответа";
@@ -683,6 +727,47 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Check(prefs.RootElement.GetProperty("Port").GetInt32() == 18222, "proxy port persists");
     Apply(0);
     Check(session.Rules.Read().Maps.Single().FilePath == map.FilePath, "repeat import reuses existing records and body");
+}
+
+static void CheckNativeCaptionMenu(MainWindow owner)
+{
+    var windowMenu = owner.FindControl<Menu>("CaptionMenu")!;
+    if (OperatingSystem.IsWindows())
+        Check(windowMenu.IsVisible && NativeMenu.GetMenu(owner) == null, "Windows keeps its menu in the window");
+
+    var nativeMenu = NativeMenu.GetMenu(owner) ?? owner.CreateNativeCaptionMenu();
+    var groups = nativeMenu.Items.OfType<NativeMenuItem>().ToArray();
+    Check(groups.Select(item => item.Header).SequenceEqual(["Файл", "Вид", "Инструменты", "Настройки", "Справка"]),
+        "macOS native menu contains all caption menu groups without access key markers");
+    var view = groups.Single(item => item.Header == "Вид").Menu!;
+    var settings = groups.Single(item => item.Header == "Настройки").Menu!;
+    NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);
+    Check(Find(view, "Тема оформления").Menu!.Items.OfType<NativeMenuItem>().Select(item => item.Header)
+        .SequenceEqual(App.Themes.Select(theme => theme.Label)), "macOS native menu includes the theme submenu");
+    Check(settings.Items.OfType<NativeMenuItemSeparator>().Count() == 2, "macOS native menu preserves separators");
+
+    var wrap = Find(settings, "Перенос строк");
+    bool wrapWasChecked = wrap.IsChecked;
+    wrap.Command!.Execute(null);
+    Check(wrap.ToggleType == NativeMenuItemToggleType.CheckBox && wrap.IsChecked != wrapWasChecked &&
+        wrap.IsChecked == owner.FindControl<MenuItem>("WrapMenu")!.IsChecked,
+        "macOS native menu invokes the existing toggle and synchronizes its checkmark");
+    wrap.Command.Execute(null);
+
+    var layout = owner.FindControl<MenuItem>("LayoutMenu")!;
+    string layoutLabel = (string)layout.Header!;
+    var nativeLayout = Find(view, layoutLabel);
+    nativeLayout.Command!.Execute(null);
+    Check(nativeLayout.Header != layoutLabel && Equals(nativeLayout.Header, layout.Header),
+        "macOS native menu updates the inspector position label after changing the layout");
+    nativeLayout.Command.Execute(null);
+
+    var mcp = Find(settings, "Доступ MCP…");
+    var mcpSource = owner.FindControl<MenuItem>("McpAccessMenu")!;
+    Check(!mcp.Command!.CanExecute(null) && !mcp.IsEnabled, "macOS native menu disables unavailable actions");
+    mcpSource.IsEnabled = true;
+    Check(mcp.Command.CanExecute(null) && mcp.IsEnabled, "macOS native menu enables actions as they become available");
+    mcpSource.IsEnabled = false;
 }
 
 static void CheckAppearanceMenu(MainWindow owner)
@@ -1120,6 +1205,8 @@ static void CheckJournalInspector(MainWindow owner)
     Call(owner, "RefreshJournal");
     var grid = owner.FindControl<DataGrid>("Journal")!;
     grid.SelectedItem = grid.ItemsSource.Cast<Exchange>().Single(x => x.Request.Url == url);
+    var tls = grid.Columns.OfType<DataGridTextColumn>().Single(column => Equals(column.Header, "TLS"));
+    Check(tls.Binding is BindingBase { Mode: BindingMode.OneWay }, "TLS cells only read the recorded encryption state");
     var inspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var tabs = inspector.FindControl<TabControl>("Tabs")!;
     Check(!tabs.Items.OfType<TabItem>().Any(item => Equals(item.Header, "Поиск")), "journal response omits query tab");

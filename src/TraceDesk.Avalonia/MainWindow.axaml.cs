@@ -109,6 +109,12 @@ public sealed partial class MainWindow : Window
             return item;
         }).ToArray();
 
+        if (OperatingSystem.IsMacOS())
+        {
+            NativeMenu.SetMenu(this, CreateNativeCaptionMenu());
+            CaptionMenu.Bind(IsVisibleProperty, this.GetObservable(NativeMenu.IsNativeMenuExportedProperty, exported => !exported));
+        }
+
         RequestInspector.Configure(false, journal: true);
         ResponseInspector.Configure(true, journal: true);
         Journal.ContextMenu = CreateJournalMenu();

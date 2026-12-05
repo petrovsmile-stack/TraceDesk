@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
@@ -52,6 +53,13 @@ public sealed partial class App : Application
             catch (JournalInUseException ex) { desktop.MainWindow = SelectOtherProfile(desktop, ex.Message); }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private void ShowNativeAbout(object? sender, EventArgs e)
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime
+            { MainWindow: MainWindow { IsActive: true } window })
+            window.ShowAbout(sender, new RoutedEventArgs());
     }
 
     private MainWindow OpenJournal(IClassicDesktopStyleApplicationLifetime desktop)

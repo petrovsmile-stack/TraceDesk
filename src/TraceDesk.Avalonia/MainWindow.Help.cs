@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         ("Проверьте правила", "Брейкпоинты, локальные подмены и скрипты находятся в меню «Инструменты». Начните с локального тестового обмена.")
     ];
 
-    private async void ShowAbout(object? sender, RoutedEventArgs e)
+    internal async void ShowAbout(object? sender, RoutedEventArgs e)
     {
         var assembly = typeof(MainWindow).Assembly;
         string? version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()

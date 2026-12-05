@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "TraceDesk Avalonia (локальный .NET)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "Собрать TraceDesk Avalonia (Debug)",
+      "program": "${workspaceFolder}/.tools/dotnet/dotnet",
+      "windows": {
+        "program": "${workspaceFolder}/.tools/dotnet/dotnet.exe"
+      },
+      "args": [
+        "${workspaceFolder}/src/TraceDesk.Avalonia/bin/Debug/net10.0/TraceDesk.Avalonia.dll"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "internalConsole"
+    }
+  ]
+}
