@@ -415,10 +415,21 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var searchBox = owner.FindControl<TextBox>("UrlSearch")!;
     var filterButton = owner.FindControl<Button>("FilterButton")!;
     Point Position(Control control) => control.TranslatePoint(default, toolbar)!.Value;
+    Avalonia.Controls.Primitives.ScrollBar ScrollBar() => strip.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
+        .Single(bar => bar.Name == "PART_HorizontalScrollBar");
+    Avalonia.Controls.Primitives.Thumb? ScrollThumb() => ScrollBar().GetVisualDescendants()
+        .OfType<Avalonia.Controls.Primitives.Thumb>().SingleOrDefault();
+    Border? ScrollThumbFill() => ScrollThumb()?.GetVisualDescendants().OfType<Border>().SingleOrDefault();
     Wait(() => strip.Bounds.Width > 0 && strip.IsEffectivelyVisible);
     Check(Position(strip).X >= Position(searchBox).X + searchBox.Bounds.Width &&
         Position(strip).X + strip.Bounds.Width <= Position(filterButton).X,
         "applied filters sit between search and the filter button on the toolbar");
+    double width = owner.Width;
+    owner.Width = Math.Max(width, 1800);
+    Wait(() => owner.ClientSize.Width >= 1799);
+    owner.UpdateLayout();
+    Check(strip.Extent.Width <= strip.Viewport.Width && !ScrollBar().IsEffectivelyVisible,
+        $"the filter scrollbar is hidden when all chips fit (extent {strip.Extent.Width}, viewport {strip.Viewport.Width})");
     Button FilterAction(string label)
     {
         Button? button = null;
@@ -445,9 +456,34 @@ static void CheckJournalFilterEditor(MainWindow owner)
         "clicking the filter eye keeps the paused filter without showing a focus ring");
     FilterAction("Включить фильтр «/alpha»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
-    double width = owner.Width;
     owner.Width = owner.MinWidth;
     Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
+    var tags = owner.FindControl<StackPanel>("FilterTags")!;
+    strip.Offset = default;
+    owner.UpdateLayout();
+    var firstChip = tags.Children[0];
+    owner.MouseMove(searchBox.TranslatePoint(new Rect(searchBox.Bounds.Size).Center, owner)!.Value);
+    var thumbFill = ScrollThumbFill()!;
+    Check(ScrollBar().IsEffectivelyVisible && ScrollThumb()!.Bounds.Height == 8 && thumbFill.Bounds.Height == 4 &&
+        thumbFill.CornerRadius == new CornerRadius(2) && Position(thumbFill).Y > Position(firstChip).Y + firstChip.Bounds.Height,
+        "overflow shows a thin rounded scrollbar below the filter chips");
+    foreach (var theme in new[] { "Signal", "Paper", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        Wait(() => Equals(ScrollThumbFill()?.Background, app.Resources["InputLine"]));
+    }
+    thumbFill = ScrollThumbFill()!;
+    var thumbPoint = thumbFill.TranslatePoint(new Rect(thumbFill.Bounds.Size).Center, owner)!.Value;
+    owner.MouseMove(thumbPoint);
+    Wait(() => Equals(thumbFill.Background, app.Resources["Muted"]));
+    owner.MouseDown(thumbPoint, MouseButton.Left, RawInputModifiers.None);
+    var draggedPoint = thumbPoint + new Vector(18, 0);
+    owner.MouseMove(draggedPoint);
+    owner.MouseUp(draggedPoint, MouseButton.Left, RawInputModifiers.None);
+    Check(strip.Offset.X > 0, "dragging the filter scrollbar still reveals more chips");
+    strip.Offset = default;
+    owner.UpdateLayout();
     Check(filterButton.IsEffectivelyVisible, "the toolbar scrolls the filter list at minimum window width");
     owner.Width = width;
     dialog = Open();

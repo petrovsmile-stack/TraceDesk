@@ -126,6 +126,21 @@
   <Style Selector="Grid.journalToolbar">
     <Setter Property="MinHeight" Value="51" />
   </Style>
+  <Style Selector="ScrollViewer#FilterTagStrip /template/ ScrollBar#PART_HorizontalScrollBar:horizontal">
+    <Setter Property="Margin" Value="4,0,4,2" />
+    <Setter Property="Background" Value="Transparent" />
+    <Style Selector="^ /template/ Thumb">
+      <Setter Property="RenderTransform" Value="none" />
+      <Style Selector="^ /template/ Border">
+        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Background" Value="{DynamicResource InputLine}" />
+      </Style>
+      <Style Selector="^:pointerover /template/ Border, ^:pressed /template/ Border">
+        <Setter Property="Background" Value="{DynamicResource Muted}" />
+      </Style>
+    </Style>
+  </Style>
   <Style Selector="TextBox.journalSearch">
     <Setter Property="CornerRadius" Value="8" />
   </Style>
