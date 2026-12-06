@@ -157,7 +157,6 @@ public sealed partial class MainWindow
         FinishReproductionStepButton.Content = FinishReproductionStepLabel;
         CloseReproductionStepButton.IsVisible = viewing;
         ExportHarMenu.Header = viewing ? "Экспорт шага в HAR…" : "Экспорт всего журнала в HAR…";
-        AdvancedFiltersMenu.IsEnabled = !viewing;
         JournalSearchRegion.IsEnabled = FilterTagStrip.IsEnabled = FilterButton.IsEnabled = FilterSetsButton.IsEnabled = !viewing;
         HostSearchRegion.IsEnabled = AllHostsButton.IsEnabled = HostChoices.IsEnabled = Applications.IsEnabled = !viewing;
         if (viewedReproductionStep is { } step)

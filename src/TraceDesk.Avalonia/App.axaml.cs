@@ -28,6 +28,12 @@ public sealed partial class App : Application
         ("GrayDark", "Тёмно-серая", true)
     ];
 
+    internal static readonly DirectProperty<App, string> CurrentThemeKeyProperty =
+        AvaloniaProperty.RegisterDirect<App, string>(nameof(CurrentThemeKey), app => app.CurrentThemeKey);
+
+    private string currentThemeKey = Themes[0].Key;
+    internal string CurrentThemeKey => currentThemeKey;
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
@@ -206,5 +212,6 @@ public sealed partial class App : Application
         Resources["JournalHighlight"] = Brush.Parse(signal ? "#244D8DFF" : theme.Dark ? "#300A84FF" : "#201272BC");
         Resources["JournalOutline"] = Brush.Parse(signal ? "#784D8DFF" : theme.Dark ? "#A30A84FF" : "#A31272BC");
         JournalFormat.ApplyPalette(theme.Dark, secondary);
+        SetAndRaise(CurrentThemeKeyProperty, ref currentThemeKey, theme.Key);
     }
 }

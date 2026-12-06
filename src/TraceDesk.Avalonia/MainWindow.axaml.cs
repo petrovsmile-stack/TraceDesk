@@ -87,6 +87,7 @@ public sealed partial class MainWindow : Window
         LoadPreferences();
         session.Timings = Enum.IsDefined(settings.Timings) ? settings.Timings : TimingMode.Basic;
 
+        var app = (App)Application.Current!;
         ThemeMenu.ItemsSource = App.Themes.Select(theme =>
         {
             var palette = App.Palettes[theme.Key];
@@ -98,10 +99,13 @@ public sealed partial class MainWindow : Window
                     Background = new SolidColorBrush(palette["Accent"]) }
             };
             swatch.Bind(Border.BorderBrushProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Line"));
-            var item = new MenuItem { Header = theme.Label, Icon = swatch };
+            var item = new MenuItem { Header = theme.Label, Icon = swatch, ToggleType = MenuItemToggleType.CheckBox,
+                Classes = { "themeChoice" } };
+            item.Bind(MenuItem.IsCheckedProperty, app.GetObservable(App.CurrentThemeKeyProperty, key => key == theme.Key));
             item.Click += (_, _) => Run(() =>
             {
-                ((App)Application.Current!).ApplyTheme(theme.Key);
+                app.ApplyTheme(theme.Key);
+                item.SetCurrentValue(MenuItem.IsCheckedProperty, true);
                 File.WriteAllText(Path.Combine(directory, "theme.txt"), theme.Key);
                 UpdateCaptureStatus();
                 ApplyFilters();

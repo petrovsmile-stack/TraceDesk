@@ -70,6 +70,12 @@ try
         CheckJournalFilterEditor(owner);
         return;
     }
+    if (args is ["--verify-caption-menu"])
+    {
+        CheckThemeMenu(owner);
+        CheckNativeCaptionMenu(owner);
+        return;
+    }
     if (args is ["--verify-selection-actions"])
     {
         CheckJournalSelectionActions(owner);
@@ -138,6 +144,7 @@ try
         Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
     }
     CheckAppearanceMenu(owner);
+    CheckThemeMenu(owner);
     CheckNativeCaptionMenu(owner);
     CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
@@ -562,6 +569,28 @@ static void CheckJournalFilterEditor(MainWindow owner)
         Wait(() => RowCount() == 1);
     }
 
+    dialog = Open();
+    Chip(dialog, "WS").IsChecked = true;
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 2);
+    var wsEye = FilterAction("Отключить фильтр «WS»");
+    var wsTag = wsEye.FindAncestorOfType<Border>()!;
+    owner.UpdateLayout();
+    var wsBounds = wsTag.Bounds;
+    var wsCenterY = Position(wsTag).Y + wsBounds.Height / 2;
+    var searchCenterY = Position(searchBox).Y + searchBox.Bounds.Height / 2;
+    Check(wsBounds.Height == 28 && wsBounds.Height < searchBox.Bounds.Height &&
+        wsTag.CornerRadius == new CornerRadius(14) && Math.Abs(wsCenterY - searchCenterY) <= 1,
+        $"a single WS filter is rounded and centered beside the search field (heights {wsBounds.Height} and {searchBox.Bounds.Height}, centers {wsCenterY} and {searchCenterY})");
+    wsEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == before);
+    var pausedWsTag = FilterAction("Включить фильтр «WS»").FindAncestorOfType<Border>()!;
+    owner.UpdateLayout();
+    Check(pausedWsTag.Bounds == wsBounds && pausedWsTag.CornerRadius == new CornerRadius(14),
+        "pausing the WS filter preserves its size and position");
+    RemoveButton("WS").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !strip.IsVisible);
+
     const string searchText = "filter-preview.test/alpha";
     search.Text = searchText;
     Wait(() => RowCount() == 3);
@@ -842,8 +871,17 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var view = groups.Single(item => item.Header == "Вид").Menu!;
     var settings = groups.Single(item => item.Header == "Настройки").Menu!;
     NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);
-    Check(Find(view, "Тема оформления").Menu!.Items.OfType<NativeMenuItem>().Select(item => item.Header)
-        .SequenceEqual(App.Themes.Select(theme => theme.Label)), "macOS native menu includes the theme submenu");
+    var themes = Find(view, "Тема оформления").Menu!.Items.OfType<NativeMenuItem>().ToArray();
+    Check(themes.Select(item => item.Header).SequenceEqual(App.Themes.Select(theme => theme.Label)) &&
+        view.Items.OfType<NativeMenuItem>().All(item => item.Header != "Фильтры журнала…"),
+        "macOS native View menu includes the themes and omits the journal filters");
+    var app = (App)Application.Current!;
+    var themeKey = app.CurrentThemeKey;
+    var paper = themes.Single(item => item.Header == "Фарфор");
+    paper.Command!.Execute(null);
+    Check(app.CurrentThemeKey == "Paper" && themes.Where(item => item.IsChecked).SequenceEqual([paper]),
+        "selecting a native theme updates the palette and its only checkmark");
+    app.ApplyTheme(themeKey);
     Check(settings.Items.OfType<NativeMenuItemSeparator>().Count() == 2, "macOS native menu preserves separators");
 
     var wrap = Find(settings, "Перенос строк");
@@ -899,9 +937,6 @@ static void CheckAppearanceMenu(MainWindow owner)
     Check(!tick.IsVisible, "wrap checkmark disappears when unchecked");
     wrap.IsChecked = original;
     settings.IsSubMenuOpen = false;
-    var themes = owner.FindControl<MenuItem>("ThemeMenu")!.Items.OfType<MenuItem>().ToArray();
-    Check(themes.Length == App.Themes.Length && themes.All(i => i.Icon is Border { Child: Border }),
-        "each theme has a background and accent swatch");
     Call(owner, "EditAppearance", null, new RoutedEventArgs());
     var dialog = owner.OwnedWindows.Single(w => w.Title == "Шрифт и масштаб");
     var fonts = dialog.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Items.Contains("Системный")).ToArray();
@@ -944,6 +979,38 @@ static void CheckAppearanceMenu(MainWindow owner)
     Check(!picker.IsDropDownOpen && picker.SelectedIndex == 1, "Escape closes the dropdown and preserves selection");
     app.ApplyTheme("Harbor");
     dialog.Close();
+}
+
+static void CheckThemeMenu(MainWindow owner)
+{
+    var app = (App)Application.Current!;
+    var themeKey = app.CurrentThemeKey;
+    var menu = owner.FindControl<Menu>("CaptionMenu")!;
+    var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Вид"));
+    var themeMenu = owner.FindControl<MenuItem>("ThemeMenu")!;
+    var themes = themeMenu.Items.OfType<MenuItem>().ToArray();
+    Check(view.Items.OfType<MenuItem>().All(i => !Equals(i.Header, "Фильтры журнала…")) &&
+        owner.FindControl<Button>("FilterButton") is { IsEffectivelyEnabled: true },
+        "journal filters remain available on the toolbar and are absent from View");
+    Check(themes.Length == App.Themes.Length && themes.All(i => i.Icon is Border { Child: Border }),
+        "each theme has a background and accent swatch");
+    view.IsSubMenuOpen = true;
+    themeMenu.IsSubMenuOpen = true;
+    var paper = themes.Single(item => Equals(item.Header, "Фарфор"));
+    var navy = themes.Single(item => Equals(item.Header, "Ночная гавань"));
+    ContentControl? Tick(MenuItem item) => item.GetVisualDescendants().OfType<ContentControl>()
+        .SingleOrDefault(c => c.Name == "PART_ToggleIconPresenter");
+    app.ApplyTheme("Harbor");
+    Wait(() => Tick(navy) is { IsVisible: true, Bounds.Width: > 0 });
+    var label = navy.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+        .Single(c => c.Name == "PART_HeaderPresenter");
+    Check(themes.Where(item => item.IsChecked).SequenceEqual([navy]) && Tick(navy)!.Bounds.X >= label.Bounds.Right,
+        "only the current theme has a checkmark to the right of its label");
+    paper.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Check(app.CurrentThemeKey == "Paper" && themes.Where(item => item.IsChecked).SequenceEqual([paper]) &&
+        !Tick(navy)!.IsVisible, "the checkmark follows a theme selected from the menu");
+    themeMenu.IsSubMenuOpen = view.IsSubMenuOpen = false;
+    app.ApplyTheme(themeKey);
 }
 
 static void CheckShortcutRecording(MainWindow owner)
@@ -1166,13 +1233,12 @@ static void CheckReproductionSteps(MainWindow owner)
     var close = owner.FindControl<Button>("CloseReproductionStepButton")!;
     var finish = owner.FindControl<Button>("FinishReproductionStepButton")!;
     var cancel = owner.FindControl<Button>("CancelReproductionStepButton")!;
-    var filtersMenu = owner.FindControl<MenuItem>("AdvancedFiltersMenu")!;
+    var filterButton = owner.FindControl<Button>("FilterButton")!;
     var scrim = owner.FindControl<Border>("FilterScrim")!;
     var nativeMenu = NativeMenu.GetMenu(owner) ?? owner.CreateNativeCaptionMenu();
     NativeMenuItem NativeItem(string group, string title) => nativeMenu.Items.OfType<NativeMenuItem>()
         .Single(item => item.Header == group).Menu!.Items.OfType<NativeMenuItem>().Single(item => item.Header == title);
     var nativeExport = NativeItem("Файл", fullExport);
-    var nativeFilters = NativeItem("Вид", "Фильтры журнала…");
 
     void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     void ChooseCommand(string label, string? scope = null)
@@ -1228,9 +1294,9 @@ static void CheckReproductionSteps(MainWindow owner)
         owner.FindControl<TextBlock>("EmptyJournal")!.Text == "За этот шаг запросов не найдено",
         "an empty step disables the scoped HAR command in the File and native menus");
     PressFilterShortcut();
-    Check(!filtersMenu.IsEnabled && nativeFilters.Command?.CanExecute(null) == false && !scrim.IsVisible &&
+    Check(!filterButton.IsEnabled && !scrim.IsVisible &&
         owner.OwnedWindows.All(window => window.Title != filterDialogTitle),
-        "the filter menu and shortcut are blocked while a step is open");
+        "the filter button and shortcut are blocked while a step is open");
 
     session.Import([
         Entry("https://example.test/first-attempt", saved.Start.AddTicks(-1)),
@@ -1254,8 +1320,8 @@ static void CheckReproductionSteps(MainWindow owner)
 
     Click(close);
     Wait(() => search.IsEffectivelyEnabled && Rows().Length == 1 && Rows()[0].Path == "/first-attempt");
-    Check(Equals(fileExport.Header, fullExport) && nativeExport.Header == fullExport && filtersMenu.IsEnabled &&
-        nativeFilters.Command?.CanExecute(null) == true && hosts.SetEquals([selectedHost]),
+    Check(Equals(fileExport.Header, fullExport) && nativeExport.Header == fullExport && filterButton.IsEnabled &&
+        hosts.SetEquals([selectedHost]),
         "leaving a step restores the full export and the ordinary filters");
     PressFilterShortcut();
     OpenDialog(filterDialogTitle).Close();

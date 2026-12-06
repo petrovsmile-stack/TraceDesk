@@ -187,6 +187,9 @@
     <Setter Property="Padding" Value="8,5" />
   </Style>
   <Style Selector="Border.appliedFilter">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="14" />
     <Setter Property="Padding" Value="6,1" />
   </Style>
   <Style Selector="Border.appliedFilter.active">
