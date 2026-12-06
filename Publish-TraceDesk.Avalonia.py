@@ -35,6 +35,7 @@ VENDORED_NOTICES = {
     "Jint/4.18.1": ("Jint.txt",),
     "JmesPath.Net/1.1.0": ("JmesPath.Net.txt",),
     "JmesPath.Net.Parser/1.1.0": ("JmesPath.Net.txt",),
+    "YamlDotNet/18.1.1": ("YamlDotNet-LICENSE.txt", "YamlDotNet-LibYaml-LICENSE.txt"),
 }
 PACKAGE_NOTICES = {
     "Avalonia.Angle.Windows.Natives": ("LICENSE",),

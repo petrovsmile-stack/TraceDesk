@@ -41,6 +41,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-api-catalog"])
+    {
+        ApiCatalogChecks.Run(owner, directory.FullName);
+        return;
+    }
     if (args is ["--verify-journal-autoscroll"])
     {
         CheckJournalAutoScrollSelection(owner);

@@ -138,6 +138,7 @@ public sealed partial class PacketInspector : UserControl
 
     internal void Show(Exchange? exchange)
     {
+        apiBodySchema = null;
         jsonBody = null;
         bodyIssue = null;
         BodyTree.Items.Clear();
@@ -263,6 +264,7 @@ public sealed partial class PacketInspector : UserControl
             menu.Items.Add(collapse = MenuItem("Свернуть всё", () => editor.FoldAll(true)));
             menu.Items.Add(expand = MenuItem("Развернуть всё", () => editor.FoldAll(false)));
             menu.Items.Add(transform = MenuItem("Преобразовать JSON", () => OpenTransform(null, new RoutedEventArgs())));
+            AddBodyApiHint(menu, editor);
         }
         menu.Opening += (_, _) =>
         {
@@ -302,7 +304,7 @@ public sealed partial class PacketInspector : UserControl
         treeNeedsRefresh = false;
         TreeStatus.Text = bodyIssue ?? "";
         if (jsonBody is not { } json) return;
-        var root = PacketJsonTree.Create("$", json);
+        var root = PacketJsonTree.Create("$", json, apiBodySchema);
         BodyTree.Items.Add(root);
         root.IsExpanded = true;
     }

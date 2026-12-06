@@ -15,7 +15,7 @@ namespace TraceDesk.Avalonia;
 internal sealed class MapRuleEditor : Grid
 {
     internal MapRuleEditor(Window owner, RuleEngine engine, MapRule rule, bool editing, Exchange? entry,
-        Action<MapRule> saved, Action close)
+        Action<MapRule> saved, Action close, ApiEditorHintContext? apiHints = null)
     {
         Margin = new Thickness(12, 8, 12, 10);
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
@@ -29,11 +29,26 @@ internal sealed class MapRuleEditor : Grid
         http.HorizontalAlignment = HorizontalAlignment.Left;
         var warning = new ToolDisabledWarning(engine, RuleTool.Maps, _ => fields.Enabled.IsChecked == true);
         fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
-        Add(this, new StackPanel { Spacing = 8, Children = { heading, fields.View, warning, Field("HTTP-статус", http) } }, 0);
+        var metadata = new StackPanel { Spacing = 8, Children = { heading, fields.View, warning, Field("HTTP-статус", http) } };
+        Add(this, metadata, 0);
 
         var status = Note();
         var body = new ToolTextEditor("Тело ответа", editable: true);
         var headers = new HeaderEditor(rule.Headers);
+        if (apiHints != null)
+        {
+            var hints = new ApiEditorHints(apiHints, () =>
+            {
+                bool concrete = fields.MatchKind == "Exact" && fields.MethodValue != "ANY";
+                int.TryParse(http.Text, out int statusCode);
+                return new(concrete ? fields.MethodValue : entry?.Request.Method ?? "",
+                    concrete ? fields.Url : entry?.Request.Url ?? "", true, statusCode, ApiHintsText.ContentType(headers.Draft()));
+            });
+            metadata.Children.Add(hints);
+            fields.Changed += hints.Refresh;
+            http.TextChanged += (_, _) => hints.Refresh();
+            headers.Changed += hints.Refresh;
+        }
         string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
         bool lastEnabled = rule.Enabled;
         bool missing = false;

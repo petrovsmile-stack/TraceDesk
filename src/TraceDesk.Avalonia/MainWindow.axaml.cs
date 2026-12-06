@@ -128,6 +128,7 @@ public sealed partial class MainWindow : Window
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
         FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
         StartJournalConfiguration();
+        StartApiHints();
         AutoScroll.IsChecked = settings.AutoScroll;
         AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
         UpdateWrap();
@@ -728,6 +729,7 @@ public sealed partial class MainWindow : Window
             ToolTip.SetTip(ExchangeTitle, entry == null ? null : $"#{entry.Id} · {entry.Request.Method} · {entry.Response.Status}");
             RequestInspector.Show(entry);
             ResponseInspector.Show(entry);
+            RefreshApiHints(entry);
         }
         catch (JournalEntryExpiredException) { Journal.SelectedItem = null; }
         ArrangeInspector();

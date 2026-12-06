@@ -11,7 +11,7 @@ namespace TraceDesk.Avalonia;
 
 internal sealed class BreakpointPauseEditor : Window
 {
-    internal BreakpointPauseEditor(PendingPause pause)
+    internal BreakpointPauseEditor(PendingPause pause, ApiEditorHintContext? apiHints = null)
     {
         Title = "На паузе · " + pause.RuleName;
         Width = 805;
@@ -35,9 +35,24 @@ internal sealed class BreakpointPauseEditor : Window
         var start = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 5 };
         Add(start, method, 0);
         Add(start, url, 0, 1);
-        Add(view, response ? Field("HTTP-статус", status) : Field("Метод и полный URL", start), 1);
+        var metadata = new StackPanel { Spacing = 6, Children = { response ? Field("HTTP-статус", status) : Field("Метод и полный URL", start) } };
+        Add(view, metadata, 1);
 
         var headers = new HeaderEditor(original.Headers);
+        if (apiHints != null)
+        {
+            var hints = new ApiEditorHints(apiHints, () =>
+            {
+                int.TryParse(status.Text, out int statusCode);
+                return new(response ? pause.RequestMethod : method.Text?.Trim() ?? "",
+                    response ? pause.RequestUrl : url.Text?.Trim() ?? "", response, statusCode, ApiHintsText.ContentType(headers.Draft()));
+            });
+            metadata.Children.Add(hints);
+            method.TextChanged += (_, _) => hints.Refresh();
+            url.TextChanged += (_, _) => hints.Refresh();
+            status.TextChanged += (_, _) => hints.Refresh();
+            headers.Changed += hints.Refresh;
+        }
         var body = new ToolTextEditor("Тело обмена", editable: true) { Text = original.Text };
         var headerTab = Tab("Заголовки", headers);
         var query = new HeaderEditor(ReadQuery(original.Url));

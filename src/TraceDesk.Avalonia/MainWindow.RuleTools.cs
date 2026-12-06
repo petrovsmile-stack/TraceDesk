@@ -156,7 +156,7 @@ public sealed partial class MainWindow
             ChangeWorkspaceKey(editor, "map:" + saved.Id);
             RenameWorkspace(editor, "Подмена · " + saved.Name);
             RefreshRuleLists(RuleTool.Maps, saved.Id);
-        }, () => CloseWorkspace(editor));
+        }, () => CloseWorkspace(editor), ApiHintsForEditor());
         AddWorkspace(editor, editing ? "Подмена · " + rule.Name : "Новая подмена", key);
 
         static bool MatchesUrl(MapRule map, string url)
@@ -306,7 +306,7 @@ public sealed partial class MainWindow
         {
             if (list.SelectedItem is not PauseRow row) return;
             if (pauseEditors.TryGetValue(row.Pause.Id, out var open)) { open.Activate(); return; }
-            var editor = new BreakpointPauseEditor(row.Pause);
+            var editor = new BreakpointPauseEditor(row.Pause, ApiHintsForEditor());
             pauseEditors.Add(row.Pause.Id, editor);
             editor.Closed += (_, _) => pauseEditors.Remove(row.Pause.Id);
             editor.Show(queue);

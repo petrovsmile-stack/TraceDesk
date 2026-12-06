@@ -43,6 +43,8 @@ public sealed partial class MainWindow
         public JournalDurationPalette.Settings Duration { get; init; } = JournalDurationPalette.Defaults;
         public AppearanceSettings Appearance { get; init; } = new();
         public bool TourSeen { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool ApiHintsEnabled { get; init; }
     }
     private JournalConfiguration journalConfig = new();
     private readonly Dictionary<string, KeyGesture> gestures = [];

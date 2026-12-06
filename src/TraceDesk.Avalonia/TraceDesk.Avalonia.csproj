@@ -15,6 +15,7 @@
     <PackageReference Include="Avalonia.AvaloniaEdit" Version="11.4.1" />
     <PackageReference Include="Net.Codecrete.QrCodeGenerator" Version="3.2.1" />
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="TraceDesk.WindowIcon" />
     <EmbeddedResource Include="../TraceDesk.Desktop/Themes/*.xaml" LogicalName="TraceDesk.Palette.%(Filename)" />
     <EmbeddedResource Include="SignalPalette.xaml" LogicalName="TraceDesk.Palette.Signal" />

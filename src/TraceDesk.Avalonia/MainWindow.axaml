@@ -43,6 +43,7 @@
         </MenuItem>
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />
+          <MenuItem x:Name="ApiCatalogMenu" Header="Описание API…" local:IconGlyph.MenuIcon="Help" Click="OpenApiCatalog" />
           <MenuItem Header="Сравнение запросов" local:IconGlyph.MenuIcon="Compare" Click="OpenComparison" />
           <MenuItem Header="Создать тестовую запись" local:IconGlyph.MenuIcon="Play" Click="SendSampleRequest" />
           <Separator />
@@ -399,9 +400,9 @@
           <GridSplitter x:Name="InspectorSplitter" Background="{DynamicResource Line}"
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-          <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
+          <Grid x:Name="Inspector" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Surface}">
             <Border Background="{DynamicResource SurfaceAlt}" Padding="8,4" BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,1">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="7">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="7">
                 <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <Border Grid.Column="1" Classes="journalBadge" DataContext="{Binding #Journal.SelectedItem}"
                         Background="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
@@ -414,13 +415,28 @@
                 <Button Grid.Column="3" x:Name="SelectedMapButton" Classes="inspectorAction" Click="EditSelectedMap" ToolTip.Tip="Подмена…" AutomationProperties.Name="Подмена…">
                   <local:IconGlyph Kind="Map" Width="14" Height="14" />
                 </Button>
-                <Button Grid.Column="4" Classes="inspectorAction" Click="ClearJournalSelection"
+                <ToggleButton Grid.Column="4" x:Name="ApiHintsToggle" Classes="tool" Padding="6,2"
+                              ToolTip.Tip="Подсказки API" AutomationProperties.Name="Подсказки API">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <local:IconGlyph Kind="Help" Width="14" Height="14" />
+                    <TextBlock x:Name="ApiHintsToggleCaption" Text="Подсказки API" VerticalAlignment="Center" />
+                  </StackPanel>
+                </ToggleButton>
+                <Button Grid.Column="5" Classes="inspectorAction" Click="ClearJournalSelection"
                         ToolTip.Tip="Закрыть детали" AutomationProperties.Name="Закрыть детали">
                   <local:IconGlyph Kind="Close" Width="14" Height="14" />
                 </Button>
               </Grid>
             </Border>
-            <Grid Grid.Row="1" x:Name="PacketRegion">
+            <Border Grid.Row="1" x:Name="ApiHintsNotice" IsVisible="False" Background="{DynamicResource SurfaceAlt}"
+                    BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,0,0,1" Padding="8,4">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                <TextBlock x:Name="ApiHintsNoticeText" Classes="muted" TextWrapping="Wrap" MaxLines="3"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="tool" Content="Описание API…" Click="OpenApiCatalog" />
+              </Grid>
+            </Border>
+            <Grid Grid.Row="2" x:Name="PacketRegion">
               <local:PacketInspector x:Name="RequestInspector" />
               <GridSplitter x:Name="PacketSplitter" Background="{DynamicResource Line}"
                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
