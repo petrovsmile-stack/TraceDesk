@@ -79,8 +79,9 @@ public sealed partial class MainWindow
             Classes = { "journalFilterEditor" },
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        var method = Choices(FilterMethods, FilterMethods[selectedMethod], "Метод");
+        var method = Choices(FilterMethods, FilterMethods[selectedMethod], "Метод запроса");
         method.MinWidth = 160;
+        method.HorizontalAlignment = HorizontalAlignment.Stretch;
         method.Classes.Add("filterField");
         string[] protocolInks = ["JsonNumber", "Accent", "JsonNull"];
         var protocols = FilterProtocols.Select((p, index) => (p, Chip: FilterChip(p, protocolInks[index],
@@ -276,14 +277,13 @@ public sealed partial class MainWindow
             labelsText.Text = visible ? "Метки вкл" : "Метки выкл";
             foreach (var card in cards) card.ShowLabels(visible);
         };
+        var protocolChips = Row(protocols.Values.ToArray());
+        var statusChips = Row(statuses.Values.ToArray());
+        AutomationProperties.SetName(protocolChips, "Протокол");
+        AutomationProperties.SetName(statusChips, "Статус ответа");
         var basic = new WrapPanel
         {
-            ItemSpacing = 16, LineSpacing = 8, Children =
-            {
-                Field("Метод запроса", method),
-                Field("Протокол", Row(protocols.Values.ToArray())),
-                Field("Статус ответа", Row(statuses.Values.ToArray()))
-            }
+            ItemSpacing = 16, LineSpacing = 8, Children = { method, protocolChips, statusChips }
         };
         var resetQuick = Button("Сбросить быстрые", () =>
         {

@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Threading;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -152,20 +153,33 @@ public sealed partial class MainWindow
         });
     }
 
+    private void ScrollFilterTags(object? sender, PointerWheelEventArgs e)
+    {
+        double scrollableWidth = FilterTagStrip.Extent.Width - FilterTagStrip.Viewport.Width;
+        if (e.Delta.Y == 0 || e.Delta.X != 0 || scrollableWidth <= 0) return;
+
+        const double wheelStep = 50;
+        var offset = FilterTagStrip.Offset;
+        FilterTagStrip.Offset = new Vector(Math.Clamp(offset.X - e.Delta.Y * wheelStep, 0, scrollableWidth), offset.Y);
+        e.Handled = true;
+    }
+
     private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action toggle)
     {
-        var text = new TextBlock { Text = caption, MaxWidth = 140, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center,
+        var text = new TextBlock { Text = caption, MaxWidth = 140,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis };
         if (!enabled) text.TextDecorations = global::Avalonia.Media.TextDecorations.Strikethrough;
         text.Bind(TextBlock.FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SecondaryFontSize"));
         ToolTip.SetTip(text, hint);
-        var row = Row(text);
-        row.Spacing = 2;
-        var chip = new Border { Child = row, Classes = { "appliedFilter" } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center, Classes = { "filterTagActions" } };
+        var chip = new Border { Child = new Grid { Children = { text, actions } }, Classes = { "appliedFilter" } };
         chip.Classes.Set("active", enabled);
-        row.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
+        actions.Bind(StackPanel.BackgroundProperty, chip.GetObservable(Border.BackgroundProperty));
+        actions.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
             enabled ? "Отключить фильтр" : "Включить фильтр", toggle, toggles: true));
-        row.Children.Add(TagAction("Close", "Удалить фильтр", remove, toggles: false));
+        actions.Children.Add(TagAction("Close", "Удалить фильтр", remove, toggles: false));
         FilterTags.Children.Add(chip);
 
         Button TagAction(string kind, string action, Action update, bool toggles)
@@ -179,11 +193,15 @@ public sealed partial class MainWindow
 
                 var target = FilterButton;
                 if (FilterTags.Children.Count > 0 &&
-                    FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: StackPanel neighbour } &&
-                    neighbour.Children[toggles ? 1 : 2] is Button actionButton)
+                    FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: Grid neighbour } &&
+                    neighbour.Children[1] is StackPanel neighbourActions &&
+                    neighbourActions.Children[toggles ? 0 : 1] is Button actionButton)
                     target = actionButton;
                 target.Focus(focusMethod);
             });
+            button.GotFocus += (_, e) => chip.Classes.Set("keyboardFocus",
+                e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional);
+            button.LostFocus += (_, _) => chip.Classes.Remove("keyboardFocus");
             button.AddHandler(PointerReleasedEvent, (_, e) =>
             {
                 if (e.InitialPressMouseButton == MouseButton.Left) focusMethod = NavigationMethod.Pointer;

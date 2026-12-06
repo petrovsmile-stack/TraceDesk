@@ -156,7 +156,7 @@
             </Button>
           </StackPanel>
         </Grid>
-        <ScrollViewer Grid.Column="2" x:Name="FilterTagStrip" IsVisible="False"
+        <ScrollViewer Grid.Column="2" x:Name="FilterTagStrip" IsVisible="False" Background="Transparent"
                       VerticalContentAlignment="Center" AllowAutoHide="False"
                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
           <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />

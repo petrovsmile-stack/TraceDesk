@@ -193,6 +193,15 @@
     <Setter Property="Background" Value="{DynamicResource Selection}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
+  <Style Selector="StackPanel.filterTagActions">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.appliedFilter:pointerover StackPanel.filterTagActions,
+                   Border.appliedFilter.keyboardFocus StackPanel.filterTagActions">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
   <Style Selector="Grid.journalSearchBox">
     <Setter Property="Height" Value="29" />
     <Setter Property="Margin" Value="0,3" />
@@ -366,8 +375,5 @@
   </Style>
   <Style Selector="CheckBox.sourceChoice:checked /template/ local|IconGlyph#SourceCheck">
     <Setter Property="IsVisible" Value="True" />
-  </Style>
-  <Style Selector="CheckBox.sourceChoice:focus-visible /template/ Border#SourceBackground">
-    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
   </Style>
 </Styles>

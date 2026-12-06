@@ -41,6 +41,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-journal-autoscroll"])
+    {
+        CheckJournalAutoScrollSelection(owner);
+        return;
+    }
     if (args is ["--verify-reproduction-steps"])
     {
         CheckReproductionSteps(owner);
@@ -185,6 +190,7 @@ try
     CheckJournalFilterAppearance(owner);
     CheckJournalFilterEditor(owner);
     CheckProxymanImport(owner, directory.FullName);
+    CheckJournalAutoScrollSelection(owner);
 }
 finally
 {
@@ -329,6 +335,9 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса");
     var quickChips = new[] { "HTTP", "HTTPS", "WS", "1xx", "2xx", "3xx", "4xx", "5xx" }.Select(label => Chip(dialog, label)).ToArray();
     Wait(() => method.Bounds.Height > 0 && quickChips.All(chip => chip.Bounds.Height > 0));
+    Check(!method.FindAncestorOfType<WrapPanel>()!.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+        label.IsEffectivelyVisible && label.Text is "Метод запроса" or "Протокол" or "Статус ответа"),
+        "quick filters have no visible captions above their controls");
     Check(quickChips.All(chip => chip.Bounds.Height == method.Bounds.Height &&
         chip.TranslatePoint(default, dialog)!.Value.Y == method.TranslatePoint(default, dialog)!.Value.Y),
         "protocol and status chips align with the request method");
@@ -446,13 +455,28 @@ static void CheckJournalFilterEditor(MainWindow owner)
         return button!;
     }
     var customEye = FilterAction("Отключить фильтр «/alpha»");
-    Check(customEye.Content is IconGlyph { Kind: "Eye" } &&
-        customEye.Parent is StackPanel row && row.Children[0] is TextBlock { Text: "/alpha" } &&
-        row.Children.OfType<Button>().All(button => button.Background is ISolidColorBrush brush && brush.Color.A == 0),
-        "the filter label is plain text and the eye and close have transparent backgrounds");
-    Check(customEye.Focus(NavigationMethod.Tab), "the custom filter eye can receive keyboard focus");
-    customEye.BringIntoView();
+    var actions = (StackPanel)customEye.Parent!;
+    var chipLayout = (Grid)actions.Parent!;
+    var caption = (TextBlock)chipLayout.Children[0];
+    var chip = (Border)chipLayout.Parent!;
+    chip.BringIntoView();
     owner.UpdateLayout();
+    var outside = searchBox.TranslatePoint(new Rect(searchBox.Bounds.Size).Center, owner)!.Value;
+    owner.MouseMove(outside);
+    Wait(() => actions.Opacity == 0);
+    var idleWidth = chip.Bounds.Width;
+    Check(caption.Text == "/alpha" && !actions.IsHitTestVisible && caption.Bounds.Right > actions.Bounds.Left,
+        "hidden filter actions overlap the label instead of reserving a separate column");
+    var chipPoint = chip.TranslatePoint(new Point(3, chip.Bounds.Height / 2), owner)!.Value;
+    owner.MouseMove(chipPoint);
+    Wait(() => actions.Opacity == 1 && actions.IsHitTestVisible);
+    Check(chip.Bounds.Width == idleWidth && customEye.Content is IconGlyph { Kind: "Eye" } &&
+        actions.Children.OfType<Button>().Last().Content is IconGlyph { Kind: "Close" },
+        "hover reveals both icons without changing the filter chip width");
+    owner.MouseMove(outside);
+    Wait(() => actions.Opacity == 0);
+    Check(customEye.Focus(NavigationMethod.Tab) && actions.Opacity == 1,
+        "keyboard focus reveals the filter actions without a mouse hover");
     var eyePoint = customEye.TranslatePoint(new Rect(customEye.Bounds.Size).Center, owner)!.Value;
     owner.MouseMove(eyePoint);
     Wait(() => customEye.IsPointerOver);
@@ -462,7 +486,9 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var pausedEye = FilterAction("Включить фильтр «/alpha»");
     Check(pausedEye.Content is IconGlyph { Kind: "EyeOff" } && pausedEye.IsFocused && !pausedEye.Classes.Contains(":focus-visible"),
         "clicking the filter eye keeps the paused filter without showing a focus ring");
-    FilterAction("Включить фильтр «/alpha»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    owner.MouseMove(outside);
+    Wait(() => ((StackPanel)pausedEye.Parent!).Opacity == 0);
+    pausedEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
     owner.Width = owner.MinWidth;
     Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
@@ -470,7 +496,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     strip.Offset = default;
     owner.UpdateLayout();
     var firstChip = tags.Children[0];
-    owner.MouseMove(searchBox.TranslatePoint(new Rect(searchBox.Bounds.Size).Center, owner)!.Value);
+    owner.MouseMove(outside);
     var thumbFill = ScrollThumbFill()!;
     Check(ScrollBar().IsEffectivelyVisible && ScrollThumb()!.Bounds.Height == 8 && thumbFill.Bounds.Height == 4 &&
         thumbFill.CornerRadius == new CornerRadius(2) && Position(thumbFill).Y > Position(firstChip).Y + firstChip.Bounds.Height,
@@ -492,7 +518,18 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(strip.Offset.X > 0, "dragging the filter scrollbar still reveals more chips");
     strip.Offset = default;
     owner.UpdateLayout();
-    Check(filterButton.IsEffectivelyVisible, "the toolbar scrolls the filter list at minimum window width");
+    var gap = tags.TranslatePoint(new Point(firstChip.Bounds.Right + tags.Spacing / 2, firstChip.Bounds.Center.Y), owner)!.Value;
+    owner.MouseWheel(gap, new Vector(0, -1), RawInputModifiers.None);
+    Wait(() => strip.Offset.X > 0);
+    var stripPoint = strip.TranslatePoint(new Point(8, firstChip.Bounds.Center.Y), owner)!.Value;
+    owner.MouseWheel(stripPoint, new Vector(0, 1), RawInputModifiers.None);
+    Wait(() => strip.Offset.X == 0);
+    Check(filterButton.IsEffectivelyVisible && strip.Offset.Y == 0,
+        "the mouse wheel scrolls the narrow filter strip horizontally in both directions, including over gaps");
+    var lastFilterAction = FilterAction("Удалить фильтр «/alpha»");
+    Check(lastFilterAction.Focus(NavigationMethod.Tab), "the last filter remains reachable by keyboard");
+    Wait(() => strip.Offset.X > 0 &&
+        Position(lastFilterAction).X + lastFilterAction.Bounds.Width <= Position(strip).X + strip.Viewport.Width + 1);
     owner.Width = width;
     dialog = Open();
     Press(dialog, "Сбросить фильтр");
@@ -943,6 +980,8 @@ static void CheckHostUpdates(MainWindow owner)
     Call(owner, "TogglePinnedHost", "a.test");
     var app = (App)Application.Current!;
     app.ApplyTheme("Harbor");
+    Border? FocusUnderline() => owner.GetVisualDescendants().OfType<Border>()
+        .SingleOrDefault(border => border.Name == "KeyboardFocusUnderline");
     var hostRows = Field<Dictionary<string, Control>>(owner, "hostRows");
     var root = (Grid)hostRows["a.test"];
     var choice = root.Children.OfType<CheckBox>().Single();
@@ -957,6 +996,9 @@ static void CheckHostUpdates(MainWindow owner)
         app.ApplyTheme(theme);
         Wait(() => Equals(marker.Background, app.Resources["SideMuted"]) && Equals(title.Foreground, marker.Background));
         Check(choice.Focus(NavigationMethod.Tab), $"host indicator accepts keyboard focus in {theme}");
+        owner.UpdateLayout();
+        Check(FocusUnderline() is { Bounds.Height: 3 } underline && Equals(underline.Background, app.Resources["Focus"]),
+            $"host keyboard focus uses the theme underline in {theme}");
         owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
         owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
         Wait(() => choice.IsChecked == true && Equals(marker.Background, app.Resources["Accent"]) &&
@@ -969,6 +1011,16 @@ static void CheckHostUpdates(MainWindow owner)
     expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     var panels = Field<Dictionary<string, StackPanel>>(owner, "pathPanels");
     var original = panels["a.test"].Children.Single();
+    var applications = owner.FindControl<Expander>("Applications")!;
+    var sourcesHeader = applications.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+        .Single(button => button.Classes.Contains("sourceSection"));
+    var applicationChoice = owner.FindControl<StackPanel>("ApplicationChoices")!.Children.OfType<CheckBox>().Single();
+    foreach (var control in new[] { original, sourcesHeader, applicationChoice, owner.FindControl<Button>("AllHostsButton")!,
+                 owner.FindControl<Button>("FilterButton")! })
+    {
+        Check(control.Focus(NavigationMethod.Tab) && FocusUnderline() != null,
+            $"{AutomationProperties.GetName(control) ?? control.Name} uses the shared keyboard focus underline");
+    }
     Add("b.test", "/one");
     Add("b.test", "/two");
     Add("a.test", "/first");
@@ -993,8 +1045,14 @@ static void CheckHostUpdates(MainWindow owner)
     var pinnedChoice = hostRows["a.test"].GetVisualDescendants().OfType<CheckBox>()
         .Single(box => AutomationProperties.GetName(box) == "a.test");
     var journalChoice = (CheckBox)hostRows["b.test"];
+    owner.UpdateLayout();
+    var hostPoint = journalChoice.TranslatePoint(new Rect(journalChoice.Bounds.Size).Center, owner)!.Value;
+    owner.MouseDown(hostPoint, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(hostPoint, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => VisibleOrder().TakeLast(2).SequenceEqual(["b.test", "0-journal.test"]));
+    Check(journalChoice.IsFocused && !journalChoice.Classes.Contains(":focus-visible") && FocusUnderline() == null,
+        "moving a host selected by mouse preserves pointer focus");
     pinnedChoice.IsChecked = true;
-    journalChoice.IsChecked = true;
     Wait(() => VisibleOrder().SequenceEqual(selectedOrder));
     Check(panels.ContainsKey("a.test") && ReferenceEquals(hostRows["b.test"], journalChoice),
         "selected hosts move to the top of their own sections without collapsing their paths");
@@ -1043,6 +1101,54 @@ static void CheckHostUpdates(MainWindow owner)
         "the host row context menu keeps its host commands");
     Check(countMenu.IsChecked && totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
         "the host row context menu restores current counts and updates the View menu");
+}
+
+static void CheckJournalAutoScrollSelection(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    session.Clear();
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var bar = owner.FindControl<Border>("JournalSelectionBar")!;
+    var title = owner.FindControl<TextBlock>("ExchangeTitle")!;
+    var started = DateTimeOffset.Now;
+
+    void AddRows(int first, int count)
+    {
+        session.Import(Enumerable.Range(first, count).Select(number => new JournalImport.Entry(
+            new Packet { Url = $"https://journal-autoscroll.test/{number}" },
+            new Packet { Status = 200 }, started.AddSeconds(number), 0)));
+        Call(owner, "RefreshJournal");
+        owner.UpdateLayout();
+    }
+
+    DataGridRow? DisplayedRow(Exchange entry) => journal.GetVisualDescendants().OfType<DataGridRow>()
+        .FirstOrDefault(row => row.IsEffectivelyVisible && ReferenceEquals(row.DataContext, entry));
+
+    AddRows(1, 50);
+    var entries = journal.ItemsSource.Cast<Exchange>().ToArray();
+    var first = entries[1];
+    var second = entries[3];
+    journal.ScrollIntoView(first, null);
+    journal.SelectedItem = first;
+    owner.UpdateLayout();
+    Check(DisplayedRow(first) is { IsSelected: true }, "the chosen journal row is highlighted");
+
+    AddRows(51, 2);
+    Check(ReferenceEquals(journal.SelectedItem, first) && DisplayedRow(first) is { IsSelected: true }
+        && title.Text == $"#{first.Id}", "autoscroll retains the single selected row and its inspector");
+
+    journal.SelectedItems.Add(second);
+    AddRows(53, 50);
+    Check(DisplayedRow(first) == null, "autoscroll returns to the newest rows");
+    Check(journal.SelectedItems.Count == 2 && journal.SelectedItems.Contains(first)
+        && journal.SelectedItems.Contains(second) && bar.IsVisible && title.Text == $"#{first.Id}",
+        "autoscroll retains both selected entries and their actions after the rows scroll out of view");
+
+    journal.ScrollIntoView(second, null);
+    owner.UpdateLayout();
+    Check(DisplayedRow(first) is { IsSelected: true } && DisplayedRow(second) is { IsSelected: true },
+        "selected rows are highlighted when scrolled back into view");
 }
 
 static void CheckReproductionSteps(MainWindow owner)
@@ -1217,7 +1323,7 @@ static void CheckComparison(MainWindow owner)
     var loads = new int[150];
     var entries = Enumerable.Range(0, loads.Length).Select(i => new Exchange
     {
-        Id = i + 1, Request = new Packet { Url = "https://example.test/items" },
+        Id = i + 1, Request = new Packet { Url = i == 2 ? "https://example.test/other" : "https://example.test/items" },
         Response = new Packet { Status = 200, Text = $"first{i} https://example.test/{new string('x', 240)}\n" + string.Join('\n', Enumerable.Range(1, 200).Select(n => $"same {n}")) + $"\nlast{i}" },
         LoadDetails = () =>
         {
@@ -1258,6 +1364,44 @@ static void CheckComparison(MainWindow owner)
         Check(position.Text == "Изменение 1 из 2", "search inside a folded block preserves the difference");
         Click(next);
         Check(position.Text == "Изменение 2 из 2", "next difference continues from the original selection");
+
+        var leftDetails = compare.FindControl<TextBlock>("LeftDetails")!;
+        var rightDetails = compare.FindControl<TextBlock>("RightDetails")!;
+        var candidates = compare.FindControl<DataGrid>("Candidates")!;
+        bool UrlsAreOnlyInList() => compare.GetVisualDescendants().OfType<UrlPreview>()
+            .All(url => url.GetVisualAncestors().Contains(candidates));
+        IEnumerable<string?> VisibleCandidateUrls() => candidates.GetVisualDescendants().OfType<UrlPreview>()
+            .Where(url => url.IsEffectivelyVisible).Select(url => url.Text);
+        Check(leftDetails.Text!.StartsWith("#1 · ") && rightDetails.Text!.StartsWith("#2 · ") &&
+            VisibleCandidateUrls().Contains(entries[0].Request.Url) && UrlsAreOnlyInList(),
+            "an identical URL appears only in the candidate list");
+        Check(candidates.GetVisualDescendants().OfType<SelectableTextBlock>().First().FontSize == (double)resources["GridFontSize"]!
+            && candidates.RowHeight == (double)resources["JournalRowHeight"]!, "candidate URLs and rows use journal sizing");
+        CheckBox Selector(long id, string name) => candidates.GetVisualDescendants().OfType<CheckBox>()
+            .First(check => check.DataContext is ComparisonCandidate candidate && candidate.Exchange.Id == id &&
+                AutomationProperties.GetName(check) == name);
+        void Choose(CheckBox check)
+        {
+            window.UpdateLayout();
+            var point = check.TranslatePoint(new Rect(check.Bounds.Size).Center, window)!.Value;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+        }
+
+        var checkedLeft = Selector(1, "Сравнить слева");
+        Check(checkedLeft.IsChecked == true && checkedLeft.GetVisualDescendants().OfType<Border>()
+            .Single(border => border.Name == "Box").Bounds.Size == new Size(15, 15), "comparison uses the standard checkbox");
+        Choose(checkedLeft);
+        Check(checkedLeft.IsChecked == true && compare.Left == entries[0], "clicking the checked request keeps its assignment");
+        Choose(Selector(1, "Сравнить справа"));
+        Check(compare.Left == entries[1] && compare.Right == entries[0] && checkedLeft.IsChecked == false,
+            "choosing the same request on the other side swaps the pair");
+        Choose(Selector(3, "Сравнить справа"));
+        var visibleUrls = VisibleCandidateUrls().ToArray();
+        Check(compare.Right == entries[2] && visibleUrls.Contains(entries[1].Request.Url) &&
+            visibleUrls.Contains(entries[2].Request.Url) && UrlsAreOnlyInList(),
+            "different URLs appear only in the candidate list");
         compare.AddEntries([entries[^1]], selectRight: true);
         Wait(() => compare.FindControl<TextBlock>("Summary")!.Text?.Contains("удалены из журнала") == true);
         Check(loads[^1] == 1, "expired candidate is reported when selected");
@@ -1299,7 +1443,8 @@ static void CheckInspectorTabs(MainWindow owner)
     using var png = pixel.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
     var now = DateTimeOffset.Now;
     session.Import([
-        new(new Packet { Url = $"https://{host}/json" }, new Packet { Status = 200, Text = "{}" }, now, 0),
+        new(new Packet { Url = $"https://{host}/json" }, new Packet { Status = 200,
+            Text = """[{"AssetType":1,"MarketValue":280.12,"Currency":"RUR","Optional":null}]""" }, now, 0),
         new(new Packet { Url = $"https://{host}/cached.png" }, new Packet { Status = 304 }, now, 0),
         new(new Packet { Url = $"https://{host}/image.png" },
             new Packet { Status = 200, Headers = [new("Content-Type", "image/png")], Body = png.ToArray() }, now, 0)
@@ -1387,9 +1532,67 @@ static void CheckInspectorTabs(MainWindow owner)
     }
     Select("/json");
     Check(body.IsVisible && tree.IsVisible && !image.IsVisible, "JSON responses keep body and tree tabs");
+    responseTabs.SelectedItem = tree;
+    CheckPacketTreeContrast(owner, response);
     app.ApplyTheme("Paper");
     session.Remove(rows.Select(row => row.Id).ToArray());
     Call(owner, "RefreshJournal");
+}
+
+static void CheckPacketTreeContrast(MainWindow owner, PacketInspector inspector)
+{
+    var tree = inspector.FindControl<TreeView>("BodyTree")!;
+    Wait(() => tree.Items.Count == 1);
+    var root = (TreeViewItem)tree.Items[0]!;
+    var item = (TreeViewItem)root.Items[0]!;
+    item.IsExpanded = true;
+    var fields = item.Items.OfType<TreeViewItem>().ToArray();
+    var selected = fields[0];
+    var hovered = fields[1];
+    var captions = fields.Prepend(item).Prepend(root).SelectMany(node => ((StackPanel)node.Header!).Children.OfType<TextBlock>()).ToArray();
+    var app = (App)Application.Current!;
+
+    static Border Row(TreeViewItem node) => node.GetVisualDescendants().OfType<Border>()
+        .Single(border => border.Name == "PART_LayoutRoot");
+    Point BackgroundPoint(TreeViewItem node)
+    {
+        var row = Row(node);
+        return row.TranslatePoint(new Point(row.Bounds.Width - 16, row.Bounds.Height / 2), owner)!.Value;
+    }
+
+    Wait(() => selected.Bounds.Width > 0);
+    owner.UpdateLayout();
+    var selectedPoint = BackgroundPoint(selected);
+    owner.MouseMove(selectedPoint);
+    owner.MouseDown(selectedPoint, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(selectedPoint, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => selected.IsSelected && Row(selected).IsPointerOver);
+    Check(Equals(Row(selected).Background, app.Resources["PacketTreeSelection"]) &&
+        Equals(Row(selected).BorderBrush, app.Resources["Accent"]), "the selected JSON row keeps its selection style under the pointer");
+    owner.MouseMove(BackgroundPoint(hovered));
+    Wait(() => hovered.IsPointerOver);
+
+    foreach (var (theme, _, _) in App.Themes)
+    {
+        app.ApplyTheme(theme);
+        using var frame = owner.CaptureRenderedFrame()!;
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+        Color PaintedBackground(TreeViewItem node)
+        {
+            var point = BackgroundPoint(node);
+            var pixel = bitmap.GetPixel((int)point.X, (int)point.Y);
+            return Color.FromRgb(pixel.Red, pixel.Green, pixel.Blue);
+        }
+
+        var backgrounds = new[] { PaintedBackground(selected), PaintedBackground(hovered), PaintedBackground(fields[2]) };
+        double minimumContrast = backgrounds.Min(background => captions.Min(caption =>
+            Contrast(background, ((ISolidColorBrush)caption.Foreground!).Color)));
+        Check(backgrounds.Distinct().Count() == backgrounds.Length && minimumContrast >= 4.5,
+            $"JSON tree text remains readable on normal, hovered and selected rows in {theme} ({minimumContrast:F2}:1)");
+    }
 }
 
 static void CheckJournalInspector(MainWindow owner)
@@ -1704,19 +1907,6 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     app.ApplyTheme(theme);
     searchPanel.Close();
 
-    static double Contrast(Avalonia.Media.Color first, Avalonia.Media.Color second)
-    {
-        static double Linear(byte channel)
-        {
-            double value = channel / 255.0;
-            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
-        }
-        static double Luminance(Avalonia.Media.Color color) => 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
-        double a = Luminance(first);
-        double b = Luminance(second);
-        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
-    }
-
     void CheckFieldSurface(TextBox field)
     {
         Wait(() => field.Bounds.Width > 0 && field.IsEffectivelyVisible);
@@ -1900,4 +2090,17 @@ static void Check(bool success, string label)
 {
     if (!success) throw new Exception(label);
     Console.WriteLine("PASS " + label);
+}
+
+static double Contrast(Color first, Color second)
+{
+    static double Linear(byte channel)
+    {
+        double value = channel / 255.0;
+        return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+    }
+    static double Luminance(Color color) => 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+    double a = Luminance(first);
+    double b = Luminance(second);
+    return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
 }

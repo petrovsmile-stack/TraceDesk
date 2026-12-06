@@ -25,6 +25,15 @@
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <Style Selector="AdornerLayer">
+      <Setter Property="DefaultFocusAdorner">
+        <Template>
+          <Border Name="KeyboardFocusUnderline" Height="3" Margin="3,0" CornerRadius="1" VerticalAlignment="Bottom"
+                  Background="{DynamicResource Focus}" BorderBrush="{DynamicResource Canvas}" BorderThickness="0,1,0,0"
+                  IsHitTestVisible="False" />
+        </Template>
+      </Setter>
+    </Style>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
     <StyleInclude Source="avares://TraceDesk.Avalonia/PacketInspectorStyles.axaml" />

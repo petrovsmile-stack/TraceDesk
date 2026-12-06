@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private HashSet<long>? filterUpdates;
     private bool refreshing;
     private bool reconcilingFilter;
+    private bool preservingJournalSelection;
     private Preferences settings = new();
     private GridLength sidebarWidth;
     private object? selectedDetails;
@@ -122,6 +123,7 @@ public sealed partial class MainWindow : Window
         StartJournalActions();
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
+        FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
         StartJournalConfiguration();
         AutoScroll.IsChecked = settings.AutoScroll;
         AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
@@ -393,7 +395,7 @@ public sealed partial class MainWindow : Window
                 {
                     var matching = await Task.Run(() => MatchRows(changes.Added, matches, operation.Token), operation.Token);
                     if (operation.IsCancellationRequested || closing) return;
-                    foreach (var item in matching) visibleEntries.InsertSorted(item);
+                    InsertJournalRows(matching);
                 }
                 catch (OperationCanceledException) when (operation.IsCancellationRequested) { return; }
                 catch (Exception ex) { Feedback.Text = ex.Message; }
@@ -401,13 +403,43 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                foreach (var item in changes.Added.Where(matches))
-                    visibleEntries.InsertSorted(item);
+                InsertJournalRows(changes.Added.Where(matches));
             }
             UpdateCounts();
             if (changes.Added.Length != 0) ScrollToLatestEntry();
         }
         finally { refreshing = false; }
+    }
+
+    private void InsertJournalRows(IEnumerable<Exchange> rows)
+    {
+        using var additions = rows.GetEnumerator();
+        if (!additions.MoveNext()) return;
+
+        var primary = Journal.SelectedItem as Exchange;
+        var selected = primary == null ? [] : Journal.SelectedItems.OfType<Exchange>().ToArray();
+        // DataGrid can replace the selection when an insertion shifts the current item's index.
+        preservingJournalSelection = primary != null;
+        try
+        {
+            do visibleEntries.InsertSorted(additions.Current);
+            while (additions.MoveNext());
+
+            if (primary == null) return;
+            if (!ReferenceEquals(Journal.SelectedItem, primary)) Journal.SelectedItem = primary;
+            if (Journal.SelectedItems.Count != selected.Length)
+            {
+                var retained = Journal.SelectedItems.OfType<Exchange>().ToHashSet();
+                foreach (var row in selected)
+                    if (!retained.Contains(row)) Journal.SelectedItems.Add(row);
+            }
+        }
+        finally
+        {
+            preservingJournalSelection = false;
+            if (primary != null && (!ReferenceEquals(Journal.SelectedItem, primary) || Journal.SelectedItems.Count != selected.Length))
+                UpdateJournalSelection();
+        }
     }
 
     private bool TrackSource(Exchange item, int delta)
@@ -673,7 +705,12 @@ public sealed partial class MainWindow : Window
 
     private void JournalSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!ready || closing) return;
+        if (!ready || closing || preservingJournalSelection) return;
+        UpdateJournalSelection();
+    }
+
+    private void UpdateJournalSelection()
+    {
         int selectedCount = Journal.SelectedItems.Count;
         JournalSelectionBar.IsVisible = selectedCount > 1;
         JournalSelectionCount.Text = $"Выбрано: {selectedCount:N0}";

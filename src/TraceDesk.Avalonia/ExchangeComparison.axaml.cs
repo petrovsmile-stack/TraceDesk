@@ -130,12 +130,12 @@ public sealed partial class ExchangeComparison : UserControl
         ChooseRequests.IsEnabled = candidates.Count != 0;
     }
 
-    private void ChooseLeft(object? sender, RoutedEventArgs e) => Choose((sender as Control)?.DataContext as ComparisonCandidate, true);
-    private void ChooseRight(object? sender, RoutedEventArgs e) => Choose((sender as Control)?.DataContext as ComparisonCandidate, false);
+    private void ChooseLeft(object? sender, RoutedEventArgs e) => Choose(sender as CheckBox, left: true);
+    private void ChooseRight(object? sender, RoutedEventArgs e) => Choose(sender as CheckBox, left: false);
 
-    private void Choose(ComparisonCandidate? candidate, bool left)
+    private void Choose(CheckBox? selector, bool left)
     {
-        if (candidate == null) return;
+        if (selector?.DataContext is not ComparisonCandidate candidate) return;
         var entry = candidate.Exchange;
         if (left)
         {
@@ -148,6 +148,7 @@ public sealed partial class ExchangeComparison : UserControl
             Right = entry;
         }
         CandidateChanged();
+        selector.SetCurrentValue(CheckBox.IsCheckedProperty, true);
     }
 
     private void CandidateChanged()
@@ -301,22 +302,12 @@ public sealed partial class ExchangeComparison : UserControl
 
     private void UpdateHeaders()
     {
-        LeftDetails.Text = Details(Left, "Слева");
-        RightDetails.Text = Details(Right, "Справа");
+        LeftDetails.Text = Details(Left);
+        RightDetails.Text = Details(Right);
         LeftSearchButton.IsEnabled = Left != null;
         RightSearchButton.IsEnabled = Right != null;
-        string? left = Left?.Request.Url, right = Right?.Request.Url;
-        bool shared = !string.IsNullOrEmpty(left) && left == right;
-        SetUrl(SharedUrl, shared ? left : null);
-        SetUrl(LeftUrl, shared ? null : left);
-        SetUrl(RightUrl, shared ? null : right);
 
-        static string Details(Exchange? entry, string label) => entry == null ? label :
-            $"{label} · #{entry.Id} · {entry.Request.Method} · {entry.Response.Status} · {JournalFormat.FormatTime(entry.Started)} · {JournalFormat.FormatDuration(entry.DurationMs)}";
-        static void SetUrl(UrlPreview label, string? url)
-        {
-            label.Text = url;
-            label.IsVisible = !string.IsNullOrEmpty(url);
-        }
+        static string Details(Exchange? entry) => entry == null ? "" :
+            $"#{entry.Id} · {entry.Request.Method} · {entry.Response.Status} · {JournalFormat.FormatTime(entry.Started)} · {JournalFormat.FormatDuration(entry.DurationMs)}";
     }
 }

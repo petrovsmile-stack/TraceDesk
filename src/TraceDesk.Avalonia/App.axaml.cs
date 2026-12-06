@@ -128,7 +128,8 @@ public sealed partial class App : Application
     {
         var theme = Themes.FirstOrDefault(theme => theme.Key == key);
         if (theme.Key == null) theme = Themes[0];
-        foreach (var (name, color) in Palettes[theme.Key])
+        var palette = Palettes[theme.Key];
+        foreach (var (name, color) in palette)
         {
             Resources[name] = new SolidColorBrush(color);
             if (name == "Accent") Resources["SystemAccentColor"] = color;
@@ -175,8 +176,10 @@ public sealed partial class App : Application
         };
         Resources["JournalToolbarSurface"] = signal ? Resources["Side"] : Resources["Surface"];
         Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources["SurfaceAlt"];
-        var hostAccent = Palettes[theme.Key]["Accent"];
+        var hostAccent = palette["Accent"];
         Resources["HostSelection"] = new SolidColorBrush(Color.FromArgb(25, hostAccent.R, hostAccent.G, hostAccent.B));
+        Resources["PacketTreeHover"] = new SolidColorBrush(palette["Hover"], 0.6);
+        Resources["PacketTreeSelection"] = new SolidColorBrush(palette["Selection"], 0.6);
         Resources["FilterGroupSurface"] = signal ? Resources["Canvas"] : Resources["Surface"];
         Resources["FilterInputSurface"] = signal ? Resources["SearchField"] : Resources["Surface"];
         Resources["FilterPrimary"] = signal ? new LinearGradientBrush
@@ -196,7 +199,7 @@ public sealed partial class App : Application
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);
         }
         else Styles.Remove(harborStyles);
-        var secondary = signal ? Palettes[theme.Key]["Muted"] :
+        var secondary = signal ? palette["Muted"] :
             theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
         Resources["JournalText"] = new SolidColorBrush(secondary);
         Resources["JournalDivider"] = Brush.Parse(signal ? "#80243049" : theme.Dark ? "#13FFFFFF" : "#18000000");

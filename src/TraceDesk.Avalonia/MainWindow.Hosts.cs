@@ -137,11 +137,12 @@ public sealed partial class MainWindow
                 {
                     if (choice.IsChecked == true) hosts.Add(host); else hosts.Remove(host);
                     ApplyFilters();
-                    bool hadFocus = choice.IsKeyboardFocusWithin;
+                    bool hadFocus = choice.IsFocused;
+                    var focusMethod = choice.Classes.Contains(":focus-visible") ? NavigationMethod.Tab : NavigationMethod.Pointer;
                     Dispatcher.UIThread.Post(() =>
                     {
                         RefreshSources(incremental: true);
-                        if (hadFocus) choice.Focus(NavigationMethod.Tab);
+                        if (hadFocus && !choice.IsFocused) choice.Focus(focusMethod);
                     }, DispatcherPriority.Background);
                 };
                 if (!pinned.Contains(host)) { desired.Add(hostRows[host] = choice); continue; }

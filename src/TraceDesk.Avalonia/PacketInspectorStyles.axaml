@@ -8,6 +8,17 @@
   <Style Selector="Border.rawFrame:focus-within">
     <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
   </Style>
+  <Style Selector="TreeView#BodyTree TreeViewItem /template/ Border#PART_LayoutRoot">
+    <Setter Property="BorderThickness" Value="2,0,0,0" />
+  </Style>
+  <Style Selector="TreeView#BodyTree TreeViewItem:not(:selected) /template/ Border#PART_LayoutRoot:pointerover">
+    <Setter Property="Background" Value="{DynamicResource PacketTreeHover}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="TreeView#BodyTree TreeViewItem:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource PacketTreeSelection}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="55,2,34,2" />
   </Style>
