@@ -26,8 +26,8 @@ public sealed partial class MainWindow
         {
             var selected = hosts.Concat(selectedPaths.Select(path => path.Host))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (selected.Length <= 1)
-                menu.Items.Add(Command("Начать шаг", () => BeginReproductionStep(selected.SingleOrDefault()), "Play"));
+            if (selected.Length == 0)
+                menu.Items.Add(Command("Начать шаг", () => BeginReproductionStep(null), "Play"));
             else
             {
                 var start = new MenuItem { Header = "Начать шаг" };
@@ -156,6 +156,8 @@ public sealed partial class MainWindow
         ReproductionStepsButton.IsEnabled = !savingReproductionStep && !openingReproductionSteps;
         FinishReproductionStepButton.Content = FinishReproductionStepLabel;
         CloseReproductionStepButton.IsVisible = viewing;
+        ExportHarMenu.Header = viewing ? "Экспорт шага в HAR…" : "Экспорт всего журнала в HAR…";
+        AdvancedFiltersMenu.IsEnabled = !viewing;
         JournalSearchRegion.IsEnabled = FilterTagStrip.IsEnabled = FilterButton.IsEnabled = FilterSetsButton.IsEnabled = !viewing;
         HostSearchRegion.IsEnabled = AllHostsButton.IsEnabled = HostChoices.IsEnabled = Applications.IsEnabled = !viewing;
         if (viewedReproductionStep is { } step)

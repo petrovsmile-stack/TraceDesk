@@ -218,7 +218,7 @@
           AutomationProperties.Name="Главное меню">
      <MenuItem Header="_Файл">
       <MenuItem Header="Загрузить HAR…" local:IconGlyph.Kind="Import" Click="ImportHar"/>
-      <MenuItem Header="Экспорт HAR…" local:IconGlyph.Kind="Export" Click="ExportAll"/>
+      <MenuItem Header="Экспорт всего журнала в HAR…" local:IconGlyph.Kind="Export" Click="ExportAll"/>
       <Separator/>
       <MenuItem x:Name="ClearLogItem" Header="Очистить журнал" local:IconGlyph.Kind="Clear" Click="ClearJournal"/>
      </MenuItem>

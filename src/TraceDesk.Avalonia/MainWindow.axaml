@@ -24,7 +24,7 @@
             Foreground="{DynamicResource Ink}" AutomationProperties.Name="Главное меню">
         <MenuItem Header="_Файл">
           <MenuItem Header="Загрузить HAR…" local:IconGlyph.MenuIcon="Import" Click="ImportHar" />
-          <MenuItem x:Name="ExportHarMenu" Header="Экспорт HAR…" local:IconGlyph.MenuIcon="Export" Click="ExportHar" />
+          <MenuItem x:Name="ExportHarMenu" Header="Экспорт всего журнала в HAR…" local:IconGlyph.MenuIcon="Export" Click="ExportHar" />
         </MenuItem>
         <MenuItem Header="_Вид">
           <MenuItem local:IconGlyph.MenuIcon="Palette" x:Name="ThemeMenu" Header="Тема оформления" />
@@ -32,7 +32,7 @@
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
           <MenuItem x:Name="HostCountsMenu" Header="Счётчики хостов" ToggleType="CheckBox" Click="ToggleHostCounts" />
-          <MenuItem Header="Фильтры журнала…" local:IconGlyph.MenuIcon="Filter" Click="EditAdvancedFilters" />
+          <MenuItem x:Name="AdvancedFiltersMenu" Header="Фильтры журнала…" local:IconGlyph.MenuIcon="Filter" Click="EditAdvancedFilters" />
         </MenuItem>
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />
