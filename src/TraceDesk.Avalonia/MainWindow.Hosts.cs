@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
 using TraceDesk.Core;
@@ -47,11 +48,20 @@ public sealed partial class MainWindow
 
     private static TextBlock SourceGroup(string label) => new() { Text = label, Classes = { "sourceGroup" } };
 
-    private static CheckBox SourceChoice(string name, bool selected, Border? count = null)
+    private static CheckBox SourceChoice(string name, bool selected, Border? count = null, bool showFileIcon = false)
     {
         var caption = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         Control content = caption;
-        if (count != null)
+        if (showFileIcon)
+        {
+            var icon = new IconGlyph { Kind = "File", Width = 14, Height = 14 };
+            icon.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("SideInk"));
+            var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 5 };
+            Add(row, icon, 0);
+            Add(row, caption, 0, 1);
+            content = row;
+        }
+        else if (count != null)
         {
             var row = new Grid { ColumnDefinitions = new("*,Auto") };
             Add(row, caption, 0);

@@ -19,16 +19,15 @@ public sealed partial class MainWindow : Window
     private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false,
         bool AutoScroll = true, TimingMode Timings = TimingMode.Basic, string? NetworkAddress = null);
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
-    private const string UnknownApplication = "Источник неизвестен";
     private readonly string directory;
     private readonly TraceSession session;
     private readonly SystemProxyConnection? systemProxy;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Dictionary<long, Exchange> entries = [];
     private readonly Dictionary<string, int> hostCounts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, int> appCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<JournalSource, int> appCounts = new(JournalSource.Comparer);
     private readonly HashSet<string> hosts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> applications = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<JournalSource> applications = new(JournalSource.Comparer);
     private JournalView visibleEntries = new([]);
     private CancellationTokenSource? filterWork;
     private CancellationTokenSource? incrementalFilterWork;
@@ -451,12 +450,14 @@ public sealed partial class MainWindow : Window
         TrackPath(item, delta);
         bool hostsChanged = ChangeCount(hostCounts, item.Host, delta);
         UpdateHostBadge(item.Host);
-        return hostsChanged | ChangeCount(appCounts, item.ClientApplication ?? UnknownApplication, delta);
+        return hostsChanged | ChangeCount(appCounts, item.Source, delta);
     }
 
-    private static bool ChangeCount(Dictionary<string, int> counts, string key, int delta)
+    private static bool ChangeCount(Dictionary<string, int> counts, string key, int delta) =>
+        !string.IsNullOrWhiteSpace(key) && ChangeCount<string>(counts, key, delta);
+
+    private static bool ChangeCount<TKey>(Dictionary<TKey, int> counts, TKey key, int delta) where TKey : notnull
     {
-        if (string.IsNullOrWhiteSpace(key)) return false;
         int previous = counts.GetValueOrDefault(key);
         int next = previous + delta;
         if (next == 0) counts.Remove(key);
@@ -470,7 +471,7 @@ public sealed partial class MainWindow : Window
 
         var hostNames = new HashSet<string>(hosts, hosts.Comparer);
         var paths = selectedPaths.ToArray();
-        var apps = new HashSet<string>(applications, applications.Comparer);
+        var apps = new HashSet<JournalSource>(applications, applications.Comparer);
         var filter = draft ?? CurrentFilter();
         var groups = filter.Groups.Where(group => group.Conditions.Any(condition => condition.Active)).ToArray();
         bool anyGroup = filter.MatchAnyGroup;
@@ -487,7 +488,7 @@ public sealed partial class MainWindow : Window
                 return (hostNames.Count == 0 && paths.Length == 0 || hostNames.Contains(item.Host) ||
                     paths.Any(path => path.Host.Equals(item.Host, StringComparison.OrdinalIgnoreCase) &&
                         (item.Path == path.Path || item.Path.StartsWith(path.Path + "/", StringComparison.Ordinal)))) &&
-                    (apps.Count == 0 || apps.Contains(item.ClientApplication ?? UnknownApplication)) &&
+                    (apps.Count == 0 || apps.Contains(item.Source)) &&
                     (method == 0 || FilterMethods[method] == item.Request.Method ||
                         FilterMethods[method] == "WSS" && item.Socket != null) &&
                     (protocols.Length == 0 || protocols.Contains(ProtocolOf(item))) &&
@@ -652,19 +653,19 @@ public sealed partial class MainWindow : Window
         var panel = ApplicationChoices;
         var selection = applications;
         panel.Children.Clear();
-        var all = appCounts.Keys.Concat(selection).Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray();
+        var all = appCounts.Keys.Union(selection, JournalSource.Comparer)
+            .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
         if (selection.Count > 0) AddGroup("Выбранные", all.Where(selection.Contains));
         AddGroup("В журнале", all.Where(item => !selection.Contains(item)));
 
-        void AddGroup(string label, IEnumerable<string> sources)
+        void AddGroup(string label, IEnumerable<JournalSource> sources)
         {
             var group = sources.ToArray();
             if (group.Length == 0) return;
             panel.Children.Add(SourceGroup(label));
-            foreach (string source in group)
+            foreach (var source in group)
             {
-                var choice = SourceChoice(source, selection.Contains(source));
+                var choice = SourceChoice(source.DisplayName, selection.Contains(source), showFileIcon: source.IsFile);
                 choice.IsCheckedChanged += (_, _) =>
                 {
                     if (choice.IsChecked == true) selection.Add(source);
@@ -832,8 +833,9 @@ public sealed partial class MainWindow : Window
                 Title = "Загрузить HAR", FileTypeFilter = [HarFile], AllowMultiple = false
             });
             if (files.FirstOrDefault() is not { } file) return;
+            string fileName = file.Name;
             await using var stream = await file.OpenReadAsync();
-            await Task.Run(() => session.Import(JournalImport.ReadHar(stream)));
+            await Task.Run(() => session.Import(JournalImport.ReadHar(stream), fileName));
             RefreshJournal();
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }

@@ -12,7 +12,7 @@ public enum IconKind
     Filter, Collapse, Expand, Export, Clear, LayoutRight, LayoutBottom, Search, Copy,
     Save, Edit, Send, Check, Close, Pause, Script, Map, Lock, Unlock, Transform, Folder, Add, More,
     ArrowUp, ArrowDown, Eye, EyeOff, Minimize, Maximize, RestoreSize, ChevronDown,
-    Import, Palette, Wrap, Compare, Keyboard, Hosts, Pin, Comment, Cut, Paste, Help, ClearFilter, Clock
+    Import, Palette, Wrap, Compare, Keyboard, Hosts, Pin, Comment, Cut, Paste, Help, ClearFilter, Clock, File
 }
 
 /// <summary>Monochrome 24-unit stroke icons. Buttons retain their original content and automation names.</summary>

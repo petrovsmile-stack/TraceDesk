@@ -17,7 +17,7 @@ public partial class MainWindow
         Dictionary<string, Dictionary<string, string>>? ComparisonArrayKeys = null, string CompareShortcut = "D", string DeleteShortcut = "Del",
         string[]? UrlSearchHistory = null, string CommentShortcut = "C",
         string PreviousDifferenceShortcut = "S", string NextDifferenceShortcut = "J",
-        string EditReplayShortcut = "R", string EditAliasShortcut = "F2");
+        string EditReplayShortcut = "R", string EditAliasShortcut = "F2", string[]? ImportedFiles = null);
     private string PreferenceFile => Path.Combine(directory,"journal-preferences.json");
     private void LoadPreferences()
     {
@@ -57,7 +57,8 @@ public partial class MainWindow
             urlSearchHistory = (p.UrlSearchHistory ?? []).Where(value => !string.IsNullOrWhiteSpace(value))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Take(UrlHistoryLimit).ToArray();
             pinnedHosts.UnionWith(p.Pins ?? []); selectedHosts.UnionWith(p.Hosts ?? []);
-            selectedApplications.UnionWith(p.Applications ?? []);
+            selectedApplications.UnionWith((p.Applications ?? []).Select(name => new JournalSource(name)));
+            selectedApplications.UnionWith((p.ImportedFiles ?? []).Select(name => new JournalSource(name, IsFile: true)));
             if (p.SelectedPaths != null)
                 foreach (var (host,path) in p.SelectedPaths)
                     if (pinnedHosts.Contains(host) && selectedHosts.Contains(host) && path?.StartsWith('/') == true)
@@ -82,7 +83,9 @@ public partial class MainWindow
         var tmp=PreferenceFile+"."+Guid.NewGuid().ToString("N")+".tmp";
         try
         {
-            var p=new Preferences(aliases,endpointColors,[..pinnedHosts],[..selectedHosts],Search.Text,filterGroups,journalMethod,journalStatusClass,includedHosts,excludedHosts,globalAliases,aliasRules,updatedSets ?? filterSets,wrapLines,wrapShortcut,filtersShortcut,methodPaused,statusPaused,JournalAutoScroll.IsChecked == true,selectedPaths,[..selectedApplications],comparisonArrayKeys,compareShortcut,deleteShortcut,urlSearchHistory,commentShortcut,previousDifferenceShortcut,nextDifferenceShortcut,editReplayShortcut,editAliasShortcut);
+            var p=new Preferences(aliases,endpointColors,[..pinnedHosts],[..selectedHosts],Search.Text,filterGroups,journalMethod,journalStatusClass,includedHosts,excludedHosts,globalAliases,aliasRules,updatedSets ?? filterSets,wrapLines,wrapShortcut,filtersShortcut,methodPaused,statusPaused,JournalAutoScroll.IsChecked == true,selectedPaths,
+                [..selectedApplications.Where(source => !source.IsFile).Select(source => source.Name)],comparisonArrayKeys,compareShortcut,deleteShortcut,urlSearchHistory,commentShortcut,previousDifferenceShortcut,nextDifferenceShortcut,editReplayShortcut,editAliasShortcut,
+                ImportedFiles: [..selectedApplications.Where(source => source.IsFile).Select(source => source.Name)]);
             File.WriteAllText(tmp,JsonSerializer.Serialize(p)); File.Move(tmp,PreferenceFile,true);
             if (updatedSets != null) filterSets = updatedSets;
             return true;

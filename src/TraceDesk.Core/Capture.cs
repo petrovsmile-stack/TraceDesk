@@ -42,6 +42,17 @@ public sealed class Packet
     };
 }
 
+internal readonly record struct JournalSource(string Name, bool IsFile = false)
+{
+    public static IEqualityComparer<JournalSource> Comparer { get; } = EqualityComparer<JournalSource>.Create(
+        (left, right) => left.IsFile == right.IsFile && NameComparer(left.IsFile).Equals(left.Name, right.Name),
+        source => HashCode.Combine(source.IsFile, NameComparer(source.IsFile).GetHashCode(source.Name)));
+
+    public string DisplayName => Name.Length == 0 ? "Источник неизвестен" : Name;
+
+    private static StringComparer NameComparer(bool isFile) => isFile ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+}
+
 public sealed class Exchange
 {
     private volatile Uri? cachedAddress;
@@ -62,6 +73,9 @@ public sealed class Exchange
     public string EndpointColor {get;set;} = "";
     public string Alias { get; set; } = "";
     public string? ClientApplication { get; init; }
+    public string? ImportedFileName { get; init; }
+    public string? SourceName => ImportedFileName ?? ClientApplication;
+    internal JournalSource Source => new(SourceName ?? "", ImportedFileName != null);
     public string Host => Address?.Host ?? "";
     public string Path => Address?.AbsolutePath ?? "";
     public string Query => Address?.Query.TrimStart('?') ?? "";

@@ -301,7 +301,7 @@ public sealed class TraceSession : IAsyncDisposable
     }
 
     private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
-        long? requestBytes = null, long? responseBytes = null)
+        long? requestBytes = null, long? responseBytes = null, string? importedFileName = null)
     {
         var timings = request.Clock?.Finish();
         var saved = request.Copy(BodyLimit);
@@ -312,6 +312,7 @@ public sealed class TraceSession : IAsyncDisposable
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).ToArray() };
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
             Timings = timings,
+            ImportedFileName = importedFileName,
             ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
@@ -482,14 +483,15 @@ public sealed class TraceSession : IAsyncDisposable
             row.Pinned=pinned; row.Comment=comment; row.Color=color;
         }
     }
-    public void Import(IEnumerable<JournalImport.Entry> items)
+    public void Import(IEnumerable<JournalImport.Entry> items, string? fileName = null)
     {
         IndexReady.GetAwaiter().GetResult();
+        if (string.IsNullOrEmpty(fileName)) fileName = null;
         Exchange? last;
         lock (mutation)
         {
             var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
-                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes)));
+                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes,fileName)));
             lock (gate)
             {
                 foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }

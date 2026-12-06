@@ -37,6 +37,12 @@ internal static partial class Program
                     try { await CheckUrlSearch(testData.FullName, new TestProxySettings()); }
                     finally { testData.Delete(true); }
                 }
+                else if (args is ["--imported-file-sources"])
+                {
+                    var testData = Directory.CreateTempSubdirectory("tracedesk-imported-file-sources-");
+                    try { await CheckImportedFileSources(testData.FullName, new TestProxySettings()); }
+                    finally { testData.Delete(true); }
+                }
                 else if (args is ["--workspace-tabs"])
                 {
                     var testData = Directory.CreateTempSubdirectory("tracedesk-workspace-tabs-");
@@ -157,6 +163,7 @@ internal static partial class Program
             await CheckScriptPreview(window);
             await CheckPinnedPaths(Path.Combine(data, "pinned-paths"), settings);
             await CheckApplicationSources(Path.Combine(data, "applications"), settings);
+            await CheckImportedFileSources(Path.Combine(data, "imported-files"), settings);
             await CheckBreakpointQueue(Path.Combine(data, "breakpoint-queue"), serverPort);
             await CheckMcp(serverPort);
             CheckJsonColors(window, data);

@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private readonly JournalEntries entries = [];
     private readonly Dictionary<long,Exchange> displayedRows = [];
     private readonly Dictionary<string,int> hostCounts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string,int> applicationCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<JournalSource,int> applicationCounts = new(JournalSource.Comparer);
     private readonly ICollectionView view;
     private readonly DispatcherTimer journalSizeTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     private (long? Bytes, int Limit)? displayedJournalSize;
@@ -333,7 +333,7 @@ public partial class MainWindow : Window
             if (!displayedRows.Remove(id,out var old)) continue;
             TrackPinnedPath(old,-1);
             TrackCount(hostCounts,old.Host,-1);
-            TrackCount(applicationCounts,old.ClientApplication ?? "",-1);
+            TrackCount(applicationCounts,old.Source,-1);
             if (bulkRemoval==null) entries.Remove(old);
         }
         var batch=new List<Exchange>();
@@ -343,7 +343,7 @@ public partial class MainWindow : Window
             item.EndpointColor = endpointColors.GetValueOrDefault(item.EndpointKey, "");
             batch.Add(item);
             TrackCount(hostCounts,item.Host,1);
-            TrackCount(applicationCounts,item.ClientApplication ?? "",1);
+            TrackCount(applicationCounts,item.Source,1);
             TrackPinnedPath(item, 1);
             if (follow && Filter(item)) newest = item;
         }
@@ -361,7 +361,7 @@ public partial class MainWindow : Window
         UpdateJournalView();
         if (initialized) UpdateConnectionUi();
     }
-    private static void TrackCount(Dictionary<string,int> counts,string key,int delta)
+    private static void TrackCount<TKey>(Dictionary<TKey,int> counts,TKey key,int delta) where TKey : notnull
     {
         int count=counts.GetValueOrDefault(key)+delta;
         if (count==0) counts.Remove(key); else counts[key]=count;
@@ -370,7 +370,7 @@ public partial class MainWindow : Window
     {
         try { return obj is Exchange x && x.UrlContains(appliedUrlSearch)
             && MatchesHostSelection(x)
-            && (selectedApplications.Count == 0 || selectedApplications.Contains(x.ClientApplication ?? ""))
+            && (selectedApplications.Count == 0 || selectedApplications.Contains(x.Source))
             && MatchJournalFilters(x); }
         catch (JournalEntryExpiredException) { return false; }
     }

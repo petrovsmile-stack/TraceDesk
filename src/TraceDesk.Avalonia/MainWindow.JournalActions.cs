@@ -213,7 +213,7 @@ public sealed partial class MainWindow
             "№" => entry.Id.ToString(),
             "Путь" => entry.Path,
             "TLS" => entry.Encrypted ? "TLS" : "—",
-            "Приложение" => entry.ClientApplication ?? UnknownApplication,
+            "Приложение" => entry.Source.DisplayName,
             "Примечание" => entry.Note,
             "Комментарий" => entry.Comment,
             _ => entry.Request.Url

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TraceDesk.Core;
 
@@ -21,7 +22,8 @@ internal sealed class DiskJournal : IDisposable
     private const int WalSizeLimit = 8 * 1024 * 1024;
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
-        string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null, bool? ResponseHeadersSent = null, string? TransferError = null, ExchangeTimings? Timings = null);
+        string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null, bool? ResponseHeadersSent = null, string? TransferError = null, ExchangeTimings? Timings = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImportedFileName = null);
     private sealed record Payload(JournalPacketData Request, JournalPacketData Response, string? Head,
         long RawLength, string? RawType, byte[]? SeparateRawBody, bool RawKeepAlive = false)
     {
@@ -180,7 +182,7 @@ internal sealed class DiskJournal : IDisposable
         return new Exchange
         {
             Id=m.Id, ParentId=m.Parent, Started=m.Started, DurationMs=m.Duration, Timings=m.Timings, RequestBytes=m.RequestBytes, StoredBodyPreview=m.BodyPreview,
-            ResponseBytes=m.ResponseBytes, ClientApplication=m.App, Note=m.Note, IsTunnel=m.Tunnel,
+            ResponseBytes=m.ResponseBytes, ClientApplication=m.App, ImportedFileName=m.ImportedFileName, Note=m.Note, IsTunnel=m.Tunnel,
             Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, CapturedBodyLength=m.RequestLength, LoadHeaders=()=>Headers(false), LoadBody=()=>Body(false) },
             Response=new Packet { ResponseHeadersSent=m.ResponseHeadersSent, TransferError=m.TransferError, StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
             ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, LoadIncoming=Incoming, LoadDetails=Load,
@@ -218,7 +220,8 @@ internal sealed class DiskJournal : IDisposable
             row.RequestBytes > 0 && row.Query.Length == 0 ? Exchange.PreviewBody(row.Request.Body) : null, SplitBodies: true, RequestLength: row.Request.Body.Length,
             ResponseLength: row.Response.Body.Length, Image: HttpInspectorData.IsImageResponse(row),
             StreamedWithoutLength: row.Response.StreamedWithoutLength, ClientKeepAlive: raw?.KeepAlive,
-            ResponseHeadersSent: row.Response.ResponseHeadersSent, TransferError: row.Response.TransferError, Timings: row.Timings);
+            ResponseHeadersSent: row.Response.ResponseHeadersSent, TransferError: row.Response.TransferError, Timings: row.Timings,
+            ImportedFileName: row.ImportedFileName);
         var payload = new Payload(new(row.Request.Headers,row.Request.Body), new(row.Response.Headers,row.Response.Body),
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
             raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);

@@ -61,6 +61,7 @@ try
     if (args is ["--verify-hosts"])
     {
         CheckHostUpdates(owner);
+        CheckImportedFileSources(owner);
         return;
     }
     if (args is ["--verify-journal-toolbar"])
@@ -148,6 +149,7 @@ try
     CheckNativeCaptionMenu(owner);
     CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
+    CheckImportedFileSources(owner);
     var statusLabel = owner.FindControl<TextBlock>("CaptureState")!;
     var address = owner.FindControl<Button>("Listener")!.GetVisualDescendants().OfType<TextBlock>().Single();
     var indicator = owner.FindControl<Avalonia.Controls.Shapes.Ellipse>("CaptureLight")!;
@@ -1168,6 +1170,39 @@ static void CheckHostUpdates(MainWindow owner)
         "the host row context menu keeps its host commands");
     Check(countMenu.IsChecked && totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
         "the host row context menu restores current counts and updates the View menu");
+}
+
+static void CheckImportedFileSources(MainWindow owner)
+{
+    const string fileName = "Сценарий.har";
+    var session = Field<TraceSession>(owner, "session");
+    using var file = new MemoryStream("""{"log":{"entries":[{"request":{"method":"GET","url":"https://import.test/from-file"},"response":{"status":200}}]}}"""u8.ToArray());
+    session.Import(JournalImport.ReadHar(file), fileName);
+    session.Import([new(new Packet { Url = "https://import.test/from-app", ClientApplication = fileName },
+        new Packet { Status = 200 }, DateTimeOffset.Now, 0)]);
+    Call(owner, "RefreshJournal");
+
+    var choices = owner.FindControl<StackPanel>("ApplicationChoices")!;
+    CheckBox FileChoice() => choices.Children.OfType<CheckBox>().Single(box =>
+        AutomationProperties.GetName(box) == fileName && box.Content is Grid);
+    foreach (string theme in new[] { "Paper", "Midnight" })
+    {
+        var app = (App)Application.Current!;
+        app.ApplyTheme(theme);
+        var row = (Grid)FileChoice().Content!;
+        var icon = row.Children.OfType<IconGlyph>().Single();
+        var name = row.Children.OfType<TextBlock>().Single();
+        Wait(() => Equals(icon.Foreground, app.Resources["SideInk"]) && icon.Bounds.Width > 0);
+        Check(icon.Kind == "File" && name.Text == fileName && icon.Bounds.Right < name.Bounds.Left,
+            $"the import source shows a themed file icon before the complete filename in {theme}");
+    }
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    FileChoice().IsChecked = true;
+    Wait(() => journal.ItemsSource.OfType<Exchange>().Select(row => row.Path).SequenceEqual(["/from-file"]));
+    FileChoice().IsChecked = false;
+    session.Remove(session.Snapshot().Where(row => row.Host == "import.test").Select(row => row.Id));
+    Call(owner, "RefreshJournal");
+    Dispatcher.UIThread.RunJobs();
 }
 
 static void CheckJournalAutoScrollSelection(MainWindow owner)

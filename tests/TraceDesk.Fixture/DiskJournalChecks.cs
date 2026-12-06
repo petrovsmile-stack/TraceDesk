@@ -218,11 +218,13 @@ internal static class DiskJournalChecks
             using var har = new MemoryStream();
             CaptureTools.WriteHar(har, [entry]);
             har.Position = 0;
-            first.Import(JournalImport.ReadHar(har));
+            first.Import(JournalImport.ReadHar(har), "Сценарий.har");
             if (other.Snapshot().Length != 0) throw new Exception("Profiles share data");
         }
         await using var reopened = new TraceSession(profile);
         var row = reopened.Snapshot().Single();
+        if (row.ImportedFileName != "Сценарий.har" || row.ClientApplication != null)
+            throw new Exception("HAR filename was lost or restored as a client application");
         if (!row.Request.Body.SequenceEqual(binary) || !row.Response.Body.SequenceEqual(binary) ||
             row.RequestBytes != 17 || row.ResponseBytes != 9 || !row.RequestTruncated || !row.ResponseTruncated ||
             row.Response.ResponseHeadersSent != true || row.Response.TransferError != "partial")

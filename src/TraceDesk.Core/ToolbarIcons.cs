@@ -25,6 +25,7 @@ internal static class ToolbarIcons
         ["LayoutBottom"] = "M3,4.5 H21 V19.5 H3 Z M3,13 H21",
         ["Search"] = "M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 M14.8,14.8 L21,21",
         ["Copy"] = "M8,7 H20 V21 H8 Z M5,17 H3.5 V3 H15 V4.5",
+        ["File"] = "M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19",
         ["Save"] = "M4,3.5 H17 L20.5,7 V20.5 H4 Z M8,4 V9 H16 V4 M8,20 V14 H16 V20",
         ["Edit"] = "M4,20 L5,15 16.5,3.5 20.5,7.5 9,19 Z M14,6 L18,10",
         ["Send"] = "M3,10 L21,3 16,21 11,14 Z M11,14 L21,3",

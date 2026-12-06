@@ -49,7 +49,8 @@ internal static partial class Program
                     "состояние захвата и адрес доступны внизу при свёрнутой панели");
                 Click(window.ExpandHostsButton);
             }
-            CheckBox Choice(string name) => window.ApplicationChoices.Children.OfType<CheckBox>().Single(box => Equals(box.Tag, name));
+            CheckBox Choice(string name) => window.ApplicationChoices.Children.OfType<CheckBox>()
+                .Single(box => Equals(box.Tag, new JournalSource(name)));
             void Select(string name)
             {
                 var box = Choice(name);
@@ -77,6 +78,43 @@ internal static partial class Program
             Click(FindButton(window, "Сбросить фильтры"));
             CheckThat(window.Journal.Items.Count == 3 && Choice("curl").IsChecked == false, "сброс фильтра приложений");
             Console.WriteLine("PASS WPF: separate curl and .NET client processes, application selection and unknown HAR source.");
+        }
+        finally { window.Close(); await WaitUntil(() => !window.IsLoaded); }
+    }
+
+    private static async Task CheckImportedFileSources(string directory, IUserProxySettings settings)
+    {
+        const string fileName = "Сценарий.har";
+        await using (var seed = new TraceSession(directory))
+        {
+            seed.Import([new(new Packet { Url = "https://import.test/from-app", ClientApplication = fileName },
+                new Packet { Status = 200 }, DateTimeOffset.UtcNow, 0)]);
+        }
+        var window = new MainWindow(directory, settings) { Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        window.Show();
+        try
+        {
+            using var har = new MemoryStream("""{"log":{"entries":[{"request":{"method":"GET","url":"https://import.test/from-file"},"response":{"status":200}}]}}"""u8.ToArray());
+            window.ImportJournal(har, fileName);
+            await WaitUntil(() => window.Journal.Items.Count == 2);
+            var file = window.ApplicationChoices.Children.OfType<CheckBox>()
+                .Single(box => Equals(box.Tag, new JournalSource(fileName, IsFile: true)));
+            CheckThat(file.Content is DockPanel row && row.Children[0] is IconGlyph { Kind: IconKind.File } &&
+                row.Children[1] is TextBlock { Text: fileName }, "имя импорта со значком файла");
+            file.IsChecked = true;
+            file.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            CheckThat(window.Journal.Items.Cast<Exchange>().Single().ImportedFileName == fileName,
+                "импорт фильтруется отдельно от одноимённого процесса");
+        }
+        finally { window.Close(); await WaitUntil(() => !window.IsLoaded); }
+        window = new MainWindow(directory, settings) { Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        window.Show();
+        try
+        {
+            await WaitUntil(() => window.Journal.Items.Count == 1);
+            CheckThat(window.Journal.Items.Cast<Exchange>().Single().ImportedFileName == fileName,
+                "имя и выбранный фильтр файла восстанавливаются при повторном открытии");
+            Console.WriteLine("PASS WPF: imported filename, file icon and persistent source filter.");
         }
         finally { window.Close(); await WaitUntil(() => !window.IsLoaded); }
     }
