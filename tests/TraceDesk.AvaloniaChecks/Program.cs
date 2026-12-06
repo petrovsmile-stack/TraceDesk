@@ -24,6 +24,9 @@ if (args is ["--inspect-proxyman", var profileDirectory])
     return;
 }
 
+if (args.Length == 0 || args is ["--verify-updates"]) await ReleaseUpdateChecks.RunAsync();
+if (args is ["--verify-updates"]) return;
+
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .SetupWithoutStarting();
 AvaloniaSynchronizationContext.InstallIfNeeded();
@@ -752,6 +755,9 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var groups = nativeMenu.Items.OfType<NativeMenuItem>().ToArray();
     Check(groups.Select(item => item.Header).SequenceEqual(["Файл", "Вид", "Инструменты", "Настройки", "Справка"]),
         "macOS native menu contains all caption menu groups without access key markers");
+    Check(groups.Single(item => item.Header == "Справка").Menu!.Items.OfType<NativeMenuItem>()
+        .Any(item => item.Header == "Проверить обновления…" && item.Command?.CanExecute(null) == true),
+        "macOS native Help menu can check for updates");
     var view = groups.Single(item => item.Header == "Вид").Menu!;
     var settings = groups.Single(item => item.Header == "Настройки").Menu!;
     NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);

@@ -9,6 +9,10 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
+    private static string AppVersion { get; } = typeof(MainWindow).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]
+        ?? typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+
     private bool tourOpen;
     private async void SendSampleRequest(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
     {
@@ -42,15 +46,12 @@ public sealed partial class MainWindow
 
     internal async void ShowAbout(object? sender, RoutedEventArgs e)
     {
-        var assembly = typeof(MainWindow).Assembly;
-        string? version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion.Split('+', 2)[0] ?? assembly.GetName().Version?.ToString(3);
         var name = Label("TraceDesk Avalonia");
         name.FontSize = 18;
         await Dialog("О программе", new StackPanel { Width = 300, Spacing = 8, Children =
         {
             name,
-            new SelectableTextBlock { Text = $"Версия {version}" }
+            new SelectableTextBlock { Text = $"Версия {AppVersion}" }
         }});
     }
 

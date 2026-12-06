@@ -71,6 +71,7 @@
         <MenuItem Header="_Справка">
           <MenuItem Header="Справка TraceDesk" local:IconGlyph.MenuIcon="Help" Click="ShowFullHelp" InputGesture="F1" />
           <MenuItem Header="Знакомство с TraceDesk…" local:IconGlyph.MenuIcon="Help" Click="OpenTour" />
+          <MenuItem x:Name="CheckForUpdatesMenu" Header="Проверить обновления…" local:IconGlyph.MenuIcon="Import" Click="CheckForUpdates" />
           <Separator />
           <MenuItem Header="О программе…" local:IconGlyph.MenuIcon="Help" Click="ShowAbout" />
         </MenuItem>
