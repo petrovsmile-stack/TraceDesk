@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using System.Reflection;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -53,6 +54,20 @@ public sealed partial class MainWindow
             name,
             new SelectableTextBlock { Text = $"Версия {AppVersion}" }
         }});
+    }
+
+    private async void OpenDiagnosticsFolder(object? sender, RoutedEventArgs e)
+    {
+        var path = AppDiagnostics.DirectoryPath;
+        try
+        {
+            if (path != null && Directory.Exists(path) && await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(path))) return;
+            Feedback.Text = "Папка логов недоступна. " + path;
+        }
+        catch (Exception ex)
+        {
+            Feedback.Text = "Не удалось открыть папку логов. " + ex.Message;
+        }
     }
 
     private async void ShowFullHelp(object? sender, RoutedEventArgs e)

@@ -254,6 +254,7 @@
      <MenuItem Header="_Справка">
       <MenuItem x:Name="GuideItem" Header="Справка TraceDesk" local:IconGlyph.Kind="Help" Command="ApplicationCommands.Help" InputGestureText="F1"/>
       <MenuItem x:Name="TourItem" Header="Знакомство с TraceDesk…" local:IconGlyph.Kind="Play" Click="OpenTour"/>
+      <MenuItem Header="Открыть папку логов…" local:IconGlyph.Kind="Folder" Click="OpenDiagnosticsFolder"/>
      </MenuItem>
     </Menu>
    </StackPanel>

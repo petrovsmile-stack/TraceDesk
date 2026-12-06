@@ -32,6 +32,7 @@ public sealed partial class MainWindow
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SocketException or ArgumentException)
             {
+                AppDiagnostics.Error("Сбой сервера MCP", ex);
                 McpAccessMenu.IsEnabled = false;
                 Feedback.Text = "Не удалось запустить MCP. " + ex.Message;
             }

@@ -86,9 +86,17 @@ public sealed class TraceSession : IAsyncDisposable
             sequence = journal.LastId;
             void ReadIndex()
             {
-                var stored = journal.ReadIndex();
-                lock (gate)
-                    foreach (var entry in stored) byId.Add(entry.Id, rows.AddLast(entry));
+                try
+                {
+                    var stored = journal.ReadIndex();
+                    lock (gate)
+                        foreach (var entry in stored) byId.Add(entry.Id, rows.AddLast(entry));
+                }
+                catch (Exception ex) when (backgroundIndex)
+                {
+                    AppDiagnostics.Error("Не удалось загрузить индекс журнала трафика", ex);
+                    throw;
+                }
             }
             if (backgroundIndex) IndexReady = Task.Run(ReadIndex);
             else { ReadIndex(); IndexReady = Task.CompletedTask; }
@@ -330,7 +338,12 @@ public sealed class TraceSession : IAsyncDisposable
                 }
             }
         }
-        catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); return row; }
+        catch (IOException ex)
+        {
+            AppDiagnostics.Error("Не удалось записать обмен в журнал трафика", ex);
+            JournalWriteFailed?.Invoke(ex.Message);
+            return row;
+        }
         Recorded?.Invoke(row);
         return row;
     }
@@ -366,6 +379,8 @@ public sealed class TraceSession : IAsyncDisposable
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                if (IndexReady.IsCompletedSuccessfully)
+                    AppDiagnostics.Error("Не удалось записать изменения в журнал трафика", ex);
                 barrier?.TrySetException(ex);
                 dispatching = this;
                 try { JournalWriteFailed?.Invoke(ex.Message); }

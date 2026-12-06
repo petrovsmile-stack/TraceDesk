@@ -6,14 +6,16 @@ namespace TraceDesk.Avalonia;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
-        if (args.Contains("--mcp", StringComparer.Ordinal))
+        bool mcp = args.Contains("--mcp", StringComparer.Ordinal);
+        return AppDiagnostics.Run(AppDiagnostics.DefaultDirectory("Avalonia"), () =>
         {
+            if (!mcp) return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+
             var directory = AvaloniaResourceLocation.Resolve(App.ProfileDirectory, apply: false, out _);
             JournalMcp.RunStdio(JournalMcp.AvaloniaPipeName(directory)).GetAwaiter().GetResult();
-            return;
-        }
-        AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+            return 0;
+        }, desktop: !mcp);
     }
 }

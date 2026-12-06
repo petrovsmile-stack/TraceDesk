@@ -8,6 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>TraceDesk</AssemblyName>
     <RootNamespace>TraceDesk.Desktop</RootNamespace>
+    <StartupObject>TraceDesk.Desktop.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="TraceDesk.ico"/>

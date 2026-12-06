@@ -32,6 +32,7 @@ internal static class AvaloniaResourceLocation
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
+            AppDiagnostics.Error("Не удалось открыть папку ресурсов TraceDesk", ex);
             warning = $"Используется папка {active}. {ex.Message}";
             return active;
         }

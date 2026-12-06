@@ -24,6 +24,9 @@ if (args is ["--inspect-proxyman", var profileDirectory])
     return;
 }
 
+DiagnosticsChecks.Run();
+if (args is ["--verify-diagnostics"]) return;
+
 if (args.Length == 0 || args is ["--verify-updates"]) await ReleaseUpdateChecks.RunAsync();
 if (args is ["--verify-updates"]) return;
 

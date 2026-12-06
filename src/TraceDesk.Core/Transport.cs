@@ -79,10 +79,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 networkSocket.Start();
             }
         }
-        catch
+        catch (Exception ex)
         {
             networkSocket?.Stop();
             socket.Stop();
+            AppDiagnostics.Error("Не удалось запустить прокси", ex);
             throw;
         }
         listener = socket;
@@ -124,6 +125,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             }
         }
         catch (Exception) when (stop.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppDiagnostics.Error("Ошибка приёма соединений прокси", ex);
+            throw;
+        }
     }
 
     private async Task Serve(TcpClient client, CancellationToken stop)

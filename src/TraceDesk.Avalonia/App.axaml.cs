@@ -50,7 +50,11 @@ public sealed partial class App : Application
             DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
             ResourceWarning = warning;
             try { OpenJournal(desktop); }
-            catch (JournalInUseException ex) { desktop.MainWindow = SelectOtherProfile(desktop, ex.Message); }
+            catch (JournalInUseException ex)
+            {
+                AppDiagnostics.Error("Профиль TraceDesk уже открыт", ex);
+                desktop.MainWindow = SelectOtherProfile(desktop, ex.Message);
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }
@@ -67,6 +71,7 @@ public sealed partial class App : Application
         string themePath = Path.Combine(DataDirectory, "theme.txt");
         ApplyTheme(File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : Themes[0].Key);
         var window = new MainWindow();
+        window.Opened += (_, _) => AppDiagnostics.Ready();
         desktop.MainWindow = window;
         window.StartMcpJournal();
         return window;
@@ -93,7 +98,11 @@ public sealed partial class App : Application
                 OpenJournal(desktop).Show();
                 dialog.Close();
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = ex.Message; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppDiagnostics.Error("Не удалось открыть выбранный профиль TraceDesk", ex);
+                status.Text = ex.Message;
+            }
         };
         return dialog;
     }

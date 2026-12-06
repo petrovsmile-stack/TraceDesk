@@ -1,11 +1,20 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
 
 public partial class MainWindow
 {
+    private void OpenDiagnosticsFolder(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        var path = AppDiagnostics.DirectoryPath;
+        if (!Directory.Exists(path)) throw new IOException("Папка логов недоступна. " + path);
+        Process.Start(new ProcessStartInfo(path!) { UseShellExecute = true })?.Dispose();
+    });
+
     private readonly string guideMarker;
 
     internal void ShowFirstRunGuide()
