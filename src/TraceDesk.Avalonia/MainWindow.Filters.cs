@@ -78,7 +78,8 @@ public sealed partial class MainWindow
     }
     private FilterGroup[] filterGroups = [];
     private bool matchAnyFilterGroup;
-    private bool FilterReadsPayload => filterGroups.Any(group => group.Conditions.Any(condition => condition.ReadsPayload));
+    private bool FilterReadsPayload => viewedReproductionStep == null &&
+        filterGroups.Any(group => group.Conditions.Any(condition => condition.ReadsPayload));
     private readonly DispatcherTimer urlDebounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private int selectedMethod;
     private string[] selectedProtocols = [];
@@ -210,8 +211,9 @@ public sealed partial class MainWindow
     {
         if (ClearUrlSearchButton == null || ClearFiltersButton == null) return;
         ClearUrlSearchButton.IsVisible = !string.IsNullOrEmpty(UrlSearch.Text);
-        ClearFiltersButton.IsEnabled = selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
-            filterGroups.Any(group => group.Conditions.Length > 0);
+        ClearFiltersButton.IsEnabled = viewedReproductionStep == null &&
+            (selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
+            filterGroups.Any(group => group.Conditions.Length > 0));
     }
 
     private void ApplyFilterSet(JournalFilterSet set)

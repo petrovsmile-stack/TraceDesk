@@ -430,6 +430,8 @@ public sealed partial class MainWindow : Window
 
     private Func<Exchange, bool> CreateFilter(JournalFilterSet? draft = null)
     {
+        if (draft == null && viewedReproductionStep is { } step) return step.Contains;
+
         var hostNames = new HashSet<string>(hosts, hosts.Comparer);
         var paths = selectedPaths.ToArray();
         var apps = new HashSet<string>(applications, applications.Comparer);
@@ -509,6 +511,7 @@ public sealed partial class MainWindow : Window
             }
             var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
             visibleEntries = view;
+            reproductionStepViewReady = viewedReproductionStep != null;
             Journal.ItemsSource = view;
             foreach (var row in selected)
                 if (view.ContainsSorted(row)) Journal.SelectedItems.Add(row);
@@ -548,6 +551,7 @@ public sealed partial class MainWindow : Window
     private void UpdateCounts()
     {
         CountLabel.Text = $"Показано {visibleEntries.Count:N0} из {entries.Count:N0}";
+        UpdateReproductionStepRows();
         UpdateEmptyJournal();
         AllHostsCount.Text = entries.Count.ToString("N0");
         long length = FileLength(session.JournalPath) + FileLength(session.JournalPath + "-wal");
@@ -556,6 +560,15 @@ public sealed partial class MainWindow : Window
 
     private void UpdateEmptyJournal()
     {
+        if (viewedReproductionStep != null)
+        {
+            EmptyJournalState.IsVisible = reproductionStepViewReady && visibleEntries.Count == 0;
+            EmptyJournalIcon.Kind = "Filter";
+            EmptyJournal.Text = "За этот шаг запросов не найдено";
+            EmptyJournalHint.Text = "Запросы этого шага появятся в подборке, когда будут записаны в журнал.";
+            EmptyJournalAction.IsVisible = ResetEmptyJournalFilters.IsVisible = false;
+            return;
+        }
         bool noTraffic = entries.Count == 0;
         EmptyJournalState.IsVisible = visibleEntries.Count == 0;
         EmptyJournalIcon.Kind = noTraffic ? "Wave" : "Filter";
@@ -756,9 +769,17 @@ public sealed partial class MainWindow : Window
 
     private async void ClearJournal(object? sender, RoutedEventArgs e)
     {
-        if (entries.Count == 0) return;
-        if (await Dialog("Очистить журнал", new TextBlock { Text = "Удалить все записи журнала?" }, "Очистить"))
-            Run(() => { session.Clear(); RefreshJournal(); });
+        if (savingReproductionStep || openingReproductionSteps) return;
+        try
+        {
+            if (entries.Count == 0 && reproductionStepDraft == null && session.ReadReproductionSteps().Length == 0) return;
+            if (!await Dialog("Очистить журнал", new TextBlock { Text = "Удалить все записи журнала и шаги воспроизведения?" }, "Очистить")) return;
+            session.Clear();
+            reproductionStepDraft = null;
+            ShowReproductionStep(null);
+            RefreshJournal();
+        }
+        catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
     private async void ImportHar(object? sender, RoutedEventArgs e)
@@ -777,7 +798,8 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
-    private async void ExportHar(object? sender, RoutedEventArgs e) => await ExportHarRows(null);
+    private async void ExportHar(object? sender, RoutedEventArgs e) =>
+        await (viewedReproductionStep != null ? ExportReproductionStepRows() : ExportHarRows(null));
 
     private async Task ExportHarRows(Exchange[]? selected)
     {

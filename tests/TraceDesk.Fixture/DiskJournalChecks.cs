@@ -14,6 +14,7 @@ internal static class DiskJournalChecks
                     new Packet { Status=200, Body=body ?? [] }, now, 12, history);
             static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
             await CheckOwnershipAndHar(directory.FullName);
+            await CheckReproductionSteps(directory.FullName);
             CheckMixedBatch(directory.FullName);
             var timer=Stopwatch.StartNew();
             await using(var session=new TraceSession(directory.FullName))
@@ -87,6 +88,68 @@ internal static class DiskJournalChecks
             Console.WriteLine("PASS journal: byte quota, pin, settings, WebSocket, removal and clear across restarts");
         }
         finally { directory.Delete(true); }
+    }
+
+    private static async Task CheckReproductionSteps(string root)
+    {
+        string profile = Path.Combine(root, "reproduction-steps");
+        var start = DateTimeOffset.UtcNow;
+        var end = start.AddSeconds(1);
+        var step = new ReproductionStep("Промокод, попытка 2", start, end, "EXAMPLE.test");
+        var empty = new ReproductionStep("Пустой шаг", end, end, null);
+        JournalImport.Entry Entry(string url, DateTimeOffset time) =>
+            new(new Packet { Url = url, Method = "GET" }, new Packet { Status = 200 }, time, 0);
+        bool HasStepsTable(string path)
+        {
+            using var db = new JournalDatabase(path);
+            return db.Number("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='reproduction_steps')") != 0;
+        }
+
+        await using (var ordinary = new TraceSession(profile))
+        {
+            if (HasStepsTable(ordinary.JournalPath))
+                throw new Exception("Opening an ordinary journal created the reproduction steps table");
+            if (ordinary.ReadReproductionSteps().Length != 0 || HasStepsTable(ordinary.JournalPath))
+                throw new Exception("Reading steps in an ordinary journal created the reproduction steps table");
+            ordinary.Import([Entry("https://example.test/before-clear", start.AddTicks(-1))]);
+            ordinary.Clear();
+            if (ordinary.Snapshot().Length != 0 || HasStepsTable(ordinary.JournalPath))
+                throw new Exception("Clearing an ordinary journal changed the reproduction steps schema");
+            ordinary.Import([Entry("https://example.test/first-attempt", start.AddTicks(-1))]);
+        }
+
+        await using (var session = new TraceSession(profile))
+        {
+            if (session.ReadReproductionSteps().Length != 0 || session.Snapshot().Length != 1 || HasStepsTable(session.JournalPath))
+                throw new Exception("Reopening an ordinary journal changed its records or the reproduction steps schema");
+            session.AddReproductionStep(step);
+            if (!HasStepsTable(session.JournalPath) || !session.ReadReproductionSteps().SequenceEqual(new[] { step }))
+                throw new Exception("Saving the first step did not create its table and record");
+            session.AddReproductionStep(empty);
+            session.Import([
+                Entry("https://example.test/on-start", start),
+                Entry("https://other.test/in-window", start.AddMilliseconds(10)),
+                Entry("https://example.test/on-end", end),
+                Entry("https://example.test/late-response", end.AddTicks(-1))]);
+            var rows = session.Snapshot();
+            if (!rows.Where(step.Contains).Select(row => row.Path).SequenceEqual(new[] { "/on-start", "/late-response" }) ||
+                rows.Any(empty.Contains))
+                throw new Exception("A reproduction step lost its host, time boundaries, or late responses");
+            session.ConfigureJournal(new(1, 1));
+            if (session.Snapshot().Length != 1 || !session.ReadReproductionSteps().SequenceEqual(new[] { empty, step }))
+                throw new Exception("Evicting exchanges must preserve the reproduction steps");
+        }
+
+        await using (var restored = new TraceSession(profile))
+        {
+            if (!restored.ReadReproductionSteps().SequenceEqual(new[] { empty, step }))
+                throw new Exception("Reproduction steps did not survive reopening the journal");
+            restored.Clear();
+        }
+        await using var cleared = new TraceSession(profile);
+        if (cleared.ReadReproductionSteps().Length != 0 || cleared.Snapshot().Length != 0)
+            throw new Exception("Clearing the journal did not remove the reproduction steps and exchanges");
+        Console.WriteLine("PASS journal: lazy reproduction step storage, interval, retention, reopen and clear");
     }
 
     private static void CheckMixedBatch(string root)

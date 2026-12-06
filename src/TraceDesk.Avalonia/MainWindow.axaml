@@ -24,7 +24,7 @@
             Foreground="{DynamicResource Ink}" AutomationProperties.Name="Главное меню">
         <MenuItem Header="_Файл">
           <MenuItem Header="Загрузить HAR…" local:IconGlyph.MenuIcon="Import" Click="ImportHar" />
-          <MenuItem Header="Экспорт HAR…" local:IconGlyph.MenuIcon="Export" Click="ExportHar" />
+          <MenuItem x:Name="ExportHarMenu" Header="Экспорт HAR…" local:IconGlyph.MenuIcon="Export" Click="ExportHar" />
         </MenuItem>
         <MenuItem Header="_Вид">
           <MenuItem local:IconGlyph.MenuIcon="Palette" x:Name="ThemeMenu" Header="Тема оформления" />
@@ -134,8 +134,10 @@
           <Button Classes="tool command" Click="ClearJournal" ToolTip.Tip="Очистить журнал" AutomationProperties.Name="Очистить журнал">
             <local:IconGlyph Kind="Clear" />
           </Button>
+          <Button x:Name="ReproductionStepsButton" Classes="tool command" Content="Шаги" Click="OpenReproductionStepCommands"
+                  ToolTip.Tip="Шаги воспроизведения" AutomationProperties.Name="Шаги воспроизведения" />
         </StackPanel>
-        <Grid Grid.Column="1" Classes="journalSearchBox">
+        <Grid Grid.Column="1" x:Name="JournalSearchRegion" Classes="journalSearchBox">
           <TextBox x:Name="UrlSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL, методу, статусу…" Padding="28,0,101,0"
                    VerticalContentAlignment="Center"
                    AutomationProperties.Name="Поиск по URL, методу, статусу" TextChanged="UrlSearchChanged" />
@@ -219,8 +221,27 @@
       <GridSplitter Grid.Column="1" x:Name="SidebarSplitter" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                     Background="{DynamicResource Line}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-      <Grid Grid.Column="2">
-        <Grid x:Name="Workspace">
+      <Grid Grid.Column="2" RowDefinitions="Auto,*">
+        <Border x:Name="ReproductionStepPanel" IsVisible="False" Background="{DynamicResource SurfaceAlt}"
+                BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,0,0,1" Padding="12,5">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="ReproductionStepTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="ReproductionStepScope" Classes="muted" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <WrapPanel Grid.Column="1" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
+              <Button x:Name="FinishReproductionStepButton" Classes="tool" Content="Завершить шаг"
+                      IsVisible="False" Click="FinishReproductionStep" />
+              <Button x:Name="CancelReproductionStepButton" Classes="tool" Content="Отменить шаг"
+                      IsVisible="False" Click="CancelReproductionStep" />
+              <Button x:Name="ExportReproductionStepButton" Classes="tool" Content="Экспорт шага в HAR"
+                      IsVisible="False" Click="ExportReproductionStep" />
+              <Button x:Name="CloseReproductionStepButton" Classes="tool" Content="Вернуться в журнал"
+                      IsVisible="False" Click="CloseReproductionStep" />
+            </WrapPanel>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="1" x:Name="Workspace">
           <Grid x:Name="JournalRegion">
             <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
                       Margin="5,0"

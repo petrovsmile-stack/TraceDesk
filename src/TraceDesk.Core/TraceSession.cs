@@ -519,6 +519,16 @@ public sealed class TraceSession : IAsyncDisposable
     }
 
     public Exchange[] Snapshot() { FlushJournalAsync().GetAwaiter().GetResult(); lock (gate) return rows.ToArray(); }
+
+    public ReproductionStep[] ReadReproductionSteps() => journal.ReadReproductionSteps();
+
+    public void AddReproductionStep(ReproductionStep step)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(step.Name);
+        if (step.End < step.Start) throw new ArgumentException("Конец шага предшествует началу.", nameof(step));
+        lock (mutation) journal.AddReproductionStep(step);
+    }
+
     public void Clear()
     {
         FlushJournalAsync().GetAwaiter().GetResult();

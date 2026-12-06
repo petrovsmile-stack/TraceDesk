@@ -38,6 +38,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-reproduction-steps"])
+    {
+        CheckReproductionSteps(owner);
+        return;
+    }
     if (args is ["--verify-inspector"])
     {
         CheckInspectorTabs(owner);
@@ -1035,6 +1040,89 @@ static void CheckHostUpdates(MainWindow owner)
         "the host row context menu keeps its host commands");
     Check(countMenu.IsChecked && totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
         "the host row context menu restores current counts and updates the View menu");
+}
+
+static void CheckReproductionSteps(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var stepButton = owner.FindControl<Button>("ReproductionStepsButton")!;
+    var export = owner.FindControl<Button>("ExportReproductionStepButton")!;
+    var fileExport = owner.FindControl<MenuItem>("ExportHarMenu")!;
+    var close = owner.FindControl<Button>("CloseReproductionStepButton")!;
+    var finish = owner.FindControl<Button>("FinishReproductionStepButton")!;
+    var cancel = owner.FindControl<Button>("CancelReproductionStepButton")!;
+
+    void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    void ChooseCommand(string label)
+    {
+        Click(stepButton);
+        var menu = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(stepButton)!;
+        var item = menu.Items.OfType<MenuItem>().Single(control => Equals(control.Header, label));
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Hide();
+    }
+    Window OpenDialog(string title)
+    {
+        Wait(() => owner.OwnedWindows.Any(window => window.Title == title));
+        return owner.OwnedWindows.Single(window => window.Title == title);
+    }
+    JournalImport.Entry Entry(string url, DateTimeOffset time) =>
+        new(new Packet { Url = url, Method = "GET", Headers = [new("Authorization", "Bearer fixture-secret")] },
+            new Packet { Status = 200 }, time, 0);
+    Exchange[] Rows() => journal.ItemsSource?.OfType<Exchange>().ToArray() ?? [];
+
+    Field<HashSet<string>>(owner, "hosts").Add("EXAMPLE.test");
+    search.Text = "first-attempt";
+    ChooseCommand("Начать шаг");
+    Check(finish.IsVisible && cancel.IsVisible, "the step menu starts one draft");
+    var now = DateTimeOffset.UtcNow;
+    Wait(() => DateTimeOffset.UtcNow > now.AddMilliseconds(10));
+    Click(finish);
+    var nameDialog = OpenDialog("Сохранить шаг воспроизведения");
+    var nameEntered = DateTimeOffset.UtcNow;
+    nameDialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "Промокод, попытка 2";
+    Click(nameDialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить")));
+    Wait(() => close.IsVisible && journal.IsEnabled);
+    var saved = session.ReadReproductionSteps().Single();
+    Check(saved.Name == "Промокод, попытка 2" && saved.Host == "EXAMPLE.test" && saved.End <= nameEntered,
+        "saving records the selected host and freezes the end before editing the name");
+    Check(!export.IsVisible && !fileExport.IsEnabled &&
+        owner.FindControl<TextBlock>("EmptyJournal")!.Text == "За этот шаг запросов не найдено",
+        "an empty saved step displays its empty state and hides HAR export");
+
+    session.Import([
+        Entry("https://example.test/first-attempt", saved.Start.AddTicks(-1)),
+        Entry("https://example.test/on-start", saved.Start),
+        Entry("https://other.test/another-host", saved.Start),
+        Entry("https://example.test/on-end", saved.End),
+        Entry("https://example.test/late-response", saved.End.AddTicks(-1))]);
+    Call(owner, "RefreshJournal");
+    Wait(() => Rows().Length == 2 && export.IsVisible);
+    Check(Rows().Select(row => row.Path).SequenceEqual(new[] { "/late-response", "/on-start" }),
+        "the opened step uses its host and half-open interval for late entries");
+    Check(!search.IsEffectivelyEnabled && fileExport.IsEnabled,
+        "the opened step suspends the ordinary search and enables HAR export after a row arrives");
+    using var archive = new MemoryStream();
+    CaptureTools.WriteHar(archive, Rows());
+    archive.Position = 0;
+    var har = JournalImport.ReadHar(archive).ToArray();
+    Check(har.Select(entry => entry.Request.Url).SequenceEqual(Rows().Select(row => row.Request.Url)) &&
+        har.All(entry => entry.Request.Headers.Any(header => header.Name == "Authorization" && header.Value == "[REDACTED]")),
+        "the visible step rows round-trip through the standard masked HAR export");
+
+    Click(close);
+    Wait(() => search.IsEffectivelyEnabled && Rows().Length == 1 && Rows()[0].Path == "/first-attempt");
+    ChooseCommand("Начать шаг");
+    Click(cancel);
+    Check(session.ReadReproductionSteps().Length == 1 && session.Snapshot().Length == 5 && !finish.IsVisible,
+        "cancelling the next draft keeps the saved step and the traffic");
+    ChooseCommand("Открыть шаг…");
+    var listDialog = OpenDialog("Шаги воспроизведения");
+    Click(listDialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Открыть")));
+    Wait(() => close.IsVisible && Rows().Length == 2);
+    Console.WriteLine("PASS Avalonia: reproduction step commands, late rows, filters, empty state and HAR");
 }
 
 static void CheckJournalSelectionActions(MainWindow owner)

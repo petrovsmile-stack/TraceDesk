@@ -388,7 +388,48 @@ internal sealed class DiskJournal : IDisposable
             return true;
         });
     }
-    internal void Clear() { lock(db) db.Execute("DELETE FROM entries"); }
+    internal ReproductionStep[] ReadReproductionSteps()
+    {
+        lock (db)
+        {
+            if (!HasReproductionStepsTable()) return [];
+            using var query = db.Query("SELECT data FROM reproduction_steps ORDER BY id DESC");
+            var steps = new List<ReproductionStep>();
+            while (query.Next()) steps.Add(JsonSerializer.Deserialize<ReproductionStep>(query.Bytes(0))!);
+            return steps.ToArray();
+        }
+    }
+
+    internal void AddReproductionStep(ReproductionStep step)
+    {
+        lock (db) db.Write(() =>
+        {
+            db.Execute("CREATE TABLE IF NOT EXISTS reproduction_steps (id INTEGER PRIMARY KEY, data BLOB NOT NULL)");
+            db.Execute("INSERT INTO reproduction_steps(data) VALUES (?)", JsonSerializer.SerializeToUtf8Bytes(step));
+            return true;
+        });
+    }
+
+    private bool HasReproductionStepsTable() =>
+        db.Number("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='reproduction_steps')") != 0;
+
+    internal void Clear()
+    {
+        lock (db)
+        {
+            if (!HasReproductionStepsTable())
+            {
+                db.Execute("DELETE FROM entries");
+                return;
+            }
+            db.Write(() =>
+            {
+                db.Execute("DELETE FROM entries");
+                db.Execute("DELETE FROM reproduction_steps");
+                return true;
+            });
+        }
+    }
     public void Dispose()
     {
         lock (db)
