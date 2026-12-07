@@ -28,7 +28,6 @@ DiagnosticsChecks.Run();
 if (args is ["--verify-diagnostics"]) return;
 
 if (args.Length == 0 || args is ["--verify-updates"]) await ReleaseUpdateChecks.RunAsync();
-if (args is ["--verify-updates"]) return;
 
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .SetupWithoutStarting();
@@ -41,6 +40,9 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args.Length == 0 || args is ["--verify-updates"]) ReleaseUpdateChecks.CheckStartup(owner, Wait);
+    if (args is ["--verify-updates"]) return;
+
     if (args is ["--verify-api-catalog"])
     {
         ApiCatalogChecks.Run(owner, directory.FullName);

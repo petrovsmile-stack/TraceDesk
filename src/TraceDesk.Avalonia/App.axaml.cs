@@ -77,7 +77,11 @@ public sealed partial class App : Application
         string themePath = Path.Combine(DataDirectory, "theme.txt");
         ApplyTheme(File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : Themes[0].Key);
         var window = new MainWindow();
-        window.Opened += (_, _) => AppDiagnostics.Ready();
+        window.Opened += async (_, _) =>
+        {
+            AppDiagnostics.Ready();
+            await window.CheckForUpdatesOnStartupAsync();
+        };
         desktop.MainWindow = window;
         window.StartMcpJournal();
         return window;

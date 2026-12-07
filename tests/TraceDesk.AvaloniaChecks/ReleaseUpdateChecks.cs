@@ -1,3 +1,5 @@
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using System.Net;
 using System.Net.Http.Json;
 using TraceDesk.Avalonia;
@@ -41,6 +43,47 @@ internal static class ReleaseUpdateChecks
         }
 
         throw new InvalidOperationException("A network error must be distinguishable from no updates.");
+    }
+
+    internal static void CheckStartup(MainWindow owner, Action<Func<bool>> wait)
+    {
+        const string title = "Доступно обновление TraceDesk";
+        Window? Prompt() => owner.OwnedWindows.SingleOrDefault(window => window.Title == title && window.IsVisible);
+
+        void CompleteCheck(GitHubReply reply)
+        {
+            using var http = new HttpClient(reply);
+            var check = owner.CheckForUpdatesOnStartupAsync(new ReleaseUpdateCheck(http));
+            wait(() => check.IsCompleted);
+            check.GetAwaiter().GetResult();
+        }
+
+        CompleteCheck(new GitHubReply([]));
+        CompleteCheck(new GitHubReply([], HttpStatusCode.ServiceUnavailable));
+        if (Prompt() is not null)
+            throw new InvalidOperationException("A startup check without an update must stay silent.");
+
+        var existingDialog = new Window { Title = "Справка", Content = new TextBlock { Text = "Справка" } };
+        _ = existingDialog.ShowDialog(owner);
+        try
+        {
+            CompleteCheck(new GitHubReply([new("99.0.0")]));
+            if (Prompt() is not null)
+                throw new InvalidOperationException("The update prompt must wait for the other dialog to close.");
+        }
+        finally { existingDialog.Close(); }
+
+        wait(() => Prompt() is not null);
+        var prompt = Prompt()!;
+        try
+        {
+            if (!prompt.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Доступна версия 99.0.0.") ||
+                !prompt.GetVisualDescendants().OfType<Button>().Any(button => Equals(button.Content, "Открыть релиз на GitHub")))
+                throw new InvalidOperationException("The startup prompt must show the new version and the release action.");
+        }
+        finally { prompt.Close(); }
+
+        Console.WriteLine("Startup update prompt checks passed.");
     }
 
     private sealed record Release(string tag_name, bool prerelease = false, bool draft = false);
