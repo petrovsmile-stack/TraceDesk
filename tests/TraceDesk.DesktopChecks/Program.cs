@@ -43,6 +43,7 @@ internal static partial class Program
                     try { await CheckImportedFileSources(testData.FullName, new TestProxySettings()); }
                     finally { testData.Delete(true); }
                 }
+                else if (args is ["--journal-cleanup"]) await CheckJournalCleanup();
                 else if (args is ["--workspace-tabs"])
                 {
                     var testData = Directory.CreateTempSubdirectory("tracedesk-workspace-tabs-");

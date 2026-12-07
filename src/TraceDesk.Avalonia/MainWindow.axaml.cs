@@ -121,6 +121,8 @@ public sealed partial class MainWindow : Window
 
         RequestInspector.Configure(false, journal: true);
         ResponseInspector.Configure(true, journal: true);
+        RequestInspector.TreeWrapClicked += ToggleWrap;
+        ResponseInspector.TreeWrapClicked += ToggleWrap;
         Journal.ContextMenu = CreateJournalMenu();
         HostSidebar.ContextMenu = CreateHostSidebarMenu();
         StartJournalActions();
@@ -604,31 +606,49 @@ public sealed partial class MainWindow : Window
             EmptyJournalIcon.Kind = "Filter";
             EmptyJournal.Text = "За этот шаг запросов не найдено";
             EmptyJournalHint.Text = "Запросы этого шага появятся в подборке, когда будут записаны в журнал.";
-            EmptyJournalAction.IsVisible = ResetEmptyJournalFilters.IsVisible = false;
+            ToolTip.SetTip(EmptyJournalHint, null);
+            EmptyJournalAction.IsVisible = ResetEmptyJournalSearch.IsVisible =
+                ResetEmptyJournalFilters.IsVisible = ResetEmptyJournalSources.IsVisible = false;
             return;
         }
         bool noTraffic = entries.Count == 0;
+        bool hasSearch = !string.IsNullOrWhiteSpace(UrlSearch.Text);
+        bool hasSources = hosts.Count != 0 || selectedPaths.Count != 0 || applications.Count != 0;
         EmptyJournalState.IsVisible = visibleEntries.Count == 0;
         EmptyJournalIcon.Kind = noTraffic ? "Wave" : "Filter";
         EmptyJournal.Text = noTraffic ? "Журнал пуст" : "Нет записей по текущему отбору";
         EmptyJournalHint.Text = noTraffic ? "Записи появятся, когда пойдёт трафик через прокси." :
-            "Измените условия фильтра, поиск или выбор источников.";
-        EmptyJournalAction.IsVisible = !noTraffic || !session.Running;
-        EmptyJournalAction.Content = noTraffic ? "Начать захват" :
-            ClearFiltersButton.IsEnabled ? "Изменить фильтр" :
-            !string.IsNullOrWhiteSpace(UrlSearch.Text) ? "Очистить поиск" : "Сбросить выбор источников";
-        ResetEmptyJournalFilters.IsVisible = !noTraffic && ClearFiltersButton.IsEnabled;
+            EmptyJournalState.IsVisible ? DescribeJournalRestrictions() : "";
+        ToolTip.SetTip(EmptyJournalHint, noTraffic ? null : EmptyJournalHint.Text);
+        EmptyJournalAction.IsVisible = noTraffic ? !session.Running : hasSearch || hasSources || HasJournalConditions;
+        EmptyJournalAction.Content = noTraffic ? "Начать захват" : "Показать весь журнал";
+        ResetEmptyJournalSearch.IsVisible = !noTraffic && hasSearch;
+        ResetEmptyJournalFilters.IsVisible = !noTraffic && HasJournalConditions;
+        ResetEmptyJournalSources.IsVisible = !noTraffic && hasSources;
+    }
+
+    private string DescribeJournalRestrictions()
+    {
+        var limits = new List<string>();
+        if (!string.IsNullOrWhiteSpace(UrlSearch.Text)) limits.Add($"Поиск: «{UrlSearch.Text.Trim()}»");
+        string conditions = DescribeFilter(CurrentFilter());
+        if (conditions.Length > 0) limits.Add($"Условия: {conditions}");
+        if (hosts.Count > 0) limits.Add("Хосты: " + string.Join(", ", hosts));
+        if (selectedPaths.Count > 0) limits.Add("Пути: " + string.Join(", ", selectedPaths.Select(path => path.Host + path.Path)));
+        if (applications.Count > 0) limits.Add("Приложения: " + string.Join(", ", applications.Select(source => source.DisplayName)));
+        return string.Join("\n", limits);
     }
 
     private void EmptyJournalCommand(object? sender, RoutedEventArgs e)
     {
+        if (viewedReproductionStep != null) return;
         if (entries.Count == 0) ToggleCapture(sender, e);
-        else if (ClearFiltersButton.IsEnabled) EditAdvancedFilters(sender, e);
-        else if (!string.IsNullOrWhiteSpace(UrlSearch.Text)) ClearUrlSearch(sender, e);
         else
         {
-            applications.Clear();
-            ClearHosts(sender, e);
+            UrlSearch.Clear();
+            ResetSourceSelection(includeApplications: true);
+            ApplyFilterSet(new(0, 0, []));
+            Journal.Focus(NavigationMethod.Tab);
         }
     }
 
@@ -690,9 +710,21 @@ public sealed partial class MainWindow : Window
 
     private void ClearHosts(object? sender, RoutedEventArgs e)
     {
+        ResetSourceSelection(includeApplications: false);
+        ApplyFilters();
+    }
+
+    private void ClearJournalSourceSelection(object? sender, RoutedEventArgs e)
+    {
+        ResetSourceSelection(includeApplications: true);
+        ApplyFilters();
+    }
+
+    private void ResetSourceSelection(bool includeApplications)
+    {
         hosts.Clear();
         selectedPaths.Clear();
-        ApplyFilters();
+        if (includeApplications) applications.Clear();
         RefreshSources();
     }
 
@@ -809,21 +841,6 @@ public sealed partial class MainWindow : Window
         if (Clipboard is { } clipboard)
             try { await clipboard.SetTextAsync(NetworkProxyAddress ?? Address); }
             catch (Exception ex) { Feedback.Text = ex.Message; }
-    }
-
-    private async void ClearJournal(object? sender, RoutedEventArgs e)
-    {
-        if (savingReproductionStep || openingReproductionSteps) return;
-        try
-        {
-            if (entries.Count == 0 && reproductionStepDraft == null && session.ReadReproductionSteps().Length == 0) return;
-            if (!await Dialog("Очистить журнал", new TextBlock { Text = "Удалить все записи журнала и шаги воспроизведения?" }, "Очистить")) return;
-            session.Clear();
-            reproductionStepDraft = null;
-            ShowReproductionStep(null);
-            RefreshJournal();
-        }
-        catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 
     private async void ImportHar(object? sender, RoutedEventArgs e)

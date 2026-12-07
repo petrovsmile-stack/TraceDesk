@@ -4,7 +4,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
+using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
@@ -17,6 +19,15 @@ public sealed partial class MainWindow
     private static readonly string[] FilterOperators = ["содержит", "не содержит", "равно", "не равно"];
     private static readonly string[] FilterMethods = ["Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS"];
     private static readonly string[] FilterStatuses = ["Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx"];
+    private static readonly TextDecorationCollection pausedFilterStrikethrough =
+    [
+        new TextDecoration
+        {
+            Location = TextDecorationLocation.Strikethrough,
+            StrokeThickness = 2,
+            StrokeThicknessUnit = TextDecorationUnit.Pixel
+        }
+    ];
     private static readonly string[] FilterProtocols = ["HTTP", "HTTPS", "WS"];
     private static string ProtocolOf(Exchange entry)
     {
@@ -86,6 +97,8 @@ public sealed partial class MainWindow
     private string[] selectedProtocols = [];
     private int[] selectedStatuses = [];
     private string[] disabledQuickFilters = [];
+    private bool HasJournalConditions => selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
+        filterGroups.Length != 0 || journalConfig.AppliedFilterSetName != null;
     private JournalFilterSet CurrentFilter() => new(selectedMethod, selectedStatuses.Length == 1 ? selectedStatuses[0] : 0,
         filterGroups, selectedProtocols, selectedStatuses, matchAnyFilterGroup, disabledQuickFilters.Length == 0 ? null : disabledQuickFilters);
 
@@ -108,6 +121,7 @@ public sealed partial class MainWindow
 
     private void UpdateFilterLabel()
     {
+        UpdateAppliedFilterSetLabel();
         int count = filterGroups.Sum(group => group.Conditions.Count(condition => condition.Active)) +
             (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length - disabledQuickFilters.Length;
         FilterBadge.IsVisible = count > 0;
@@ -122,19 +136,36 @@ public sealed partial class MainWindow
         for (int groupIndex = 0; groupIndex < filterGroups.Length; groupIndex++)
         {
             int group = groupIndex;
-            var conditions = filterGroups[group].Conditions;
+            var filterGroup = filterGroups[group];
+            var conditions = filterGroup.Conditions;
+            string groupCaption = string.IsNullOrWhiteSpace(filterGroup.Name) ? $"Группа {group + 1}" :
+                $"Группа {group + 1} «{filterGroup.Name}»";
             for (int conditionIndex = 0; conditionIndex < conditions.Length; conditionIndex++)
             {
                 int index = conditionIndex;
                 var condition = conditions[index];
                 if (string.IsNullOrWhiteSpace(condition.Value)) continue;
                 string caption = string.IsNullOrWhiteSpace(condition.Name) ? condition.Value : condition.Name;
-                AddFilterTag(caption, condition.Enabled, $"{condition.Field} {condition.Operator} {condition.Value}",
+                AddFilterTag(caption, condition.Enabled, $"{groupCaption}: {condition.Field} {condition.Operator} «{condition.Value}»",
                     () => ChangeCondition(group, index, remove: true), () => ChangeCondition(group, index, remove: false));
             }
         }
         FilterTagStrip.IsVisible = FilterTags.Children.Count != 0;
         UpdateSearchCommands();
+    }
+
+    private void UpdateAppliedFilterSetLabel()
+    {
+        string? name = journalConfig.AppliedFilterSetName;
+        bool modified = name != null && journalConfig.FilterSets.TryGetValue(name, out var saved) &&
+            !SameFilterSet(CurrentFilter(), saved);
+        string? label = name == null ? null : $"Набор: {name}";
+        AppliedFilterSetLabel.Text = label;
+        AppliedFilterSetLabelPanel.IsVisible = label != null;
+        AppliedFilterSetChanged.IsVisible = modified;
+        string action = label == null ? "Применить набор…" : $"Применить набор… · {label}" + (modified ? " · изменён" : "");
+        AutomationProperties.SetName(FilterSetsButton, action);
+        ToolTip.SetTip(FilterSetsButton, action);
     }
 
     private void AddQuickFilterTag(string caption, string hint, Action remove)
@@ -168,18 +199,19 @@ public sealed partial class MainWindow
     {
         var text = new TextBlock { Text = caption, MaxWidth = 140,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis };
-        if (!enabled) text.TextDecorations = global::Avalonia.Media.TextDecorations.Strikethrough;
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextDecorations = enabled ? null : pausedFilterStrikethrough };
         text.Bind(TextBlock.FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SecondaryFontSize"));
         ToolTip.SetTip(text, hint);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center, Classes = { "filterTagActions" } };
         var chip = new Border { Child = new Grid { Children = { text, actions } }, Classes = { "appliedFilter" } };
         chip.Classes.Set("active", enabled);
+        AutomationProperties.SetName(chip, $"{caption} · {hint}" + (enabled ? "" : " · на паузе"));
         actions.Bind(StackPanel.BackgroundProperty, chip.GetObservable(Border.BackgroundProperty));
         actions.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
-            enabled ? "Отключить фильтр" : "Включить фильтр", toggle, toggles: true));
-        actions.Children.Add(TagAction("Close", "Удалить фильтр", remove, toggles: false));
+            enabled ? "Приостановить условие" : "Возобновить", toggle, toggles: true));
+        actions.Children.Add(TagAction("Close", "Убрать условие", remove, toggles: false));
         FilterTags.Children.Add(chip);
 
         Button TagAction(string kind, string action, Action update, bool toggles)
@@ -199,8 +231,13 @@ public sealed partial class MainWindow
                     target = actionButton;
                 target.Focus(focusMethod);
             });
-            button.GotFocus += (_, e) => chip.Classes.Set("keyboardFocus",
-                e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional);
+            button.GotFocus += (_, e) =>
+            {
+                bool keyboard = e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional;
+                chip.Classes.Set("keyboardFocus", keyboard);
+                if (keyboard)
+                    Dispatcher.UIThread.Post(() => { if (button.IsFocused) button.BringIntoView(); }, DispatcherPriority.Loaded);
+            };
             button.LostFocus += (_, _) => chip.Classes.Remove("keyboardFocus");
             button.AddHandler(PointerReleasedEvent, (_, e) =>
             {
@@ -209,8 +246,8 @@ public sealed partial class MainWindow
             button.AddHandler(KeyDownEvent, (_, _) => focusMethod = NavigationMethod.Tab, RoutingStrategies.Tunnel);
             button.Content = new IconGlyph { Kind = kind, Width = 13, Height = 13 };
             button.Classes.Add("filterTag");
-            AutomationProperties.SetName(button, $"{action} «{caption}»");
-            ToolTip.SetTip(button, action);
+            AutomationProperties.SetName(button, $"{action} «{caption}» · {hint}");
+            ToolTip.SetTip(button, $"{action} · {hint}");
             return button;
         }
     }
@@ -229,21 +266,53 @@ public sealed partial class MainWindow
     {
         if (ClearUrlSearchButton == null || ClearFiltersButton == null) return;
         ClearUrlSearchButton.IsVisible = !string.IsNullOrEmpty(UrlSearch.Text);
-        ClearFiltersButton.IsEnabled = viewedReproductionStep == null &&
-            (selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
-            filterGroups.Any(group => group.Conditions.Length > 0));
+        ClearFiltersButton.IsEnabled = viewedReproductionStep == null && HasJournalConditions;
     }
 
-    private void ApplyFilterSet(JournalFilterSet set)
+    private static JournalFilterSet NormalizeFilterSet(JournalFilterSet set)
     {
-        selectedMethod = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
-        selectedStatuses = set.ReadStatuses();
-        selectedProtocols = FilterProtocols.Intersect(set.Protocols ?? [], StringComparer.OrdinalIgnoreCase).ToArray();
-        disabledQuickFilters = (set with { Method = selectedMethod, Protocols = selectedProtocols, StatusClasses = selectedStatuses })
-            .WithDisabledQuickFilters(set.DisabledQuickFilters).DisabledQuickFilters ?? [];
+        var statuses = set.ReadStatuses();
+        return (set with
+        {
+            Method = Math.Clamp(set.Method, 0, FilterMethods.Length - 1),
+            Status = statuses.Length == 1 ? statuses[0] : 0,
+            StatusClasses = statuses,
+            Protocols = FilterProtocols.Intersect(set.Protocols ?? [], StringComparer.OrdinalIgnoreCase).ToArray()
+        }).WithDisabledQuickFilters(set.DisabledQuickFilters);
+    }
+
+    private static bool SameFilterSet(JournalFilterSet first, JournalFilterSet second) =>
+        JsonSerializer.Serialize(NormalizeFilterSet(first)) == JsonSerializer.Serialize(NormalizeFilterSet(second));
+
+    private void ApplyFilterSet(JournalFilterSet set, string? name = null)
+    {
+        set = NormalizeFilterSet(set);
+        selectedMethod = set.Method;
+        selectedStatuses = set.StatusClasses!;
+        selectedProtocols = set.Protocols!;
+        disabledQuickFilters = set.DisabledQuickFilters ?? [];
         filterGroups = set.Groups;
         matchAnyFilterGroup = set.MatchAnyGroup;
+        journalConfig = journalConfig with { AppliedFilterSetName = name != null && journalConfig.FilterSets.ContainsKey(name) ? name : null };
         FinishFilterChange();
+    }
+
+    private static string DescribeFilter(JournalFilterSet set)
+    {
+        var parts = new List<string>();
+        if (set.ActiveMethod > 0) parts.Add(FilterMethods[set.ActiveMethod]);
+        if (set.ReadActiveProtocols() is { Length: > 0 } selected) parts.Add("Протокол: " + string.Join(" или ", selected));
+        if (set.ReadActiveStatuses() is { Length: > 0 } codes) parts.Add("Статус: " + string.Join(" или ", codes.Select(s => FilterStatuses[s])));
+        var groups = new List<string>();
+        foreach (var group in set.Groups)
+        {
+            var active = group.Conditions.Where(c => c.Active).Select(c => $"{c.Field} {c.Operator} «{c.Value}»").ToArray();
+            if (active.Length > 0) groups.Add(active.Length == 1 ? active[0] :
+                "(" + string.Join(group.RequireAll ? " И " : " ИЛИ ", active) + ")");
+        }
+        if (set.MatchAnyGroup && groups.Count > 1) parts.Add("(" + string.Join(" ИЛИ ", groups) + ")");
+        else parts.AddRange(groups);
+        return string.Join(" И ", parts);
     }
 
     private void RememberUrl()
@@ -270,9 +339,12 @@ public sealed partial class MainWindow
     private void OpenFilterSets(object? sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(Command("Без набора", () => { ApplyFilterSet(new(0, 0, [])); return Task.CompletedTask; }));
+        var reset = Command("Сбросить условия", () => ApplyFilterSet(new(0, 0, [])), "ClearFilter");
+        reset.IsEnabled = HasJournalConditions;
+        menu.Items.Add(reset);
         foreach (var (name, value) in journalConfig.FilterSets.OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase))
-            menu.Items.Add(Command(name, () => { ApplyFilterSet(value); return Task.CompletedTask; }));
+            menu.Items.Add(Command(name, () => ApplyFilterSet(value, name), ""));
+        global::Avalonia.Controls.Primitives.FlyoutBase.SetAttachedFlyout(FilterSetsButton, menu);
         menu.ShowAt(FilterSetsButton);
     }
 }

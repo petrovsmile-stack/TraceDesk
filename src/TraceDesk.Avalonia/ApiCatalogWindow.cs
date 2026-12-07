@@ -12,7 +12,14 @@ namespace TraceDesk.Avalonia;
 
 internal sealed partial class ApiCatalogWindow : Window
 {
-    private sealed record CatalogNode(ApiCatalogDocument Document, ApiCatalogMethod? Method = null);
+    private sealed record CatalogNode(ApiCatalogDocument Document, ApiCatalogMethod? Method = null, string? Branch = null)
+    {
+        internal (string Api, (string Method, string Path)? Method, string? Branch) Key => (Document.Api.Identity, Method?.Identity, Branch);
+
+        internal IEnumerable<ApiCatalogMethod> ExportMethods() => Branch is { } path
+            ? Document.Methods.Where(method => method.Path == path || method.Path.StartsWith(path + "/", StringComparison.Ordinal))
+            : Method is { } method ? [method] : Document.Methods;
+    }
     private sealed class PathBranch
     {
         internal readonly SortedDictionary<string, PathBranch> Children = new(StringComparer.Ordinal);
@@ -97,13 +104,13 @@ internal sealed partial class ApiCatalogWindow : Window
 
     private CatalogNode? Current => (tree.SelectedItem as TreeViewItem)?.Tag as CatalogNode;
     private IEnumerable<CatalogNode> Selected => tree.SelectedItems?.OfType<TreeViewItem>().Select(item => item.Tag)
-        .OfType<CatalogNode>().Where(node => node.Method != null) ?? [];
+        .OfType<CatalogNode>() ?? [];
 
     private void RefreshTree()
     {
         string query = search.Text?.Trim() ?? "";
         bool Match(string value) => value.Contains(query, StringComparison.OrdinalIgnoreCase);
-        var selection = Selected.Select(row => (row.Document.Api.Identity, row.Method!.Identity)).ToHashSet();
+        var selection = Selected.Select(row => row.Key).ToHashSet();
         var selectedItems = new List<TreeViewItem>();
         rebuilding = true;
         try
@@ -139,7 +146,9 @@ internal sealed partial class ApiCatalogWindow : Window
                 AutomationProperties.SetName(api, accessibleName);
                 ToolTip.SetTip(api, accessibleName);
                 tree.Items.Add(api);
-                AddChildren(api, paths, document, depth: 0);
+                if (selection.Contains(((CatalogNode)api.Tag!).Key)) selectedItems.Add(api);
+                var methodCounts = document.Methods.CountBy(method => method.Path).ToDictionary();
+                AddChildren(api, paths, document, methodCounts, "");
             }
             foreach (var item in selectedItems) tree.SelectedItems?.Add(item);
         }
@@ -152,7 +161,8 @@ internal sealed partial class ApiCatalogWindow : Window
         clearSearch.IsVisible = missing && query.Length != 0;
         ShowSelection();
 
-        void AddChildren(TreeViewItem parent, PathBranch branch, ApiCatalogDocument document, int depth)
+        void AddChildren(TreeViewItem parent, PathBranch branch, ApiCatalogDocument document,
+            Dictionary<string, int> methodCounts, string path)
         {
             foreach (var (segment, child) in branch.Children)
             {
@@ -165,22 +175,29 @@ internal sealed partial class ApiCatalogWindow : Window
                     end = next.Value;
                 }
                 string prefix = "/" + string.Join("/", segments);
-                var item = new TreeViewItem { Header = new TextBlock { Text = prefix, TextTrimming = TextTrimming.CharacterEllipsis }, Tag = new CatalogNode(document),
-                    IsExpanded = query.Length > 0 || depth == 0 || branch.Children.Count == 1 };
-                ToolTip.SetTip(item, prefix);
-                AutomationProperties.SetName(item, prefix);
-                parent.Items.Add(item);
-                AddChildren(item, end, document, depth + 1);
+                string fullPath = path + prefix;
+                var method = end.Methods.Count == 1 && methodCounts.GetValueOrDefault(fullPath) == 1 ? end.Methods[0] : null;
+                string label = method == null ? prefix : $"{prefix} · {method.Method} · {method.Name}";
+                var item = AddNode(parent, new(document, method, fullPath), label, method == null ? fullPath : $"{method.Signature} · {method.Name}");
+                item.IsExpanded = query.Length > 0 || path.Length == 0 || branch.Children.Count == 1;
+                AddChildren(item, end, document, methodCounts, fullPath);
             }
             foreach (var method in branch.Methods.OrderBy(method => method.Method, StringComparer.Ordinal))
             {
-                var leaf = new TreeViewItem { Header = new TextBlock { Text = $"{method.Method} · {method.Name}", TextTrimming = TextTrimming.CharacterEllipsis },
-                    Tag = new CatalogNode(document, method) };
-                ToolTip.SetTip(leaf, $"{method.Signature} · {method.Name}");
-                AutomationProperties.SetName(leaf, $"{method.Signature} · {method.Name}");
-                parent.Items.Add(leaf);
-                if (selection.Contains((document.Api.Identity, method.Identity))) selectedItems.Add(leaf);
+                if ((parent.Tag as CatalogNode)?.Method == method) continue;
+                AddNode(parent, new(document, method), $"{method.Method} · {method.Name}", $"{method.Signature} · {method.Name}");
             }
+        }
+
+        TreeViewItem AddNode(TreeViewItem parent, CatalogNode node, string label, string fullLabel)
+        {
+            var item = new TreeViewItem { Header = new TextBlock
+                { Text = label, TextWrapping = TextWrapping.Wrap }, Tag = node };
+            ToolTip.SetTip(item, fullLabel);
+            AutomationProperties.SetName(item, fullLabel);
+            parent.Items.Add(item);
+            if (selection.Contains(node.Key)) selectedItems.Add(item);
+            return item;
         }
     }
 
@@ -225,51 +242,14 @@ internal sealed partial class ApiCatalogWindow : Window
         if (IsVisible) await PreviewImport(file.Name, incoming);
     }
 
-    internal async Task PreviewImport(string filename, ApiCatalogImport incoming)
-    {
-        var plan = store.Preview(incoming);
-        var rows = new ListBox { MaxHeight = 250, ItemsSource = plan.Rows.Select(row =>
-            $"{row.Method.Signature} · {row.Method.Name} · {ChangeLabel(row.Change)}").ToArray() };
-        AutomationProperties.SetName(rows, "Методы и результат импорта");
-        var body = new StackPanel { Spacing = 8, Children =
-        {
-            Heading(incoming.Document.Api.Name), Note($"{filename} · {incoming.Format}")
-        }};
-        string destination = ApiSubtitle(incoming.Document.Api);
-        if (destination.Length != 0) body.Children.Add(Note(destination));
-        body.Children.Add(Note($"Новые: {plan.Rows.Count(row => row.Change == ApiCatalogChange.New)}   " +
-                $"Обновления: {plan.Rows.Count(row => row.Change == ApiCatalogChange.Updated)}   " +
-                $"Без изменений: {plan.Rows.Count(row => row.Change == ApiCatalogChange.Unchanged)}"));
-        body.Children.Add(rows);
-        if (plan.MetadataChanged && plan.Rows.All(row => row.Change != ApiCatalogChange.New))
-            body.Children.Add(Note("Обновятся сведения об API."));
-        if (incoming.Warnings.Length > 0)
-        {
-            body.Children.Add(Heading("Предупреждения импорта"));
-            foreach (string warning in incoming.Warnings) body.Children.Add(Note(warning));
-        }
-        if (!await Confirm("Предпросмотр импорта API", body, "Применить к каталогу", plan.HasChanges)) return;
-        applyingImport = true;
-        try { await Task.Run(() => store.Apply(plan)); }
-        finally { applyingImport = false; }
-        CatalogChanged?.Invoke();
-        if (!IsVisible) return;
-        RefreshTree();
-        Message(feedback, $"Импортировано из «{filename}».", "Live");
-    }
-
-    private static string ChangeLabel(ApiCatalogChange change) => change switch
-    {
-        ApiCatalogChange.New => "Новый", ApiCatalogChange.Updated => "Обновление", _ => "Без изменений"
-    };
-
     private async Task Export(CatalogNode[] nodes)
     {
         var groups = nodes.GroupBy(node => node.Document.Api.Identity)
-            .Select(group => new ApiCatalogDocument(group.First().Document.Api, group.Select(node => node.Method!).DistinctBy(method => method.Identity).ToArray()))
+            .Select(group => new ApiCatalogDocument(group.First().Document.Api, group.SelectMany(node => node.ExportMethods())
+                .DistinctBy(method => method.Identity).ToArray()))
             .ToArray();
         if (groups.Length == 0) return;
-        var groupPicker = new ComboBox { ItemsSource = groups.Select(group => $"{group.Api.Name} · {ApiSubtitle(group.Api)}").ToArray(),
+        var groupPicker = new ComboBox { ItemsSource = groups.Select(group => GroupLabel(group.Api)).ToArray(),
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var formats = new ComboBox { ItemsSource = Formats.Select(format => format.Title).ToArray(), SelectedIndex = 0 };
         var options = new StackPanel { Spacing = 8 };
@@ -302,15 +282,16 @@ internal sealed partial class ApiCatalogWindow : Window
         }
     }
 
-    private Task<bool> Confirm(string title, Control content, string action, bool canAccept)
+    private Task<bool> Confirm(string title, Control content, string action, bool canAccept, Action<Button>? configure = null)
     {
         var dialog = new Window { Title = title, Width = 580, MaxHeight = 680, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var cancel = Button(canAccept ? "Отмена" : "Закрыть", () => dialog.Close(false));
         cancel.IsCancel = true;
         var confirm = Button(action, () => dialog.Close(true), primary: true);
-        confirm.IsDefault = canAccept;
+        confirm.IsDefault = canAccept || configure != null;
         confirm.IsEnabled = canAccept;
+        configure?.Invoke(confirm);
         var layout = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 10, Margin = new Thickness(14) };
         Add(layout, new ScrollViewer { Content = content, HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled }, 0);
         var buttons = Row(cancel, confirm);

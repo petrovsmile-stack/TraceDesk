@@ -2,8 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Media;
 using TraceDesk.Core;
 
 namespace TraceDesk.Avalonia;
@@ -29,15 +29,11 @@ internal static class PacketJsonTree
             JsonValueKind.Null => ("null", "JsonNull"),
             _ => (value.GetRawText(), "TreeScalar")
         };
-        var name = new TextBlock { Text = label, Classes = { "mono" } };
-        name.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("TreeKey"));
-        var content = new TextBlock
-        {
-            Text = description, Classes = { "mono" },
-            MaxWidth = 480, TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        content.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension(color));
-        var row = ToolEditorUi.Row(name, content);
+        var name = new Run(label + " ");
+        name.Bind(Run.ForegroundProperty, new DynamicResourceExtension("TreeKey"));
+        var content = new Run(description);
+        content.Bind(Run.ForegroundProperty, new DynamicResourceExtension(color));
+        var row = new TextBlock { Classes = { "mono", "packetTreeRow" }, Inlines = new InlineCollection { name, content } };
         string? hint = schema == null ? null : ApiHintsText.Field(schema);
         ToolTip.SetTip(row, $"{label}  {description}" + (hint == null ? "" : "\n" + hint));
         var node = new TreeViewItem { Header = row };

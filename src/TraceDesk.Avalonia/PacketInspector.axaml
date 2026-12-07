@@ -40,10 +40,15 @@
       </TabItem>
       <TabItem x:Name="BodyTab" Header="Тело" />
       <TabItem x:Name="TreeTab" Header="Дерево">
-        <Panel Background="{DynamicResource Surface}">
-          <TreeView x:Name="BodyTree" Classes="denseTree" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
-          <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
-        </Panel>
+        <DockPanel Background="{DynamicResource Surface}">
+          <CheckBox x:Name="TreeWrap" DockPanel.Dock="Top" HorizontalAlignment="Right" Margin="9,2"
+                    FontSize="{DynamicResource SecondaryFontSize}" Content="Перенос строк" />
+          <Panel>
+            <TreeView x:Name="BodyTree" Classes="denseTree" Classes.wrapLines="{Binding #TreeWrap.IsChecked, TargetNullValue=False}"
+                      Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+            <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
+          </Panel>
+        </DockPanel>
       </TabItem>
       <TabItem x:Name="QueryTab" Header="Поиск" IsVisible="False" />
       <TabItem x:Name="SocketTab" Header="WebSocket" IsVisible="False">

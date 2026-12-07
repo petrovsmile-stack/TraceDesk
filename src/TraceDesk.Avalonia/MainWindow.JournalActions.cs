@@ -151,6 +151,7 @@ public sealed partial class MainWindow
             ColorMenu("Выделить цветом", color => AnnotateEntry(entry, entry.Pinned, entry.Comment, color)), Export()]);
         if (entry.Encrypted && entry.Host.Length != 0)
             items.Add(InspectHostCommand(entry.Host));
+        items.Add(Command("Удалить записи до этого запроса…", () => ShowJournalCleanup(entry), toggle: false, icon: "Clear"));
         items.Add(Delete());
         return items.ToArray();
 

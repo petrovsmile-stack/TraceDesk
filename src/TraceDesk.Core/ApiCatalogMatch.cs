@@ -16,20 +16,24 @@ internal static class ApiCatalogMatcher
             return new(ApiCatalogMatchKind.NotApplicable, "");
         string signature = $"{method.ToUpperInvariant()} {address.AbsolutePath}";
         var matches = new List<ApiCatalogMethod>();
-        bool exact = false;
+        int best = 0;
         string[] actual = Segments(address.AbsolutePath);
         foreach (var document in documents)
         {
             var prefixes = ServerPrefixes(document.Api, address).ToArray();
+            bool bound = prefixes.Length != 0;
+            if (!bound && document.Api.Host == null)
+                prefixes = UnboundPrefixes(document.Api);
             if (prefixes.Length == 0) continue;
             foreach (var operation in document.Methods)
             {
                 if (!operation.Method.Equals(method, StringComparison.OrdinalIgnoreCase)) continue;
                 bool isExact = !TemplateParameter.IsMatch(operation.Path);
-                if (exact && !isExact) continue;
+                int rank = (bound ? 3 : 1) + (isExact ? 1 : 0);
+                if (rank < best) continue;
                 string[] expected = operation.Path[1..].Split('/');
                 if (!prefixes.Any(prefix => MatchesPath(prefix, expected, actual))) continue;
-                if (isExact && !exact) { matches.Clear(); exact = true; }
+                if (rank > best) { matches.Clear(); best = rank; }
                 matches.Add(operation);
             }
         }
@@ -82,6 +86,18 @@ internal static class ApiCatalogMatcher
         else if (NativeAddress(api.Host, actual) is { } native)
             yield return Prefix(native.AbsolutePath);
     }
+
+    private static string[][] UnboundPrefixes(ApiCatalogApi api)
+    {
+        if (api.Servers.Length == 0) return [[]];
+        var urls = api.Servers.SelectMany(Expand).ToArray();
+        if (urls.Length == 0 || urls.Any(url => url.StartsWith("//", StringComparison.Ordinal) ||
+            (Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https"))) return [];
+        return urls.Select(url => Uri.TryCreate(UnboundBase, url, out var relative) && relative.Host == UnboundBase.Host
+            ? Prefix(relative.AbsolutePath) : null).OfType<string[]>().ToArray();
+    }
+
+    private static readonly Uri UnboundBase = new("https://catalog.invalid/");
 
     private static IEnumerable<string> Expand(ApiCatalogServer server)
     {

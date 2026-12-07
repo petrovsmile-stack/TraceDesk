@@ -24,6 +24,8 @@ public sealed partial class MainWindow
     private sealed record JournalConfiguration
     {
         public JournalFilterSet Filter { get; init; } = new(0, 0, []);
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? AppliedFilterSetName { get; init; }
         public Dictionary<string, JournalFilterSet> FilterSets { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public string[] UrlHistory { get; init; } = [];
         public string[] PinnedHosts { get; init; } = [];
@@ -76,7 +78,7 @@ public sealed partial class MainWindow
             SaveJournalConfiguration();
         });
         UpdateHostCountVisibility();
-        ApplyFilterSet(journalConfig.Filter);
+        ApplyFilterSet(journalConfig.Filter, journalConfig.AppliedFilterSetName);
         SetJournalHostPolicy();
         ApplyColumns();
         Journal.ColumnReordered += (_, _) =>

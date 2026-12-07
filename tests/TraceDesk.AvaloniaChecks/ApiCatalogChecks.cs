@@ -202,6 +202,14 @@ internal static class ApiCatalogChecks
             ApiCatalogMatcher.Find([native], "GET", url.Replace("shop.test", "other.test")).Kind == ApiCatalogMatchKind.Missing &&
             ApiCatalogMatcher.Find([yaml], "GET", "https://shop.test/mobile/api/v1/orders/123").Kind == ApiCatalogMatchKind.Found,
             "API matching uses method, server and path, including server variables, exact-path precedence and ambiguity");
+        var noHost = native with { Api = native.Api with { Host = null, Servers = [] }, Methods = [exact] };
+        var relative = noHost with { Api = noHost.Api with { Servers = [new("/mobile", null, [])] } };
+        Require(ApiCatalogMatcher.Find([noHost], "GET", url).Method == exact &&
+            ApiCatalogMatcher.Find([noHost], "POST", url).Kind == ApiCatalogMatchKind.Missing &&
+            ApiCatalogMatcher.Find([noHost, noHost], "GET", url).Kind == ApiCatalogMatchKind.Ambiguous &&
+            ApiCatalogMatcher.Find([native, noHost], "GET", url).Method == known &&
+            ApiCatalogMatcher.Find([relative], "GET", "https://shop.test/mobile/api/v1/orders/123").Method == exact,
+            "hostless imports match an unambiguous method and path, with a matching server taking precedence");
         var response = new Packet { Status = 200, Headers = [new("Content-Type", "application/json")],
             Text = """{"status":"new","items":[{"status":"stocked"}]}""" };
         var request = new Packet { Url = url, Method = "GET" };
@@ -226,7 +234,7 @@ internal static class ApiCatalogChecks
         var entry = rows.Single(row => row.Request.Method == "GET");
         var undocumented = rows.Single(row => row.Request.Method == "POST");
         var toggle = owner.FindControl<ToggleButton>("ApiHintsToggle")!;
-        var notice = owner.FindControl<Border>("ApiHintsNotice")!;
+        string? HintStatus() => AutomationProperties.GetHelpText(toggle);
         var inspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
         var tree = inspector.FindControl<TreeView>("BodyTree")!;
         journal.SelectedItem = entry;
@@ -235,11 +243,13 @@ internal static class ApiCatalogChecks
         var bodyTab = inspector.FindControl<TabItem>("BodyTab")!;
         tabs.SelectedItem = treeTab;
         Wait(() => tree.Items.Count == 1);
-        Require(toggle.IsChecked == false && !notice.IsVisible && !FieldHint().Contains("Текущий статус заказа", StringComparison.Ordinal),
+        Require(toggle.IsChecked == false && toggle.Content is IconGlyph { Kind: "Info" } &&
+            owner.FindControl<Border>("ApiHintsNotice") == null && string.IsNullOrEmpty(HintStatus()) &&
+            !FieldHint().Contains("Текущий статус заказа", StringComparison.Ordinal),
             "a clean profile starts with hints off");
         toggle.IsChecked = true;
         Wait(() => FieldHint().Contains("Текущий статус заказа", StringComparison.Ordinal) && FieldHint().Contains("\"cancelled\"", StringComparison.Ordinal));
-        Require(!notice.IsVisible && ReadSetting(), "matching inspector fields gain accessible descriptions and typed values, and the switch persists");
+        Require(string.IsNullOrEmpty(HintStatus()) && ReadSetting(), "matching inspector fields gain accessible descriptions and typed values, and the switch persists");
         tabs.SelectedItem = bodyTab;
         CheckBodyMenu("\"status\"", "$.status", "Текущий статус заказа", pointer: true);
         CheckBodyMenu("\"new\"", "$.status", "Текущий статус заказа", pointer: true);
@@ -247,15 +257,15 @@ internal static class ApiCatalogChecks
         CheckBodyMenu("\"stocked\"", "$.items[0].status", "Статус позиции заказа", pointer: false);
         tabs.SelectedItem = treeTab;
         journal.SelectedItem = undocumented;
-        Wait(() => notice.IsVisible && owner.FindControl<TextBlock>("ApiHintsNoticeText")!.Text == "Для POST /api/v1/orders/123 нет описания API.");
-        Require(notice.GetVisualDescendants().OfType<Button>().Single().IsEnabled,
-            "a concrete method missing from the catalog has one warning with a catalog action");
+        Wait(() => HintStatus() == "Для POST /api/v1/orders/123 нет описания API.");
+        Require(ToolTip.GetTip(toggle)?.ToString()?.Contains(HintStatus()!, StringComparison.Ordinal) == true,
+            "missing methods are reported by the icon tooltip without an inspector row");
 
         journal.SelectedItem = entry;
         Call("OpenMapEditor", null, entry);
         Wait(() => owner.GetVisualDescendants().OfType<MapRuleEditor>().Any());
         var map = owner.GetVisualDescendants().OfType<MapRuleEditor>().Single();
-        CheckEditorField(map, "тело · status", "Текущий статус заказа", "cancelled");
+        CheckEditorField(map, "тело · status", "Текущий статус заказа", "cancelled", editDraft: true);
         Call("CloseWorkspace", map);
         var hints = new ApiEditorHintContext(() => Task.FromResult(new ApiCatalogStore(profile)), _ => { });
         CheckPause("Request", request, "query · view", "Сокращённая или полная карточка", "full");
@@ -263,6 +273,9 @@ internal static class ApiCatalogChecks
         Call("OpenMapEditor", null, undocumented);
         Wait(() => owner.GetVisualDescendants().OfType<MapRuleEditor>().Any());
         map = owner.GetVisualDescendants().OfType<MapRuleEditor>().Single();
+        Wait(() => EditorToggle(map) != null);
+        Require(EditorToggle(map)!.IsChecked == false, "a newly opened editor starts with caret-follow off");
+        EditorToggle(map)!.IsChecked = true;
         Button? OpenDescription() => map.GetVisualDescendants().OfType<Button>().FirstOrDefault(button =>
             AutomationProperties.GetName(button) == "Описание API…" || Equals(button.Content, "Описание API…"));
         Wait(() => OpenDescription() != null);
@@ -274,13 +287,13 @@ internal static class ApiCatalogChecks
         Wait(() => preview.IsCompleted);
         preview.GetAwaiter().GetResult();
         catalogWindow.Close();
-        CheckEditorField(map, "тело · status", "Текущий статус заказа", "cancelled");
+        CheckEditorField(map, "тело · status", "Текущий статус заказа", "cancelled", alreadyActive: true);
         Require(OpenDescription() == null, "a map editor opened before import updates its hints once the contract is added");
         Call("CloseWorkspace", map);
 
         toggle.IsChecked = false;
         journal.SelectedItem = undocumented;
-        Require(!notice.IsVisible && !ReadSetting(), "disabling hints clears the warning and persists the disabled choice");
+        Require(string.IsNullOrEmpty(HintStatus()) && !ReadSetting(), "disabling hints clears the warning and persists the disabled choice");
         journal.SelectedItem = entry;
         Wait(() => tree.Items.Count == 1);
         Require(!FieldHint().Contains("Текущий статус заказа", StringComparison.Ordinal), "disabling hints clears the displayed field description");
@@ -347,21 +360,97 @@ internal static class ApiCatalogChecks
             editor.Show(owner);
             try
             {
-                CheckEditorField(editor, field, description, value);
-                Require(!pause.Completion.IsCompleted, "reading API hints leaves the live message paused");
+                CheckEditorField(editor, field, description, value, editDraft: stage == "Response");
+                Require(!pause.Completion.IsCompleted, "using API hints leaves the live message paused");
             }
             finally { editor.Close(); }
         }
 
-        static void CheckEditorField(Control editor, string field, string description, string value)
+        static ToggleButton? EditorToggle(Control editor) => editor.GetVisualDescendants().OfType<ToggleButton>()
+            .FirstOrDefault(item => AutomationProperties.GetName(item) == "Подсказки API");
+
+        static void CheckEditorField(Control editor, string field, string description, string value, bool editDraft = false,
+            bool alreadyActive = false)
         {
-            Wait(() => editor.GetVisualDescendants().OfType<Expander>().Any(item => AutomationProperties.GetName(item) == "Поля API"));
-            var expander = editor.GetVisualDescendants().OfType<Expander>().Single(item => AutomationProperties.GetName(item) == "Поля API");
-            expander.IsExpanded = true;
-            Wait(() => expander.GetVisualDescendants().OfType<ComboBox>().Any());
-            expander.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem = field;
-            Wait(() => expander.GetVisualDescendants().OfType<SelectableTextBlock>().Any(label =>
-                label.Text?.Contains(description, StringComparison.Ordinal) == true && label.Text.Contains($"\"{value}\"", StringComparison.Ordinal)));
+            if (field.StartsWith("query", StringComparison.Ordinal))
+            {
+                Wait(() => editor.GetVisualDescendants().OfType<Expander>().Any(item => AutomationProperties.GetName(item) == "Параметры API"));
+                var expander = editor.GetVisualDescendants().OfType<Expander>().Single(item => AutomationProperties.GetName(item) == "Параметры API");
+                expander.IsExpanded = true;
+                Wait(() => expander.GetVisualDescendants().OfType<ComboBox>().Any());
+                expander.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem = field;
+                Wait(() => expander.GetVisualDescendants().OfType<SelectableTextBlock>().Any(label =>
+                    label.Text?.Contains(description, StringComparison.Ordinal) == true && label.Text.Contains($"\"{value}\"", StringComparison.Ordinal)));
+                return;
+            }
+
+            ToolTextEditor? BodyEditor() => editor.GetVisualDescendants().OfType<ToolTextEditor>().FirstOrDefault(control =>
+                AutomationProperties.GetName(control) is "Тело ответа" or "Тело обмена");
+            Wait(() => BodyEditor() is { IsEffectivelyVisible: true, Bounds.Width: > 0 });
+            var body = BodyEditor()!;
+            var follow = EditorToggle(editor)!;
+            Require(follow.Content is IconGlyph { Kind: "Info" } && follow.IsChecked == alreadyActive,
+                "the editor has an icon-only toggle with independent initial state");
+            if (editor is MapRuleEditor)
+                Require(FindButton(editor, "Преобразовать JSON").Content is IconGlyph { Kind: "JsonBraces" },
+                    "the map transformation uses the same braces icon as the inspector");
+            string original = body.Text;
+            int rootOffset = original.IndexOf("\"status\"", StringComparison.Ordinal) + 2;
+            int nestedOffset = original.IndexOf("\"stocked\"", StringComparison.Ordinal) + "\"stocked\"".Length;
+            body.CaretOffset = rootOffset;
+            if (!alreadyActive)
+                Require(!VisibleText("$.status"), "moving the caret before enabling hints keeps the card closed");
+            follow.IsChecked = true;
+            Wait(() => VisibleText("$.status") && VisibleText(description));
+            body.CaretOffset = nestedOffset;
+            Wait(() => VisibleText("$.items[0].status") && VisibleText("Статус позиции заказа"));
+            Require(body.CaretOffset == nestedOffset, "following the exact nested field leaves the caret and selection intact");
+            follow.IsChecked = false;
+            body.CaretOffset = rootOffset;
+            Require(!VisibleText("$.status") && !VisibleText("$.items[0].status"), "turning off the toggle closes the follow card");
+            follow.IsChecked = true;
+            Wait(() => VisibleText("$.status"));
+            ToggleButton EnumValue() => editor.GetVisualDescendants().OfType<ToggleButton>()
+                .Single(item => AutomationProperties.GetName(item) == $"\"{value}\"" && item.IsEffectivelyVisible);
+            Require(EnumValue().IsEnabled && body.Text == original, "opening a field card leaves the draft unchanged");
+            if (!editDraft) return;
+
+            EnumValue().IsChecked = true;
+            Click(editor, "Вставить в черновик");
+            Require(body.Text == original.Replace("\"new\"", $"\"{value}\"", StringComparison.Ordinal) && VisibleText("$.status"),
+                "insertion edits only the chosen JSON literal and keeps its card open");
+            Click(editor, "Отменить правку");
+            Require(body.Text == original, "undo restores the exact original draft");
+
+            Click(editor, "Ввести своё значение…");
+            var manual = editor.GetVisualDescendants().OfType<TextBox>().Single(box =>
+                AutomationProperties.GetName(box) == "Своё JSON-значение" && box.IsEffectivelyVisible);
+            manual.Text = "\"refunded\"";
+            Click(editor, "Применить к полю");
+            Wait(() => editor.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Вне значений контракта"));
+            Require(body.Text.Contains("\"refunded\"", StringComparison.Ordinal), "custom JSON scalar can be used outside the enum");
+            Click(editor, "Отменить правку");
+            Require(body.Text == original, "manual replacement is one undo operation");
+
+            Click(editor, "Закрыть");
+            var top = (Window)TopLevel.GetTopLevel(body)!;
+            var view = body.TextArea.TextView;
+            Wait(() => view.VisualLinesValid && view.Bounds.Width > 0);
+            int pointerOffset = original.IndexOf("\"stocked\"", StringComparison.Ordinal) + 2;
+            var nested = new TextViewPosition(body.Document.GetLocation(pointerOffset));
+            var position = view.GetVisualPosition(nested, VisualYPosition.LineMiddle) - view.ScrollOffset;
+            var point = view.TranslatePoint(position + new Vector(2, 0), top)!.Value;
+            top.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+            top.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+            var menu = body.ContextMenu!;
+            Wait(() => menu.IsOpen);
+            menu.Items.OfType<MenuItem>().Single().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            Wait(() => VisibleText("$.items[0].status") && VisibleText("Статус позиции заказа"));
+            Require(follow.IsChecked == false, "a single context-menu description does not activate follow mode");
+
+            bool VisibleText(string text) => editor.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .Any(label => label.Text == text && label.IsEffectivelyVisible);
         }
     }
 
@@ -386,8 +475,8 @@ internal static class ApiCatalogChecks
         Import(window, native);
         var baseRoute = Levels((TreeViewItem)tree.Items[0]!).ToArray();
         Require(AutomationProperties.GetName(baseRoute[0]) == "API магазина · Тестовый стенд · shop.test" &&
-            baseRoute.Skip(1).Select(HeaderText).SequenceEqual(["/api/v1/orders/{orderId}", "GET · Получить заказ"]),
-            "the catalog retains all path segments and the original template placeholder");
+            baseRoute.Skip(1).Select(HeaderText).SequenceEqual(["/api/v1/orders/{orderId} · GET · Получить заказ"]),
+            "a single method appears on the same row as its original route");
         search.Text = "GET /api/v1/orders";
         Wait(() => tree.Items.Count == 1 && Levels((TreeViewItem)tree.Items[0]!).Last().Header is TextBlock);
         var row = Levels((TreeViewItem)tree.Items[0]!).Last();
@@ -415,7 +504,7 @@ internal static class ApiCatalogChecks
         Require(tree.Items.OfType<TreeViewItem>().Select(item => AutomationProperties.GetName(item)).Distinct().Count() == 2,
             "same-named API groups are distinguishable by address and environment in the tree");
         var leaves = tree.Items.OfType<TreeViewItem>().Select(item => Levels(item).First(node =>
-            HeaderText(node)?.StartsWith("GET ·", StringComparison.Ordinal) == true)).ToArray();
+            AutomationProperties.GetName(node)?.StartsWith("GET /", StringComparison.Ordinal) == true)).ToArray();
         tree.SelectedItems!.Clear();
         foreach (var leaf in leaves) tree.SelectedItems.Add(leaf);
         int selected = tree.SelectedItems!.Count;
@@ -431,10 +520,60 @@ internal static class ApiCatalogChecks
             "the export dialog shows which API and operation will go into the file");
         Click(prompt, "Отмена");
         Require(tree.SelectedItems!.Count == selected, "cancelling export preserves selection");
+
+        var method = native.Document.Methods.Single();
+        var promo = method with { Method = "POST", Path = method.Path + "/promo", Name = "Применить промокод" };
+        var rejected = method with { Path = "/api/v1/orders/search", Name = "Найти заказы" };
+        var incoming = native with { Document = new(native.Document.Api with { Name = "Из файла" }, [promo, rejected]) };
+        preview = window.PreviewImport("subset.tracedesk.json", incoming);
+        prompt = Dialog(window, "Предпросмотр импорта API");
+        var choices = prompt.GetVisualDescendants().OfType<ListBox>().Single();
+        var target = prompt.GetVisualDescendants().OfType<ComboBox>().Single();
+        Require(choices.Items.Count == 2 && choices.SelectedItems!.Count == 2, "native import previews selectable methods as a list");
+        Wait(() => choices.GetVisualDescendants().OfType<CheckBox>().Count(check => check.IsChecked == true) == 2);
+        Click(prompt, "Снять выбор");
+        Require(!FindButton(prompt, "Применить к каталогу").IsEnabled, "empty selection cannot be applied");
+        choices.SelectedItems!.Add(choices.Items.Cast<ApiCatalogImportRow>().Single(row => row.Method == promo));
+        target.SelectedItem = target.Items.OfType<string>().Single(item => item == "API магазина · Тестовый стенд · shop.test");
+        Require(choices.SelectedItems!.Count == 1, "changing the target group preserves the method selection");
+        Click(prompt, "Применить к каталогу");
+        Wait(() => preview.IsCompleted);
+        preview.GetAwaiter().GetResult();
+        var loaded = new ApiCatalogStore(profile);
+        var existingGroup = loaded.Documents.Single(document => document.Api.Host == "shop.test");
+        Require(existingGroup.Methods.Any(row => row.Identity == promo.Identity) &&
+            existingGroup.Methods.All(row => row.Identity != rejected.Identity) &&
+            loaded.Documents.All(document => document.Api.Name != "Из файла"), "only the selected method is applied to the chosen existing group");
+
+        var root = tree.Items.OfType<TreeViewItem>().Single(item => AutomationProperties.GetName(item) == "API магазина · Тестовый стенд · shop.test");
+        var branch = Levels(root).First(item => item.Items.Count > 0 && HeaderText(item)?.Contains("orders", StringComparison.Ordinal) == true);
+        branch.IsExpanded = false;
+        tree.SelectedItems!.Clear();
+        tree.SelectedItems.Add(branch);
+        Click(window, "Экспорт выбранных…");
+        prompt = Dialog(window, "Экспорт описаний API");
+        Require(prompt.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("Методов: 2", StringComparison.Ordinal) == true),
+            "a collapsed hierarchy exports its operation and all descendants");
+        Click(prompt, "Отмена");
+
+        preview = window.PreviewImport("new-group.tracedesk.json", incoming);
+        prompt = Dialog(window, "Предпросмотр импорта API");
+        target = prompt.GetVisualDescendants().OfType<ComboBox>().Single();
+        target.SelectedIndex = target.Items.Count - 1;
+        Require(!FindButton(prompt, "Применить к каталогу").IsEnabled, "new groups require a name");
+        prompt.GetVisualDescendants().OfType<TextBox>().Single(box =>
+            AutomationProperties.GetName(box) == "Название новой группы").Text = "Другая группа";
+        Wait(() => FindButton(prompt, "Применить к каталогу").IsEnabled);
+        Click(prompt, "Применить к каталогу");
+        Wait(() => preview.IsCompleted);
+        preview.GetAwaiter().GetResult();
+        Require(new ApiCatalogStore(profile).Documents.Single(document => document.Api.Name == "Другая группа").Methods.Length == 2,
+            "selected methods can be imported into a newly named group");
+
         search.Text = "нет такого метода";
         Wait(() => tree.Items.Count == 0);
         Click(window, "Сбросить поиск");
-        Wait(() => tree.Items.Count == 2);
+        Wait(() => tree.Items.Count == 3);
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Wait(() => !window.IsVisible);
 
@@ -464,9 +603,9 @@ internal static class ApiCatalogChecks
         return owner.OwnedWindows.Single(window => window.Title == title && window.IsVisible);
     }
 
-    private static Button FindButton(Window window, string name) => window.GetVisualDescendants().OfType<Button>()
+    private static Button FindButton(Control window, string name) => window.GetVisualDescendants().OfType<Button>()
         .Single(button => Equals(button.Content, name) || AutomationProperties.GetName(button) == name);
-    private static void Click(Window window, string name) => FindButton(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void Click(Control window, string name) => FindButton(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void Wait(Func<bool> done)
     {

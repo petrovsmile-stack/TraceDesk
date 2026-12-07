@@ -35,20 +35,6 @@ internal sealed class MapRuleEditor : Grid
         var status = Note();
         var body = new ToolTextEditor("Тело ответа", editable: true);
         var headers = new HeaderEditor(rule.Headers);
-        if (apiHints != null)
-        {
-            var hints = new ApiEditorHints(apiHints, () =>
-            {
-                bool concrete = fields.MatchKind == "Exact" && fields.MethodValue != "ANY";
-                int.TryParse(http.Text, out int statusCode);
-                return new(concrete ? fields.MethodValue : entry?.Request.Method ?? "",
-                    concrete ? fields.Url : entry?.Request.Url ?? "", true, statusCode, ApiHintsText.ContentType(headers.Draft()));
-            });
-            metadata.Children.Add(hints);
-            fields.Changed += hints.Refresh;
-            http.TextChanged += (_, _) => hints.Refresh();
-            headers.Changed += hints.Refresh;
-        }
         string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
         bool lastEnabled = rule.Enabled;
         bool missing = false;
@@ -66,7 +52,7 @@ internal sealed class MapRuleEditor : Grid
         }
         body.Text = Encoding.UTF8.GetString(raw);
         var format = Button("Форматировать JSON", () => Run(() => FormatJson(body)), icon: "Script");
-        var transform = Button("Преобразовать JSON", async () =>
+        var transform = IconButton("JsonBraces", "Преобразовать JSON", async () =>
         {
             string source = body.Text;
             var result = await JsonToolTransform.Show(owner, source);
@@ -76,11 +62,29 @@ internal sealed class MapRuleEditor : Grid
                 body.Focus();
             }
         });
-        var bodyTools = Row(format, transform);
-        bodyTools.HorizontalAlignment = HorizontalAlignment.Right;
+        var bodyTools = new WrapPanel { ItemSpacing = 5, LineSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
+        Control bodyView = body;
+        if (apiHints != null)
+        {
+            var hints = new ApiEditorHints(apiHints, () =>
+            {
+                bool concrete = fields.MatchKind == "Exact" && fields.MethodValue != "ANY";
+                int.TryParse(http.Text, out int statusCode);
+                return new(concrete ? fields.MethodValue : entry?.Request.Method ?? "",
+                    concrete ? fields.Url : entry?.Request.Url ?? "", true, statusCode, ApiHintsText.ContentType(headers.Draft()));
+            }, body, () => !missing);
+            metadata.Children.Add(hints);
+            fields.Changed += hints.Refresh;
+            http.TextChanged += (_, _) => hints.Refresh();
+            headers.Changed += hints.Refresh;
+            bodyTools.Children.Add(hints.ValuesButton);
+            bodyView = hints.BodyView;
+        }
+        bodyTools.Children.Add(format);
+        bodyTools.Children.Add(transform);
         var bodyPanel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 4 };
         Add(bodyPanel, bodyTools, 0);
-        Add(bodyPanel, body, 1);
+        Add(bodyPanel, bodyView, 1);
         var tabs = new TabControl
         {
             ItemsSource = new[] { Tab("Тело ответа", bodyPanel), Tab("Заголовки", headers) },

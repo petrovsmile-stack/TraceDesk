@@ -19,6 +19,13 @@
     <Setter Property="Background" Value="{DynamicResource PacketTreeSelection}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
+  <Style Selector="TreeView#BodyTree TextBlock.packetTreeRow">
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="TreeView#BodyTree.wrapLines TextBlock.packetTreeRow">
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="TextTrimming" Value="None" />
+  </Style>
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="55,2,34,2" />
   </Style>

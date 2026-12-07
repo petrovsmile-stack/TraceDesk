@@ -15,6 +15,7 @@ internal static class DiskJournalChecks
             static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
             await CheckOwnershipAndHar(directory.FullName);
             await CheckReproductionSteps(directory.FullName);
+            await CheckSelectiveCleanup(directory.FullName);
             CheckMixedBatch(directory.FullName);
             var timer=Stopwatch.StartNew();
             await using(var session=new TraceSession(directory.FullName))
@@ -88,6 +89,37 @@ internal static class DiskJournalChecks
             Console.WriteLine("PASS journal: byte quota, pin, settings, WebSocket, removal and clear across restarts");
         }
         finally { directory.Delete(true); }
+    }
+
+    private static async Task CheckSelectiveCleanup(string root)
+    {
+        string profile = Path.Combine(root, "selective-cleanup");
+        var cutoff = new DateTimeOffset(2026, 12, 7, 9, 30, 0, TimeSpan.FromHours(4));
+        var step = new ReproductionStep("Тестовый шаг", cutoff.AddMinutes(-5), cutoff.AddMinutes(5), "example.test");
+        JournalImport.Entry Entry(string path, DateTimeOffset started, string host = "example.test") =>
+            new(new Packet { Url = $"https://{host}/{path}", Method = "GET" }, new Packet { Status = 200 }, started, 0);
+        await using (var session = new TraceSession(profile, backgroundIndex: true))
+        {
+            session.AddReproductionStep(step);
+            session.Import([Entry("boundary", cutoff.ToUniversalTime()), Entry("old", cutoff.AddSeconds(-1)),
+                Entry("other-host", cutoff.AddSeconds(-1), "other.test"), Entry("pinned", cutoff.AddSeconds(-3))]);
+            session.Annotate(session.Snapshot().Single(row => row.Path == "/pinned"), true, "", "");
+            var preview = await JournalCleanupPreview.PrepareAsync(session, cutoff, step.Contains, default);
+            if (preview.Ids.Length != 2 || preview.PinnedCount != 1)
+                throw new Exception("Partial cleanup must preview the matching older entries and count pins");
+
+            var pinned = session.Snapshot().Single(row => row.Path == "/pinned");
+            session.Remove(pinned.Id);
+            session.Import([Entry("late", cutoff.AddSeconds(-2))]);
+            if (session.RemoveJournalEntries(preview.Ids) != 1 ||
+                !session.Snapshot().Select(row => row.Path).ToHashSet().SetEquals(["/boundary", "/other-host", "/late"]))
+                throw new Exception("Partial cleanup must remove only preview IDs that still exist");
+        }
+        await using var reopened = new TraceSession(profile);
+        if (reopened.ClearJournalEntries() != 3 || reopened.Snapshot().Length != 0 ||
+            !reopened.ReadReproductionSteps().SequenceEqual([step]))
+            throw new Exception("Whole journal cleanup must preserve steps and report the persisted count");
+        Console.WriteLine("PASS journal cleanup: strict cutoff, filter, pins, concurrent entries, deletion count, reopen and steps");
     }
 
     private static async Task CheckReproductionSteps(string root)

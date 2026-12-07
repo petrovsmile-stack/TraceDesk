@@ -39,6 +39,8 @@ internal sealed class BreakpointPauseEditor : Window
         Add(view, metadata, 1);
 
         var headers = new HeaderEditor(original.Headers);
+        var body = new ToolTextEditor("Тело обмена", editable: true) { Text = original.Text };
+        Control bodyView = body;
         if (apiHints != null)
         {
             var hints = new ApiEditorHints(apiHints, () =>
@@ -46,18 +48,22 @@ internal sealed class BreakpointPauseEditor : Window
                 int.TryParse(status.Text, out int statusCode);
                 return new(response ? pause.RequestMethod : method.Text?.Trim() ?? "",
                     response ? pause.RequestUrl : url.Text?.Trim() ?? "", response, statusCode, ApiHintsText.ContentType(headers.Draft()));
-            });
+            }, body);
             metadata.Children.Add(hints);
             method.TextChanged += (_, _) => hints.Refresh();
             url.TextChanged += (_, _) => hints.Refresh();
             status.TextChanged += (_, _) => hints.Refresh();
             headers.Changed += hints.Refresh;
+            var bodyPanel = new Grid { RowDefinitions = new("Auto,*") };
+            hints.ValuesButton.HorizontalAlignment = HorizontalAlignment.Right;
+            Add(bodyPanel, hints.ValuesButton, 0);
+            Add(bodyPanel, hints.BodyView, 1);
+            bodyView = bodyPanel;
         }
-        var body = new ToolTextEditor("Тело обмена", editable: true) { Text = original.Text };
         var headerTab = Tab("Заголовки", headers);
         var query = new HeaderEditor(ReadQuery(original.Url));
         var queryTab = Tab("Параметры URL", query);
-        var bodyTab = Tab("Тело", body);
+        var bodyTab = Tab("Тело", bodyView);
         var tabs = new TabControl
         {
             ItemsSource = response ? new[] { headerTab, bodyTab } : new[] { headerTab, queryTab, bodyTab },

@@ -546,25 +546,34 @@ public sealed class TraceSession : IAsyncDisposable
         lock (mutation) journal.AddReproductionStep(step);
     }
 
-    public void Clear()
+    public void Clear() => ClearJournal(includeReproductionSteps: true);
+
+    public int ClearJournalEntries() => ClearJournal(includeReproductionSteps: false);
+
+    private int ClearJournal(bool includeReproductionSteps)
     {
         FlushJournalAsync().GetAwaiter().GetResult();
         lock (mutation)
         {
-            journal.Clear();
+            int deleted = journal.Clear(includeReproductionSteps);
             lock (gate) { rows.Clear(); byId.Clear(); pendingChanges.Clear(); refreshIndex=true; }
             journal.ReclaimDiskSpace();
+            return deleted;
         }
     }
     public void Remove(long id) => Remove([id]);
-    public void Remove(IEnumerable<long> ids)
+    public void Remove(IEnumerable<long> ids) => RemoveJournalEntries(ids);
+
+    public int RemoveJournalEntries(IEnumerable<long> ids)
     {
         var selected = ids.ToList();
+        if (selected.Count == 0) return 0;
         FlushJournalAsync().GetAwaiter().GetResult();
         lock (mutation)
         {
-            journal.Remove(selected);
+            int deleted = journal.Remove(selected);
             lock (gate) Forget(selected);
+            return deleted;
         }
     }
     public async ValueTask DisposeAsync()

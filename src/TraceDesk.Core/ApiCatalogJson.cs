@@ -191,7 +191,7 @@ internal static partial class ApiCatalogJson
         if (unique.Count == 0 && warnings.Count == 0) throw new InvalidDataException("В описании нет методов API.");
         if (api.Host == null && !api.Servers.Any(server => server.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             server.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
-            warnings.Add($"{api.Name}: для автоматических подсказок нужен известный хост или абсолютный HTTP(S)-сервер.");
+            warnings.Add($"{api.Name}: адрес сервера не указан. Подсказки доступны, если метод и путь совпадут однозначно.");
         return new(format, new(api, unique.Values.ToArray()), warnings.Distinct(StringComparer.Ordinal).ToArray());
     }
 

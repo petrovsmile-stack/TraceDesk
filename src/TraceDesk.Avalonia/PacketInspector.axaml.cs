@@ -34,9 +34,12 @@ public sealed partial class PacketInspector : UserControl
     private bool bodyPending;
     private bool jsonContentType;
 
+    internal event EventHandler<RoutedEventArgs>? TreeWrapClicked;
+
     public PacketInspector()
     {
         InitializeComponent();
+        TreeWrap.Click += (_, e) => TreeWrapClicked?.Invoke(this, e);
         AttachEditor(BodyTab, body, json: true);
         AttachEditor(RawHost, raw, json: false);
         raw.Options.EnableHyperlinks = false;
@@ -134,6 +137,7 @@ public sealed partial class PacketInspector : UserControl
     {
         Parameters.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
         raw.SetCurrentValue(AvaloniaEdit.TextEditor.WordWrapProperty, wrap);
+        TreeWrap.IsChecked = wrap;
     }
 
     internal void Show(Exchange? exchange)

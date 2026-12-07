@@ -383,12 +383,19 @@ internal sealed class DiskJournal : IDisposable
             return Trim(Limits);
         });
     }
-    internal void Remove(List<long> ids)
+    internal int Remove(List<long> ids)
     {
-        lock (db) db.Write(() =>
+        if (ids.Count == 0) return 0;
+        lock (db) return db.Write(() =>
         {
-            foreach (var id in ids) db.Execute("DELETE FROM entries WHERE id=?", id);
-            return true;
+            int deleted = 0;
+            foreach (var batch in ids.Chunk(256))
+            {
+                string parameters = string.Join(",", Enumerable.Repeat("?", batch.Length));
+                db.Execute($"DELETE FROM entries WHERE id IN ({parameters})", batch.Cast<object>().ToArray());
+                deleted += (int)db.Number("SELECT changes()");
+            }
+            return deleted;
         });
     }
     internal ReproductionStep[] ReadReproductionSteps()
@@ -416,22 +423,16 @@ internal sealed class DiskJournal : IDisposable
     private bool HasReproductionStepsTable() =>
         db.Number("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='reproduction_steps')") != 0;
 
-    internal void Clear()
+    internal int Clear(bool includeReproductionSteps)
     {
-        lock (db)
+        lock (db) return db.Write(() =>
         {
-            if (!HasReproductionStepsTable())
-            {
-                db.Execute("DELETE FROM entries");
-                return;
-            }
-            db.Write(() =>
-            {
-                db.Execute("DELETE FROM entries");
+            db.Execute("DELETE FROM entries");
+            int deleted = (int)db.Number("SELECT changes()");
+            if (includeReproductionSteps && HasReproductionStepsTable())
                 db.Execute("DELETE FROM reproduction_steps");
-                return true;
-            });
-        }
+            return deleted;
+        });
     }
     public void Dispose()
     {

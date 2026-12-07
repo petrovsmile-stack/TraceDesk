@@ -8,7 +8,6 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
-using System.Text.Json;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
@@ -39,19 +38,31 @@ public sealed partial class MainWindow
         return panel;
     }
 
+    private sealed class QuickFilterChip : ToggleButton
+    {
+        protected override Type StyleKeyOverride => typeof(ToggleButton);
+        protected override void Toggle() => SetCurrentValue(IsCheckedProperty, IsChecked != true);
+    }
+
     private static ToggleButton FilterChip(string label, string ink, string hint)
     {
-        var chip = new ToggleButton { Content = Label(label), Classes = { "quickFilter" } };
-        IDisposable foreground = ChangeChipInk();
-        chip.IsCheckedChanged += (_, _) =>
+        var text = Label(label);
+        var chip = new QuickFilterChip { Content = text, Classes = { "quickFilter" } };
+        IDisposable? foreground = null;
+        void UpdateState()
         {
-            foreground.Dispose();
+            bool paused = chip.IsChecked == null;
+            text.Text = paused ? $"{label} · пауза" : label;
+            text.TextDecorations = paused ? TextDecorations.Strikethrough : null;
+            AutomationProperties.SetName(chip, paused ? $"{label} · на паузе" : label);
+            ToolTip.SetTip(chip, paused ? $"{hint} · на паузе. Нажмите, чтобы возобновить." : hint);
+            foreground?.Dispose();
             foreground = ChangeChipInk();
-        };
+        }
         IDisposable ChangeChipInk() => chip.Bind(TemplatedControl.ForegroundProperty,
             new DynamicResourceExtension(chip.IsChecked == true ? ink : "Muted"));
-        AutomationProperties.SetName(chip, label);
-        ToolTip.SetTip(chip, hint);
+        chip.IsCheckedChanged += (_, _) => UpdateState();
+        UpdateState();
         return chip;
     }
 
@@ -91,56 +102,102 @@ public sealed partial class MainWindow
         var statuses = Enumerable.Range(1, 5).ToDictionary(s => s, s => FilterChip(FilterStatuses[s], inks[s - 1],
             $"{meanings[s - 1]} · {s}00–{s}99"));
         var groups = new StackPanel { Spacing = 8 };
+        var groupAll = JoinOption("Все (И)", "Должны выполняться все группы", "Группы: все (И)");
+        var groupAny = JoinOption("Любая (ИЛИ)", "Достаточно любой группы", "Группы: любая (ИЛИ)");
+        var globalJoin = JoinSegment(groupAll, groupAny);
+        globalJoin.Classes.Add("groupConnector");
+        var groupSwitch = Row(FilterHeading("Группы:"), globalJoin);
+        var pausedActions = new WrapPanel { ItemSpacing = 6, LineSpacing = 4 };
         var cards = new List<FilterGroupCard>();
         var labelsIcon = new IconGlyph { Kind = "EyeOff", Width = 14, Height = 14 };
         var labelsText = Label("Метки выкл");
         var labels = new ToggleButton { Content = Row(labelsIcon, labelsText), Classes = { "filterLabels" } };
         AutomationProperties.SetName(labels, "Метки условий");
         ToolTip.SetTip(labels, "Показывать поля для меток условий в журнале");
-        var separators = new List<(ToggleButton All, ToggleButton Any)>();
         var expression = Note();
         expression.Classes.Add("filterExpression");
         expression.MaxLines = 3;
         expression.TextTrimming = TextTrimming.CharacterEllipsis;
         var result = Note();
         result.Classes.Add("filterResult");
+        result.MaxWidth = 205;
+        result.VerticalAlignment = VerticalAlignment.Center;
+        result.TextWrapping = TextWrapping.Wrap;
         var resultHint = Note();
         var meter = new ProgressBar { Height = 5, Minimum = 0, Maximum = 1 };
-        var check = new Button { Content = "Проверить", Classes = { "tool" } };
-        var applyCount = new TextBlock { Classes = { "filterApplyCount" }, VerticalAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(applyCount, "Количество совпадений");
+        var check = new Button { Content = "Пересчитать", Classes = { "tool" } };
         ToolTip.SetTip(check, "Посчитать совпадения с учётом поиска по URL и выбора хостов и приложений.");
         CancellationTokenSource? counting = null;
         bool loading = false;
         bool closed = false;
         bool matchAny = false;
-        string[]? disabledDraftQuickFilters = null;
+        int pausedMethod = 0;
+        string? draftPreset = journalConfig.AppliedFilterSetName;
         Action? refreshPreset = null;
-        JournalFilterSet Read() => new JournalFilterSet(method.SelectedIndex, 0, cards.Select(card => card.Read())
+        JournalFilterSet Read() => new JournalFilterSet(pausedMethod != 0 ? pausedMethod : method.SelectedIndex, 0, cards.Select(card => card.Read())
             .Select(g => g with { Conditions = g.Conditions.Where(c => !string.IsNullOrWhiteSpace(c.Value) || c.Name.Length > 0).ToArray() })
             .Where(g => g.Conditions.Length > 0 || g.Name.Length > 0).ToArray(),
-            protocols.Where(p => p.Value.IsChecked == true).Select(p => p.Key).ToArray(),
-            statuses.Where(s => s.Value.IsChecked == true).Select(s => s.Key).ToArray(), matchAny)
-            .WithDisabledQuickFilters(disabledDraftQuickFilters);
+            protocols.Where(p => p.Value.IsChecked != false).Select(p => p.Key).ToArray(),
+            statuses.Where(s => s.Value.IsChecked != false).Select(s => s.Key).ToArray(), matchAny)
+            .WithDisabledQuickFilters([
+                .. (pausedMethod != 0 ? new[] { FilterMethods[pausedMethod] } : []),
+                .. protocols.Where(p => p.Value.IsChecked == null).Select(p => p.Key),
+                .. statuses.Where(s => s.Value.IsChecked == null).Select(s => FilterStatuses[s.Key])]);
+
+        void SetMethod(int index, bool paused = false)
+        {
+            var wasLoading = loading;
+            loading = true;
+            pausedMethod = paused ? index : 0;
+            string[] choices = paused ? [.. FilterMethods, $"{FilterMethods[index]} · на паузе"] : FilterMethods;
+            method.ItemsSource = choices;
+            method.SelectedIndex = paused ? FilterMethods.Length : index;
+            AutomationProperties.SetName(method, paused ? $"Метод запроса · {FilterMethods[index]} на паузе" : "Метод запроса");
+            ToolTip.SetTip(method, paused ? "Выберите метод ещё раз, чтобы возобновить условие." : null);
+            loading = wasLoading;
+        }
+
+        void RefreshPausedActions()
+        {
+            pausedActions.Children.Clear();
+            if (pausedMethod != 0)
+            {
+                int index = pausedMethod;
+                Add($"Метод {FilterMethods[index]}", method, () => { SetMethod(index); Changed(); },
+                    () => { SetMethod(0); Changed(); });
+            }
+            foreach (var (protocol, chip) in protocols.Where(pair => pair.Value.IsChecked == null))
+                Add($"Протокол {protocol}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
+            foreach (var (status, chip) in statuses.Where(pair => pair.Value.IsChecked == null))
+                Add($"Статус {FilterStatuses[status]}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
+            pausedActions.IsVisible = pausedActions.Children.Count > 0;
+
+            void Add(string caption, Control target, Action resume, Action remove)
+            {
+                var button = Button($"{caption} · на паузе…", null);
+                button.Classes.Add("filterLink");
+                AutomationProperties.SetName(button, $"Действия: {caption} на паузе");
+                button.Flyout = new MenuFlyout { Items =
+                {
+                    Command("Возобновить", () => Act(resume), "Eye"),
+                    Command("Убрать условие", () => Act(remove), "Close")
+                }};
+                pausedActions.Children.Add(button);
+
+                void Act(Action update)
+                {
+                    update();
+                    target.Focus(NavigationMethod.Tab);
+                }
+            }
+        }
         void Changed()
         {
             if (loading || closed) return;
-            var set = Read();
-            var parts = new List<string>();
-            if (set.ActiveMethod > 0) parts.Add(FilterMethods[set.ActiveMethod]);
-            if (set.ReadActiveProtocols() is { Length: > 0 } selected) parts.Add("Протокол: " + string.Join(" или ", selected));
-            if (set.ReadActiveStatuses() is { Length: > 0 } codes) parts.Add("Статус: " + string.Join(" или ", codes.Select(s => FilterStatuses[s])));
-            var groupRules = new List<string>();
-            foreach (var group in set.Groups)
-            {
-                var active = group.Conditions.Where(c => c.Active).Select(c => $"{c.Field} {c.Operator} «{c.Value}»").ToArray();
-                if (active.Length > 0) groupRules.Add(active.Length == 1 ? active[0] :
-                    "(" + string.Join(group.RequireAll ? " И " : " ИЛИ ", active) + ")");
-            }
-            if (matchAny && groupRules.Count > 1) parts.Add("(" + string.Join(" ИЛИ ", groupRules) + ")");
-            else parts.AddRange(groupRules);
-            expression.Text = parts.Count == 0 ? "Любой метод, протокол и статус." : string.Join(" И ", parts);
+            string description = DescribeFilter(Read());
+            expression.Text = description.Length == 0 ? "Любой метод, протокол и статус." : description;
             ToolTip.SetTip(expression, expression.Text);
+            RefreshPausedActions();
             refreshPreset?.Invoke();
             _ = Preview(deferred: true);
         }
@@ -153,7 +210,7 @@ public sealed partial class MainWindow
             result.Classes.Remove("noMatches");
             result.Classes.Remove("error");
             result.Text = "Подсчёт…";
-            applyCount.Text = "…";
+            meter.IsIndeterminate = true;
             resultHint.IsVisible = false;
             try
             {
@@ -166,20 +223,24 @@ public sealed partial class MainWindow
                     return matches(row);
                 }), work.Token);
                 if (work.IsCancellationRequested) return;
-                result.Text = $"Совпадений: {count:N0} из {snapshot.Length:N0}";
+                result.Text = $"Будет показано {count:N0} из {snapshot.Length:N0}";
                 result.Classes.Set("noMatches", count == 0 && snapshot.Length != 0);
-                applyCount.Text = count.ToString("N0");
+                meter.IsIndeterminate = false;
                 meter.Maximum = Math.Max(1, snapshot.Length);
                 meter.Value = count;
                 resultHint.IsVisible = count == 0;
-                resultHint.Text = snapshot.Length == 0 ? "В журнале пока нет записей." : "Ослабьте условия или проверьте значения.";
+                resultHint.Text = snapshot.Length == 0 ? "В журнале пока нет записей." : "Нет совпадений. Ослабьте условия или проверьте значения.";
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 if (work.IsCancellationRequested) return;
                 result.Classes.Add("error");
-                result.Text = ex.Message;
+                result.Text = "Не удалось подсчитать";
+                meter.IsIndeterminate = false;
+                meter.Value = 0;
+                resultHint.Text = ex.Message;
+                resultHint.IsVisible = true;
             }
             finally { if (counting == work) counting = null; }
         }
@@ -188,11 +249,9 @@ public sealed partial class MainWindow
 
         void SyncGroupJoin()
         {
-            foreach (var (all, any) in separators)
-            {
-                all.IsChecked = !matchAny;
-                any.IsChecked = matchAny;
-            }
+            groupAll.IsChecked = !matchAny;
+            groupAny.IsChecked = matchAny;
+            groupSwitch.IsVisible = cards.Count > 1;
         }
         void SetGroupJoin(bool useAny)
         {
@@ -203,22 +262,9 @@ public sealed partial class MainWindow
         void RebuildGroups()
         {
             groups.Children.Clear();
-            separators.Clear();
             for (int i = 0; i < cards.Count; i++)
             {
                 var card = cards[i];
-                if (i > 0)
-                {
-                    var all = JoinOption("И", "Должны выполняться все группы", "Объединять группы через И");
-                    var any = JoinOption("ИЛИ", "Достаточно любой группы", "Объединять группы через ИЛИ");
-                    all.Click += (_, _) => SetGroupJoin(false);
-                    any.Click += (_, _) => SetGroupJoin(true);
-                    var connector = JoinSegment(all, any);
-                    connector.Classes.Add("groupConnector");
-                    connector.HorizontalAlignment = HorizontalAlignment.Center;
-                    separators.Add((all, any));
-                    groups.Children.Add(connector);
-                }
                 card.SetGroupPosition(i, cards.Count);
                 groups.Children.Add(card);
             }
@@ -249,13 +295,15 @@ public sealed partial class MainWindow
         }
         void Load(JournalFilterSet set)
         {
+            set = NormalizeFilterSet(set);
             loading = true;
             matchAny = set.MatchAnyGroup;
-            disabledDraftQuickFilters = set.DisabledQuickFilters;
-            method.SelectedIndex = Math.Clamp(set.Method, 0, FilterMethods.Length - 1);
-            foreach (var (protocol, chip) in protocols) chip.IsChecked = set.Protocols?.Contains(protocol, StringComparer.OrdinalIgnoreCase) == true;
-            var savedStatuses = set.ReadStatuses();
-            foreach (var (code, chip) in statuses) chip.IsChecked = savedStatuses.Contains(code);
+            bool Paused(string option) => set.DisabledQuickFilters?.Contains(option, StringComparer.Ordinal) == true;
+            SetMethod(set.Method, set.Method != 0 && Paused(FilterMethods[set.Method]));
+            foreach (var (protocol, chip) in protocols)
+                chip.IsChecked = Paused(protocol) ? null : set.Protocols!.Contains(protocol);
+            foreach (var (code, chip) in statuses)
+                chip.IsChecked = Paused(FilterStatuses[code]) ? null : set.StatusClasses!.Contains(code);
             cards.Clear();
             groups.Children.Clear();
             foreach (var group in set.Groups) AddGroup(group);
@@ -264,7 +312,14 @@ public sealed partial class MainWindow
             loading = false;
             Changed();
         }
-        method.SelectionChanged += (_, _) => Changed();
+        groupAll.Click += (_, _) => SetGroupJoin(false);
+        groupAny.Click += (_, _) => SetGroupJoin(true);
+        method.SelectionChanged += (_, _) =>
+        {
+            if (!loading && pausedMethod != 0 && method.SelectedIndex is >= 0 && method.SelectedIndex < FilterMethods.Length)
+                SetMethod(method.SelectedIndex);
+            Changed();
+        };
         foreach (var chip in protocols.Values.Concat(statuses.Values))
         {
             chip.Bind(HeightProperty, new Binding("Bounds.Height") { Source = method, Mode = BindingMode.OneWay });
@@ -288,25 +343,26 @@ public sealed partial class MainWindow
         var resetQuick = Button("Сбросить быстрые", () =>
         {
             loading = true;
-            method.SelectedIndex = 0;
-            disabledDraftQuickFilters = null;
+            SetMethod(0);
             foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsChecked = false;
             loading = false;
             Changed();
         });
         resetQuick.Classes.Add("filterLink");
-        var presets = FilterPresets(window, Read, Load, out var clearPreset, out var refreshSavedPreset);
+        var presets = FilterPresets(window, Read, () => draftPreset, (set, name) => { draftPreset = name; Load(set); },
+            (old, name) => { if (StringComparer.OrdinalIgnoreCase.Equals(draftPreset, old)) draftPreset = name; },
+            out var clearPreset, out var refreshSavedPreset);
         refreshPreset = refreshSavedPreset;
         var groupActions = Button("Добавить группу условий", () => AddGroup(new("", false, [BlankCondition()])), icon: "Add");
         groupActions.Classes.Add("filterAdd");
         groupActions.Classes.Add("filterAddGroup");
         var conditionsHeading = FilterSectionHeader("Условия фильтрации", "Filter", labels);
         conditionsHeading.Classes.Add("filterConditionsHeader");
-        var conditions = new StackPanel { Spacing = 10, Children = { conditionsHeading, groups, groupActions } };
-        var preview = new StackPanel { Spacing = 7, Children = { expression, Footer(result, check), meter, resultHint } };
+        var conditions = new StackPanel { Spacing = 10, Children = { conditionsHeading, groupSwitch, groups, groupActions } };
+        var preview = new StackPanel { Spacing = 7, Children = { Footer(expression, check), meter, resultHint } };
         var body = new StackPanel { Spacing = 12, Margin = new Thickness(18, 14), Children =
         {
-            FilterSection("Быстрые фильтры", "Play", basic, resetQuick),
+            FilterSection("Быстрые фильтры", "Play", new StackPanel { Spacing = 5, Children = { basic, pausedActions } }, resetQuick),
             conditions,
             presets,
             FilterSection("Предпросмотр результата", "Eye", preview)
@@ -315,7 +371,7 @@ public sealed partial class MainWindow
         apply.Click += (_, _) => window.Close(true);
         var cancel = new Button { Classes = { "tool" }, Content = "Отмена", IsCancel = true };
         cancel.Click += (_, _) => window.Close(false);
-        var reset = Button("Сбросить фильтр", () => { clearPreset(); Load(new(0, 0, [])); });
+        var reset = Button("Сбросить условия", () => { draftPreset = null; clearPreset(); Load(new(0, 0, [])); });
         reset.Classes.Add("filterDanger");
         var layout = new Grid { RowDefinitions = new("Auto,*,Auto") };
         var close = IconButton("Close", "Закрыть фильтры", () => window.Close(false));
@@ -327,8 +383,10 @@ public sealed partial class MainWindow
         Add(layout, new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 1);
         var actions = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 9 };
         Add(actions, reset, 0);
-        Add(actions, cancel, 0, 2);
-        Add(actions, Row(applyCount, apply), 0, 3);
+        cancel.HorizontalAlignment = HorizontalAlignment.Right;
+        Add(actions, cancel, 0, 1);
+        Add(actions, result, 0, 2);
+        Add(actions, apply, 0, 3);
         Add(layout, new Border { Classes = { "filterEditorFooter" }, Child = actions }, 2);
         window.AddHandler(KeyDownEvent, (_, key) =>
         {
@@ -343,7 +401,7 @@ public sealed partial class MainWindow
         {
             if (await window.ShowDialog<bool>(this))
             {
-                ApplyFilterSet(Read());
+                ApplyFilterSet(Read(), draftPreset);
                 Feedback.Text = "Фильтр применён";
             }
         }
@@ -559,36 +617,45 @@ public sealed partial class MainWindow
         }
     }
 
-    private Expander FilterPresets(Window window, Func<JournalFilterSet> read, Action<JournalFilterSet> load,
-        out Action clearSelection, out Action refreshDraft)
+    private Expander FilterPresets(Window window, Func<JournalFilterSet> read, Func<string?> draftName,
+        Action<JournalFilterSet, string> load, Action<string, string?> changeDraftName, out Action clearSelection, out Action refreshDraft)
     {
         var sets = new Dictionary<string, JournalFilterSet>(journalConfig.FilterSets, StringComparer.OrdinalIgnoreCase);
         var names = new ComboBox { PlaceholderText = "Выберите набор", HorizontalAlignment = HorizontalAlignment.Stretch };
         clearSelection = () => names.SelectedItem = null;
-        AutomationProperties.SetName(names, "Загрузить сохранённый набор");
-        var note = Note("Выбор набора заполняет форму. Для изменения журнала нажмите «Применить к журналу».");
+        AutomationProperties.SetName(names, "Сохранённый набор");
+        var note = Note("Загрузите набор в черновик. Для изменения журнала нажмите «Применить к журналу».");
         var expander = new Expander { HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = true };
+        var loadDraft = Button("Загрузить в черновик", null);
         var update = Button("Обновить набор", null);
-        bool refreshing = false;
-        string? savedDraft = null;
-        void RefreshDraft() => update.IsEnabled = names.SelectedItem is string && savedDraft != JsonSerializer.Serialize(read());
+        void RefreshDraft()
+        {
+            loadDraft.IsEnabled = names.SelectedItem is string;
+            update.IsEnabled = names.SelectedItem is string key && StringComparer.OrdinalIgnoreCase.Equals(draftName(), key) &&
+                sets.TryGetValue(key, out var saved) && !SameFilterSet(read(), saved);
+        }
         refreshDraft = RefreshDraft;
         void Refresh(string? selected)
         {
-            refreshing = true;
             names.ItemsSource = sets.Keys.OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToArray();
             names.SelectedItem = selected;
             names.IsVisible = sets.Count > 0;
-            refreshing = false;
             expander.Header = $"Сохранённые наборы ({sets.Count})";
         }
         void Save(string? selected, string message)
         {
             journalConfig = journalConfig with { FilterSets = new(sets, StringComparer.OrdinalIgnoreCase) };
             SaveJournalConfiguration();
+            UpdateAppliedFilterSetLabel();
             Refresh(selected);
             RefreshDraft();
             note.Text = message;
+        }
+        void ChangeName(string old, string? name)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(journalConfig.AppliedFilterSetName, old))
+                journalConfig = journalConfig with { AppliedFilterSetName = name };
+            changeDraftName(old, name);
         }
         async Task NameSet(bool rename)
         {
@@ -609,21 +676,26 @@ public sealed partial class MainWindow
                 draft: () => input.Text?.Trim() ?? "")) return;
             string name = input.Text!.Trim();
             var value = rename ? sets[old!] : read();
-            if (rename) sets.Remove(old!);
+            if (rename)
+            {
+                sets.Remove(old!);
+                ChangeName(old!, name);
+            }
             sets[name] = value;
-            if (!rename) savedDraft = JsonSerializer.Serialize(value);
             Save(name, $"Набор «{name}» сохранён.");
         }
         var create = new Button { Content = "Сохранить как новый набор…", Classes = { "tool" } };
         create.Click += async (_, _) => await NameSet(false);
-        update.Click += (_, _) =>
+        loadDraft.Click += (_, _) =>
         {
             if (names.SelectedItem is not string key) return;
-            var value = read();
-            string draft = JsonSerializer.Serialize(value);
-            if (draft == savedDraft) return;
-            sets[key] = value;
-            savedDraft = draft;
+            load(sets[key], key);
+            note.Text = $"Условия набора «{key}» загружены в черновик.";
+        };
+        update.Click += (_, _) =>
+        {
+            if (!update.IsEnabled || names.SelectedItem is not string key) return;
+            sets[key] = read();
             Save(key, $"Условия набора «{key}» обновлены.");
         };
         var rename = new Button { Content = "Переименовать…", Classes = { "tool" } };
@@ -633,22 +705,17 @@ public sealed partial class MainWindow
         {
             if (names.SelectedItem is not string key || !await Dialog("Удалить набор", Note($"Удалить сохранённый набор «{key}»?"), "Удалить", window)) return;
             sets.Remove(key);
+            ChangeName(key, null);
             Save(null, $"Набор «{key}» удалён.");
         };
-        var manage = Row(update, rename, remove);
+        var manage = new WrapPanel { ItemSpacing = 6, LineSpacing = 5, Children = { loadDraft, update, rename, remove } };
         manage.IsVisible = false;
         names.SelectionChanged += (_, _) =>
         {
             manage.IsVisible = names.SelectedItem is string;
-            if (!refreshing && names.SelectedItem is string key)
-            {
-                load(sets[key]);
-                savedDraft = JsonSerializer.Serialize(read());
-                note.Text = $"Условия из набора «{key}» загружены в форму.";
-            }
             RefreshDraft();
         };
-        Refresh(null);
+        Refresh(draftName());
         RefreshDraft();
         expander.Content = new StackPanel { Spacing = 6, Children = { names, manage, create, note } };
         return expander;

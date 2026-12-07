@@ -25,6 +25,9 @@
         <MenuItem Header="_Файл">
           <MenuItem Header="Загрузить HAR…" local:IconGlyph.MenuIcon="Import" Click="ImportHar" />
           <MenuItem x:Name="ExportHarMenu" Header="Экспорт всего журнала в HAR…" local:IconGlyph.MenuIcon="Export" Click="ExportHar" />
+          <Separator />
+          <MenuItem Header="Выборочная очистка…" local:IconGlyph.MenuIcon="Clear" Click="OpenJournalCleanup" />
+          <MenuItem Header="Очистить весь журнал и шаги воспроизведения…" local:IconGlyph.MenuIcon="Clear" Click="ClearJournalAndSteps" />
         </MenuItem>
         <MenuItem Header="_Вид">
           <MenuItem local:IconGlyph.MenuIcon="Palette" x:Name="ThemeMenu" Header="Тема оформления">
@@ -140,9 +143,20 @@
             </StackPanel>
           </Border>
           <Border Width="1" Height="18" Margin="4,0,3,0" VerticalAlignment="Center" Background="{DynamicResource Line}" />
-          <Button Classes="tool command" Click="ClearJournal" ToolTip.Tip="Очистить журнал" AutomationProperties.Name="Очистить журнал">
-            <local:IconGlyph Kind="Clear" />
-          </Button>
+          <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+                  BorderThickness="1" CornerRadius="9">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="ClearJournalButton" Classes="tool command captureMain" Click="ClearJournal"
+                      ToolTip.Tip="Очистить весь журнал" AutomationProperties.Name="Очистить весь журнал">
+                <local:IconGlyph Kind="Clear" />
+              </Button>
+              <Border Width="1" Height="17" VerticalAlignment="Center" Background="{DynamicResource Line}" />
+              <Button x:Name="JournalCleanupOptionsButton" Classes="tool command captureOptions" Click="OpenJournalCleanup"
+                      ToolTip.Tip="Выборочная очистка…" AutomationProperties.Name="Выборочная очистка">
+                <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+              </Button>
+            </StackPanel>
+          </Border>
           <Button x:Name="ReproductionStepsButton" Classes="tool command" Content="Шаги" Click="OpenReproductionStepCommands"
                   ToolTip.Tip="Шаги воспроизведения" AutomationProperties.Name="Шаги воспроизведения" />
         </StackPanel>
@@ -181,11 +195,17 @@
             </StackPanel>
           </Button>
           <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
-                  AutomationProperties.Name="Наборы фильтров" ToolTip.Tip="Наборы фильтров">
-            <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+                  AutomationProperties.Name="Применить набор…" ToolTip.Tip="Применить набор…">
+            <StackPanel Orientation="Horizontal" Spacing="3">
+              <StackPanel x:Name="AppliedFilterSetLabelPanel" IsVisible="False" VerticalAlignment="Center">
+                <TextBlock x:Name="AppliedFilterSetLabel" MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
+                <TextBlock x:Name="AppliedFilterSetChanged" Text="изменён" IsVisible="False" Classes="muted" FontSize="10" />
+              </StackPanel>
+              <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+            </StackPanel>
           </Button>
           <Button x:Name="ClearFiltersButton" Classes="tool command" Click="ClearSimpleFilters" IsEnabled="False"
-                  AutomationProperties.Name="Очистить фильтры" ToolTip.Tip="Очистить фильтры">
+                  AutomationProperties.Name="Сбросить условия" ToolTip.Tip="Сбросить условия">
             <local:IconGlyph Kind="ClearFilter" />
           </Button>
           <Button x:Name="LayoutButton" Classes="tool command" Click="ToggleLayout">
@@ -379,11 +399,15 @@
                         Margin="12" IsVisible="False">
               <local:IconGlyph x:Name="EmptyJournalIcon" Kind="Wave" Width="40" Height="40" Foreground="{DynamicResource Muted}" />
               <TextBlock x:Name="EmptyJournal" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-              <TextBlock x:Name="EmptyJournalHint" Classes="muted" TextWrapping="Wrap" TextAlignment="Center" />
+              <TextBlock x:Name="EmptyJournalHint" Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
+                         MaxWidth="450" MaxLines="5" TextTrimming="CharacterEllipsis" />
               <WrapPanel ItemSpacing="6" LineSpacing="6" HorizontalAlignment="Center">
                 <Button x:Name="EmptyJournalAction" Classes="tool" Click="EmptyJournalCommand" />
-                <Button x:Name="ResetEmptyJournalFilters" Classes="tool command" Content="Сбросить фильтр"
+                <Button x:Name="ResetEmptyJournalSearch" Classes="tool" Content="Очистить поиск" Click="ClearUrlSearch" />
+                <Button x:Name="ResetEmptyJournalFilters" Classes="tool" Content="Сбросить условия"
                         Click="ClearSimpleFilters" />
+                <Button x:Name="ResetEmptyJournalSources" Classes="tool" Content="Сбросить выбор источников"
+                        Click="ClearJournalSourceSelection" />
               </WrapPanel>
             </StackPanel>
             <Border x:Name="JournalSelectionBar" Classes="journalSelectionBar" IsVisible="False"
@@ -400,7 +424,7 @@
           <GridSplitter x:Name="InspectorSplitter" Background="{DynamicResource Line}"
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-          <Grid x:Name="Inspector" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Surface}">
+          <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
             <Border Background="{DynamicResource SurfaceAlt}" Padding="8,4" BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,1">
               <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="7">
                 <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -417,10 +441,7 @@
                 </Button>
                 <ToggleButton Grid.Column="4" x:Name="ApiHintsToggle" Classes="tool" Padding="6,2"
                               ToolTip.Tip="Подсказки API" AutomationProperties.Name="Подсказки API">
-                  <StackPanel Orientation="Horizontal" Spacing="4">
-                    <local:IconGlyph Kind="Help" Width="14" Height="14" />
-                    <TextBlock x:Name="ApiHintsToggleCaption" Text="Подсказки API" VerticalAlignment="Center" />
-                  </StackPanel>
+                  <local:IconGlyph Kind="Info" Width="14" Height="14" />
                 </ToggleButton>
                 <Button Grid.Column="5" Classes="inspectorAction" Click="ClearJournalSelection"
                         ToolTip.Tip="Закрыть детали" AutomationProperties.Name="Закрыть детали">
@@ -428,15 +449,7 @@
                 </Button>
               </Grid>
             </Border>
-            <Border Grid.Row="1" x:Name="ApiHintsNotice" IsVisible="False" Background="{DynamicResource SurfaceAlt}"
-                    BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,0,0,1" Padding="8,4">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
-                <TextBlock x:Name="ApiHintsNoticeText" Classes="muted" TextWrapping="Wrap" MaxLines="3"
-                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Classes="tool" Content="Описание API…" Click="OpenApiCatalog" />
-              </Grid>
-            </Border>
-            <Grid Grid.Row="2" x:Name="PacketRegion">
+            <Grid Grid.Row="1" x:Name="PacketRegion">
               <local:PacketInspector x:Name="RequestInspector" />
               <GridSplitter x:Name="PacketSplitter" Background="{DynamicResource Line}"
                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />

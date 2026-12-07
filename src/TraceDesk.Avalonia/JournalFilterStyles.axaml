@@ -180,15 +180,12 @@
     <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
     <Setter Property="Opacity" Value="0.88" />
   </Style>
-  <Style Selector="TextBlock.filterExpression, TextBlock.filterApplyCount">
+  <Style Selector="TextBlock.filterExpression">
     <Setter Property="FontFamily" Value="{DynamicResource CodeFont}" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
-  <Style Selector="TextBlock.filterApplyCount">
-    <Setter Property="FontWeight" Value="Bold" />
-    <Setter Property="Margin" Value="5,0" />
-  </Style>
   <Style Selector="TextBlock.filterResult">
+    <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="TextBlock.filterResult.noMatches">

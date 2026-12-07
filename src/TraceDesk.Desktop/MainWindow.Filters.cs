@@ -58,8 +58,9 @@ public partial class MainWindow
     private int journalStatusClass;
     private bool methodPaused, statusPaused;
     private int JournalFilterCount => filterGroups.Sum(g => g.Conditions.Count(c => c.IsActive)) + (journalMethod is null || methodPaused ? 0 : 1) + (journalStatusClass == 0 || statusPaused ? 0 : 1);
-    private bool MatchJournalFilters(Exchange entry) => (methodPaused || journalMethod is null || entry.Request.Method == journalMethod || journalMethod == "WSS" && entry.Socket != null)
-        && (statusPaused || journalStatusClass == 0 || entry.StatusClass == journalStatusClass) && filterGroups.All(g => g.Matches(entry));
+    private static bool MatchJournalFilters(Exchange entry, string? method, int status, FilterGroup[] groups) =>
+        (method is null || entry.Request.Method == method || method == "WSS" && entry.Socket != null) &&
+        (status == 0 || entry.StatusClass == status) && groups.All(group => group.Matches(entry));
     private sealed record FilterTag(string Label, string Hint, bool Enabled, Action Toggle, Action Remove);
     private void UpdateJournalFilterButton()
     {

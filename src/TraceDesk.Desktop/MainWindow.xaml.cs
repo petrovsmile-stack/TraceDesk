@@ -265,7 +265,6 @@ public partial class MainWindow : Window
         try { await Guard(() => stopping); }
         finally { stopping = null; UpdateCapture(); }
     }
-    private void ClearJournal(object s,RoutedEventArgs e)=>Run(()=>{session.Clear();RefreshEntries();UpdateJournalSize();});
     private void MinimizeClicked(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void MaximizeClicked(object sender, RoutedEventArgs e)
     {
@@ -366,12 +365,16 @@ public partial class MainWindow : Window
         int count=counts.GetValueOrDefault(key)+delta;
         if (count==0) counts.Remove(key); else counts[key]=count;
     }
-    private bool Filter(object obj)
+    private bool Filter(object obj) => obj is Exchange entry && MatchesJournalView(entry, appliedUrlSearch, selectedHosts,
+        selectedPaths, selectedApplications, methodPaused ? null : journalMethod, statusPaused ? 0 : journalStatusClass, filterGroups);
+
+    private static bool MatchesJournalView(Exchange entry, string search, HashSet<string> hosts, Dictionary<string, string> paths,
+        HashSet<JournalSource> applications, string? method, int status, FilterGroup[] groups)
     {
-        try { return obj is Exchange x && x.UrlContains(appliedUrlSearch)
-            && MatchesHostSelection(x)
-            && (selectedApplications.Count == 0 || selectedApplications.Contains(x.Source))
-            && MatchJournalFilters(x); }
+        try { return entry.UrlContains(search)
+            && MatchesHostSelection(entry, hosts, paths)
+            && (applications.Count == 0 || applications.Contains(entry.Source))
+            && MatchJournalFilters(entry, method, status, groups); }
         catch (JournalEntryExpiredException) { return false; }
     }
     private void UrlSearchChanged(object sender, TextChangedEventArgs e)

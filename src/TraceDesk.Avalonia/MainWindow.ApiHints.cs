@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using TraceDesk.Core;
@@ -17,17 +18,15 @@ public sealed partial class MainWindow
             journalConfig = journalConfig with { ApiHintsEnabled = ApiHintsToggle.IsChecked == true };
             SaveJournalConfiguration();
             RefreshApiHints(Journal.SelectedItem as Exchange);
-            apiEditorHints?.NotifyChanged();
         };
-        Inspector.SizeChanged += (_, e) => ApiHintsToggleCaption.IsVisible = e.NewSize.Width >= 420;
     }
 
     private ApiEditorHintContext ApiHintsForEditor() => apiEditorHints ??= new(LoadApiCatalog,
-        source => OpenApiCatalog(source, new RoutedEventArgs()), () => journalConfig.ApiHintsEnabled);
+        source => OpenApiCatalog(source, new RoutedEventArgs()));
 
     private async void RefreshApiHints(Exchange? entry)
     {
-        ApiHintsNotice.IsVisible = false;
+        SetApiHintsStatus(null);
         if (!journalConfig.ApiHintsEnabled || entry == null)
         {
             RequestInspector.SetApiHints(null);
@@ -47,17 +46,19 @@ public sealed partial class MainWindow
             var match = ApiCatalogMatcher.Find(store.Documents, entry.Request.Method, entry.Request.Url);
             RequestInspector.SetApiHints(ApiCatalogMatcher.Body(match.Method, response: false, 0, ApiHintsText.ContentType(entry.Request.Headers)));
             ResponseInspector.SetApiHints(ApiCatalogMatcher.Body(match.Method, response: true, entry.Response.Status, ApiHintsText.ContentType(entry.Response.Headers)));
-            string? message = ApiHintsText.Warning(match);
-            ApiHintsNoticeText.Text = message;
-            ApiHintsNotice.IsVisible = message != null;
-            ToolTip.SetTip(ApiHintsNoticeText, message);
+            SetApiHintsStatus(ApiHintsText.Warning(match));
         }
         catch (JournalEntryExpiredException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             if (closing || !ReferenceEquals(entry, Journal.SelectedItem) || !journalConfig.ApiHintsEnabled) return;
-            ApiHintsNoticeText.Text = $"Не удалось загрузить описания API. {ex.Message}";
-            ApiHintsNotice.IsVisible = true;
+            SetApiHintsStatus($"Не удалось загрузить описания API. {ex.Message}");
         }
+    }
+
+    private void SetApiHintsStatus(string? warning)
+    {
+        ToolTip.SetTip(ApiHintsToggle, warning == null ? "Подсказки API" : $"Подсказки API\n{warning}");
+        AutomationProperties.SetHelpText(ApiHintsToggle, warning ?? "");
     }
 }
