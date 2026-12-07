@@ -319,7 +319,7 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(CaptureButton, running ? label : "Выбрать способ захвата");
         AutomationProperties.SetName(CaptureButton, label);
         CaptureButton.Classes.Set("active", running);
-        CaptureState.Text = running ? "Захват включён" : "Захват остановлен";
+        CaptureState.Text = running ? "Захват включён · Вручную" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         UpdateEmptyJournal();
         var networkAddress = NetworkProxyAddress;
