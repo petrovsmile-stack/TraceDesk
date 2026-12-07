@@ -210,6 +210,7 @@ def build(args, rid, stage):
         raise FileNotFoundError(f"Incomplete self-contained publish for {rid}")
     add_notices(manifest, packages, rid, licenses)
     updater_publish, _ = publish(args, rid, stage / "updater", UPDATER, (
+        "-p:PublishTrimmed=true", "-p:TrimMode=full",
         "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true",
     ))
     updater = UPDATER + (".exe" if rid == "win-x64" else "")
