@@ -17,6 +17,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = "TraceDesk.Avalonia"
+UPDATER = "TraceDesk.Updater"
 RIDS = ("win-x64", "osx-arm64", "osx-x64")
 JQ_VERSION = "1.8.2"
 JQ_HASH = "a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627"
@@ -47,18 +48,19 @@ PACKAGE_NOTICES = {
 }
 
 
-def publish(args, rid, stage):
+def publish(args, rid, stage, project=PROJECT, options=()):
     build = stage / "build"
     output = stage / "publish"
     command = [
-        args.dotnet, "publish", str(ROOT / "src" / PROJECT), "-c", "Release", "-r", rid,
+        args.dotnet, "publish", str(ROOT / "src" / project), "-c", "Release", "-r", rid,
         "--self-contained", "true", "--artifacts-path", str(build), "-o", str(output),
         "-p:DisableTransitiveFrameworkReferenceDownloads=true",
     ]
+    command.extend(options)
     for source in args.source:
         command.extend(("--source", source))
     subprocess.run(command, cwd=ROOT, check=True)
-    restore = json.loads((build / "obj" / PROJECT / "project.assets.json").read_text(encoding="utf-8-sig"))
+    restore = json.loads((build / "obj" / project / "project.assets.json").read_text(encoding="utf-8-sig"))
     return output, [Path(folder) for folder in restore["packageFolders"]]
 
 
@@ -164,7 +166,7 @@ def write_zip(bundle, archive_path, executable, licenses):
             relative = path.relative_to(bundle.parent).as_posix()
             info = zipfile.ZipInfo.from_file(path, relative)
             info.create_system = 3
-            mode = 0o755 if path == executable or path.suffix.lower() in (".exe", ".dylib") else 0o644
+            mode = 0o755 if path == executable or path.name == UPDATER or path.suffix.lower() in (".exe", ".dylib") else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             with path.open("rb") as source, archive.open(info, "w") as target:
@@ -207,6 +209,14 @@ def build(args, rid, stage):
     if not executable.is_file() or not runtime.is_file():
         raise FileNotFoundError(f"Incomplete self-contained publish for {rid}")
     add_notices(manifest, packages, rid, licenses)
+    updater_publish, _ = publish(args, rid, stage / "updater", UPDATER, (
+        "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true",
+    ))
+    updater = UPDATER + (".exe" if rid == "win-x64" else "")
+    shutil.copyfile(updater_publish / updater, executable.parent / updater)
+    install_manifest = bundle if rid == "win-x64" else bundle / "Contents" / "Resources"
+    files = sorted(path.relative_to(bundle).as_posix() for path in bundle.rglob("*") if path.is_file())
+    (install_manifest / ".tracedesk-install-files").write_text("\n".join(files) + "\n", encoding="utf-8")
     archive_path = stage / f"TraceDesk-{version}-{rid}.zip"
     write_zip(bundle, archive_path, executable, licenses)
     return archive_path

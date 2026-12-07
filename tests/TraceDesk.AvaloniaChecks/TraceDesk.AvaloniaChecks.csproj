@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/TraceDesk.Avalonia/TraceDesk.Avalonia.csproj" />
+    <ProjectReference Include="../../src/TraceDesk.Updater/TraceDesk.Updater.csproj" Aliases="installer" />
     <PackageReference Include="Avalonia.Headless" Version="11.3.13" />
   </ItemGroup>
 </Project>

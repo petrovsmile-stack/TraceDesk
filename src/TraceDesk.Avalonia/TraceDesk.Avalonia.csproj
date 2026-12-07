@@ -7,6 +7,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../TraceDesk.Updater/UpdateBundle.cs" Link="UpdateBundle.cs" />
     <InternalsVisibleTo Include="TraceDesk.AvaloniaChecks" />
     <ProjectReference Include="../TraceDesk.Core/TraceDesk.Core.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />

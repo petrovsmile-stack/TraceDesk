@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace TraceDesk.Avalonia;
 
-internal sealed class ReleaseUpdateCheck(HttpClient http)
+internal sealed class ReleaseUpdateCheck(HttpClient http, string? rid = null)
 {
     private const string Repository = "petrovsmile-stack/TraceDesk-releases";
     private const int PageSize = 100;
@@ -37,20 +37,41 @@ internal sealed class ReleaseUpdateCheck(HttpClient http)
                 if (version.CompareTo(newest) <= 0) continue;
 
                 newest = version;
-                update = new UpdateRelease(release.Tag,
-                    new Uri($"https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(release.Tag)}"));
+                var repository = $"https://github.com/{Repository}/releases";
+                var tag = Uri.EscapeDataString(release.Tag);
+                update = new UpdateRelease(release.Tag, new Uri($"{repository}/tag/{tag}"),
+                    SelectPackage(release, repository, tag, rid));
             }
 
             if (releases.Length < PageSize) return update;
         }
     }
 
-    internal sealed record UpdateRelease(string Tag, Uri Page);
+    private static UpdatePackage? SelectPackage(GitHubRelease release, string repository, string tag, string? rid)
+    {
+        if (rid is null || release.Assets is null) return null;
+        var version = release.Tag.TrimStart('v', 'V');
+        foreach (var asset in release.Assets)
+        {
+            if (asset is not { Name: { } name, Digest: { } digest, Size: > 0 and <= UpdatePackage.MaxSize }) continue;
+            if (name != $"TraceDesk-{version}-{rid}.zip" && name != $"TraceDesk-Avalonia-{version}-{rid}.zip") continue;
+            if (!digest.StartsWith("sha256:", StringComparison.Ordinal) || digest.Length != 71 ||
+                !digest.AsSpan(7).ToString().All(char.IsAsciiHexDigit)) continue;
+            return new(new Uri($"{repository}/download/{tag}/{Uri.EscapeDataString(name)}"), asset.Size, digest[7..]);
+        }
+
+        return null;
+    }
+
+    internal sealed record UpdateRelease(string Tag, Uri Page, UpdatePackage? Package);
 
     private sealed record GitHubRelease(
         [property: JsonPropertyName("tag_name"), JsonRequired] string Tag,
         [property: JsonRequired] bool Draft,
-        [property: JsonRequired] bool Prerelease);
+        [property: JsonRequired] bool Prerelease,
+        GitHubAsset?[]? Assets);
+
+    private sealed record GitHubAsset(string? Name, long Size, string? Digest);
 
     private sealed record ReleaseVersion(Version Number, string[] Prerelease)
     {

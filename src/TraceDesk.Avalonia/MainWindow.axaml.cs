@@ -230,9 +230,15 @@ public sealed partial class MainWindow : Window
             }, "Закрыть TraceDesk");
             if (!exit)
             {
+                installUpdateOnClose = false;
                 closing = false;
                 return;
             }
+        }
+        if (!await FinishUpdateOnCloseAsync())
+        {
+            closing = false;
+            return;
         }
         timer.Stop();
         filterWork?.Cancel();

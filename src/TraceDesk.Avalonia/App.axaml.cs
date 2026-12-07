@@ -53,6 +53,7 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            if (UpdateRestart.TakeProfile() is { } profile) ProfileDirectory = profile;
             DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
             ResourceWarning = warning;
             try { OpenJournal(desktop); }
@@ -80,6 +81,12 @@ public sealed partial class App : Application
         window.Opened += async (_, _) =>
         {
             AppDiagnostics.Ready();
+            if (UpdateRestart.TakeFailure() is { } failure)
+            {
+                await window.ShowUpdateFailureAsync(failure);
+                return;
+            }
+            UpdateRestart.ConfirmStarted();
             await window.CheckForUpdatesOnStartupAsync();
         };
         desktop.MainWindow = window;

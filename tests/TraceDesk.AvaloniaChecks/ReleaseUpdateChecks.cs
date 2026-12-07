@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using System.Net;
 using System.Net.Http.Json;
@@ -12,13 +13,20 @@ internal static class ReleaseUpdateChecks
         [
             new("0.1.0-alpha.9", prerelease: true),
             new("0.1.0-alpha.2", prerelease: true),
-            new("v0.1.0-alpha.10", prerelease: true),
+            new("v0.1.0-alpha.10", prerelease: true, assets:
+            [
+                new("TraceDesk-0.1.0-alpha.10-osx-arm64.zip", 10, "sha256:" + new string('a', 64)),
+                new("TraceDesk-0.1.0-alpha.10-win-x64.zip", 20, "sha256:" + new string('b', 64))
+            ]),
             new("0.2.0", draft: true),
             new("nightly")
         ]));
-        var update = await new ReleaseUpdateCheck(alpha).FindAsync("0.1.0-alpha.2+local");
+        var update = await new ReleaseUpdateCheck(alpha, "win-x64").FindAsync("0.1.0-alpha.2+local");
         if (update?.Page.AbsoluteUri != "https://github.com/petrovsmile-stack/TraceDesk-releases/releases/tag/v0.1.0-alpha.10")
             throw new InvalidOperationException("The alpha build must find the highest published alpha version.");
+        if (update.Package is not { Size: 20 } package || package.Sha256 != new string('b', 64) ||
+            !package.Download.AbsoluteUri.EndsWith("/v0.1.0-alpha.10/TraceDesk-0.1.0-alpha.10-win-x64.zip", StringComparison.Ordinal))
+            throw new InvalidOperationException("The update must select the ZIP and checksum for the active architecture.");
 
         using var stable = new HttpClient(new GitHubReply(
         [
@@ -86,7 +94,47 @@ internal static class ReleaseUpdateChecks
         Console.WriteLine("Startup update prompt checks passed.");
     }
 
-    private sealed record Release(string tag_name, bool prerelease = false, bool draft = false);
+    internal static void CheckConfirmations(MainWindow owner, Action<Func<bool>> wait)
+    {
+        const string offerTitle = "Доступно обновление TraceDesk";
+        const string installTitle = "Архив обновления скачан";
+        var page = new Uri("https://github.com/petrovsmile-stack/TraceDesk-releases/releases/tag/99.0.0");
+        var update = new ReleaseUpdateCheck.UpdateRelease("99.0.0", page, new UpdatePackage(page, 1024, new string('a', 64)));
+
+        void Press(string title, string name)
+        {
+            var window = owner.OwnedWindows.Single(w => w.Title == title && w.IsVisible);
+            window.GetVisualDescendants().OfType<Button>().Single(button => button.IsVisible && Equals(button.Content, name))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        var skipDownload = owner.OfferDownloadAsync(update, canInstall: true);
+        Press(offerTitle, "Позже");
+        wait(() => skipDownload.IsCompleted);
+        if (skipDownload.GetAwaiter().GetResult() is not null)
+            throw new InvalidOperationException("Skipping the download must not authorize it.");
+
+        var download = owner.OfferDownloadAsync(update, canInstall: true);
+        Press(offerTitle, "Скачать обновление");
+        wait(() => download.IsCompleted);
+        if (download.GetAwaiter().GetResult() != update || owner.OwnedWindows.Any(w => w.Title == installTitle && w.IsVisible))
+            throw new InvalidOperationException("Downloading must require a separate installation decision.");
+
+        var skipInstall = owner.ConfirmInstallationAsync(update.Tag);
+        Press(installTitle, "Позже");
+        wait(() => skipInstall.IsCompleted);
+        if (skipInstall.GetAwaiter().GetResult() || !owner.IsVisible)
+            throw new InvalidOperationException("Deferring installation must leave TraceDesk open.");
+
+        var install = owner.ConfirmInstallationAsync(update.Tag);
+        Press(installTitle, "Установить и перезапустить");
+        wait(() => install.IsCompleted);
+        if (!install.GetAwaiter().GetResult()) throw new InvalidOperationException("The install button must confirm replacement.");
+        Console.WriteLine("Separate update confirmations passed.");
+    }
+
+    private sealed record Release(string tag_name, bool prerelease = false, bool draft = false, Asset[]? assets = null);
+    private sealed record Asset(string name, long size, string digest);
 
     private sealed class GitHubReply(Release[] releases, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
