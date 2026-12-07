@@ -107,7 +107,7 @@ try {
     & $pythonExe @publishArgs
     if ($LASTEXITCODE -ne 0) { throw "Avalonia publish failed (exit code $LASTEXITCODE)." }
 
-    $archives = @(Get-ChildItem -LiteralPath $publishStage -File -Filter 'TraceDesk-Avalonia-*-win-x64.zip')
+    $archives = @(Get-ChildItem -LiteralPath $publishStage -File -Filter 'TraceDesk-*-win-x64.zip')
     if ($archives.Count -ne 1) { throw 'Expected one Windows x64 archive from the publisher.' }
     Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extractStage
     $bundlePath = Join-Path $extractStage $archiveBundleName

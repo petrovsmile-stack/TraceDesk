@@ -138,7 +138,7 @@ dotnet run --project src/TraceDesk.Avalonia
 python .\Publish-TraceDesk.Avalonia.py
 ```
 
-Архивы появятся в `artifacts` с именами `TraceDesk-Avalonia-<версия>-<платформа>.zip`. Версия задаётся свойством `Version` в `src/TraceDesk.Avalonia/TraceDesk.Avalonia.csproj` и отображается в «Справка → О программе». Аргумент `--rid win-x64`, `--rid osx-arm64` или `--rid osx-x64` позволяет собрать одну платформу. Для отдельного SDK укажите `--dotnet .\.tools\dotnet\dotnet.exe`.
+Архивы появятся в `artifacts` с именами `TraceDesk-<версия>-<платформа>.zip`. Версия задаётся свойством `Version` в `src/TraceDesk.Avalonia/TraceDesk.Avalonia.csproj` и отображается в «Справка → О программе». Аргумент `--rid win-x64`, `--rid osx-arm64` или `--rid osx-x64` позволяет собрать одну платформу. Для отдельного SDK укажите `--dotnet .\.tools\dotnet\dotnet.exe`.
 
 Скрипт добавляет тексты лицензий и уведомления из репозитория и пакетов NuGet. Список компонентов находится в `licenses/THIRD-PARTY-NOTICES.txt` в Windows-сборке и в `TraceDesk.app/Contents/Resources/licenses/` на macOS. Если для новой зависимости нет текста лицензии, скрипт останавливает упаковку.
 

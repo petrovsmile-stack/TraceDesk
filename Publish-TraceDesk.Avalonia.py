@@ -208,7 +208,7 @@ def build(args, rid, stage):
     if not executable.is_file() or not runtime.is_file():
         raise FileNotFoundError(f"Incomplete self-contained publish for {rid}")
     add_notices(manifest, packages, rid, licenses)
-    archive_path = stage / f"TraceDesk-Avalonia-{version}-{rid}.zip"
+    archive_path = stage / f"TraceDesk-{version}-{rid}.zip"
     write_zip(bundle, archive_path, executable, licenses)
     return archive_path
 
