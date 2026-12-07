@@ -76,12 +76,12 @@ public partial class MainWindow
 
     private void RefreshSocket()
     {
-        if (currentSocket?.ReadSince(socketTotal) is not { } snapshot) return;
-        long dropped = snapshot.Total - snapshot.Messages.Length;
-        int retained = (int)Math.Max(0, socketTotal - dropped);
+        if (currentSocket?.ReadDelta(socketTotal) is not { } snapshot) return;
+        long dropped = snapshot.Dropped;
+        int retained = (int)Math.Clamp(socketTotal - dropped, 0, socketRows.Count);
         if (retained == 0) socketRows.Clear();
         else while (socketRows.Count > retained) socketRows.RemoveAt(0);
-        for (int i = retained; i < snapshot.Messages.Length; i++) socketRows.Add(snapshot.Messages[i]);
+        foreach (var message in snapshot.Messages) socketRows.Add(message);
         socketTotal = snapshot.Total;
         socketCount.Text = $"Событий: {socketTotal}" + (dropped > 0 ? $" · Ранних событий за пределами журнала: {dropped}" : "");
         if (socketTable.SelectedIndex < 0 && socketRows.Count > 0) socketTable.SelectedIndex = 0;

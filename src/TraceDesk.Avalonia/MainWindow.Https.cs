@@ -1,0 +1,333 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using Net.Codecrete.QrCodeGenerator;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using TraceDesk.Core;
+
+namespace TraceDesk.Avalonia;
+
+public sealed partial class MainWindow
+{
+    private static readonly FilePickerFileType CertificateFile = new("Сертификат X.509") { Patterns = ["*.crt"] };
+
+    private async void EditHttpsHosts(object? sender, RoutedEventArgs e)
+    {
+        var editor = new TextBox
+        {
+            Text = string.Join(Environment.NewLine, session.InspectHosts.Order(StringComparer.OrdinalIgnoreCase)),
+            AcceptsReturn = true, MinLines = 6, MaxLines = 14, Classes = { "input" },
+            Watermark = "Имя хоста или IP-адрес"
+        };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        error.Foreground = Application.Current!.Resources["Error"] as IBrush;
+        var fields = new StackPanel
+        {
+            Width = 430, Spacing = 8, Children =
+            {
+                new TextBlock
+                {
+                    Text = "Укажите точные имена хостов или IP-адреса, по одному на строку. Для остальных HTTPS-соединений журнал покажет CONNECT.",
+                    TextWrapping = TextWrapping.Wrap
+                },
+                editor,
+                error
+            }
+        };
+        await Dialog("HTTPS-хосты", fields, "Сохранить", validate: () =>
+        {
+            try
+            {
+                var hosts = (editor.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                session.SetInspectHosts(hosts);
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                error.Text = ex.Message;
+                error.IsVisible = true;
+                return false;
+            }
+        }, draft: () => editor.Text);
+    }
+
+    private ContextMenu CreateHttpsHostMenu(string host)
+    {
+        var pin = Command("Закрепить хост", () => TogglePinnedHost(host), "Pin");
+        var include = Command("Включить хост в журнал", () => MarkJournalHost(host, true), "Add");
+        var exclude = Command("Исключить хост из журнала", () => MarkJournalHost(host, false), "Close");
+        var menu = new ContextMenu();
+        menu.Opening += (_, _) =>
+        {
+            pin.Header = journalConfig.PinnedHosts.Contains(host, StringComparer.OrdinalIgnoreCase) ? "Открепить хост" : "Закрепить хост";
+            include.Header = journalConfig.IncludeHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
+                ? "Убрать хост из списка включения" : "Включить хост в журнал";
+            exclude.Header = journalConfig.ExcludeHosts.Contains(host, StringComparer.OrdinalIgnoreCase)
+                ? "Убрать хост из списка исключения" : "Исключить хост из журнала";
+            menu.ItemsSource = new Control[]
+            {
+                pin, include, exclude, new Separator(), InspectHostCommand(host), new Separator(), CreateHostCountsMenuItem()
+            };
+        };
+        return menu;
+    }
+
+    private MenuItem InspectHostCommand(string host)
+    {
+        bool enabled = session.InspectHosts.Contains(host);
+        return Command(enabled ? "Выключить просмотр HTTPS для хоста" : "Включить просмотр HTTPS для хоста", () => Run(() =>
+        {
+            session.SetInspectHost(host, !session.InspectHosts.Contains(host));
+        }), enabled ? "Lock" : "Unlock");
+    }
+
+    private async void OpenHttpsCertificates(object? sender, RoutedEventArgs e)
+    {
+        var certificates = session.Certificates;
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        var unlock = new Button { Classes = { "tool" } };
+        var export = new Button { Content = "Экспортировать открытый сертификат…", Classes = { "tool" } };
+        var phone = new Button { Content = "Установить на телефон…", Classes = { "tool" } };
+        var form = new StackPanel { Width = 460, Spacing = 8 };
+        form.Children.Add(status);
+        if (certificates.RequiresPassphrase) form.Children.Add(unlock);
+        form.Children.Add(export);
+        form.Children.Add(phone);
+        if (OperatingSystem.IsWindows())
+        {
+            var install = new Button { Content = "Установить доверие для текущего пользователя", Classes = { "tool" } };
+            var remove = new Button { Content = "Удалить доверие к сертификату TraceDesk", Classes = { "tool" } };
+            install.Click += (_, _) => SetTrust(certificates.InstallTrust, "Доверие установлено.");
+            remove.Click += (_, _) => SetTrust(certificates.RemoveTrust, "Доверие удалено.");
+            form.Children.Add(install);
+            form.Children.Add(remove);
+        }
+        form.Children.Add(message);
+
+        void SetMessage(string text, bool error = false)
+        {
+            message.Text = text;
+            message.IsVisible = true;
+            message.Foreground = Application.Current!.Resources[error ? "Error" : "Muted"] as IBrush;
+        }
+
+        void Refresh()
+        {
+            bool ready = certificates.IsReady;
+            unlock.Content = certificates.HasStoredAuthority ? "Разблокировать сертификат…" : "Создать сертификат…";
+            unlock.IsVisible = !ready;
+            export.IsEnabled = ready;
+            phone.IsEnabled = ready;
+            status.Text = ready
+                ? "Для просмотра HTTPS доверьте открытый сертификат TraceDesk в тестовом клиенте."
+                : "Разблокируйте сертификат для просмотра HTTPS. Ключ хранится в зашифрованном виде.";
+        }
+
+        void SetTrust(Action change, string confirmation)
+        {
+            try
+            {
+                change();
+                SetMessage(confirmation);
+            }
+            catch (Exception ex) when (ex is CryptographicException or UnauthorizedAccessException or IOException or System.ComponentModel.Win32Exception)
+            {
+                SetMessage(ex.Message, true);
+            }
+        }
+
+        unlock.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(form) is not Window owner) return;
+            try
+            {
+                if (!await UnlockHttpsCertificate(owner)) return;
+                SetMessage("Сертификат разблокирован для текущего запуска.");
+                Refresh();
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                SetMessage(ex is CryptographicException
+                    ? "Проверьте пароль сертификата. Если пароль верный, проверьте файл ключа."
+                    : ex.Message, true);
+            }
+        };
+        export.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(form) is not Window owner) return;
+            try
+            {
+                var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Экспорт сертификата HTTPS",
+                    SuggestedFileName = "TraceDesk-HTTPS.crt",
+                    DefaultExtension = "crt",
+                    FileTypeChoices = [CertificateFile]
+                });
+                if (file is null) return;
+                string pem = certificates.ExportPublicCertificate();
+                await using var stream = await file.OpenWriteAsync();
+                if (stream.CanSeek) stream.SetLength(0);
+                await using var writer = new StreamWriter(stream);
+                await writer.WriteLineAsync(pem);
+                SetMessage("Открытый сертификат экспортирован.");
+            }
+            catch (Exception ex) when (ex is CryptographicException or InvalidOperationException or UnauthorizedAccessException or IOException or System.ComponentModel.Win32Exception)
+            {
+                SetMessage(ex.Message, true);
+            }
+        };
+        phone.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(form) is not Window owner) return;
+            try { await ShowPhoneCertificate(owner); }
+            catch (Exception ex) when (ex is CryptographicException or InvalidOperationException or UnauthorizedAccessException or IOException or System.ComponentModel.Win32Exception)
+            {
+                SetMessage(ex.Message, true);
+            }
+        };
+        Refresh();
+        await Dialog("Сертификат HTTPS", form);
+    }
+
+    private async Task ShowPhoneCertificate(Window owner)
+    {
+        // Prepare the authority here so opening the download URL never creates a key.
+        _ = session.Certificates.Root;
+        const string url = TraceSession.PhoneCertificateUrl;
+        var qr = QrCode.EncodeText(url, QrCode.Ecc.Medium);
+        using var png = new MemoryStream(qr.ToPngBitmap(6, 4), writable: false);
+        using var bitmap = new Bitmap(png);
+        var image = new Image { Source = bitmap, Width = 222, Height = 222, HorizontalAlignment = HorizontalAlignment.Center };
+        AutomationProperties.SetName(image, "QR-код ссылки на сертификат TraceDesk");
+        var link = new TextBox { Text = url, IsReadOnly = true, Classes = { "input" } };
+        AutomationProperties.SetName(link, "Ссылка на сертификат TraceDesk");
+        var status = ToolEditorUi.Note();
+        status.IsVisible = false;
+        var copy = ToolEditorUi.Button("Скопировать ссылку", async () =>
+        {
+            try
+            {
+                if (owner.Clipboard is not { } clipboard) return;
+                await clipboard.SetTextAsync(url);
+                ToolEditorUi.Message(status, "Ссылка скопирована.", "Muted");
+            }
+            catch (Exception ex) { ToolEditorUi.Message(status, ex.Message, "Error"); }
+        });
+        var proxyHint = NetworkProxyAddress is { } address
+            ? $"Укажите {address} в настройках прокси Wi-Fi на телефоне."
+            : "Включите «Доступ по локальной сети» в общих настройках и запустите захват. Затем настройте прокси Wi-Fi на телефоне.";
+        var pane = new StackPanel { Width = 410, Spacing = 8, Children =
+        {
+            ToolEditorUi.Note(proxyHint), image,
+            ToolEditorUi.Note("Отсканируйте QR-код или откройте ссылку на телефоне."), link, copy, status
+        }};
+        await Dialog("Установить сертификат на телефон", pane, owner: owner);
+    }
+
+    private async Task<bool> StartCaptureWithHttps(Window? owner = null)
+    {
+        if (session.Running) return true;
+        if (!session.Certificates.IsReady && session.InspectHosts.Count > 0)
+        {
+            string? hint = null;
+            if (OperatingSystem.IsMacOS() && session.Certificates.HasStoredAuthority)
+            {
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        if (MacCertificateKeychain.Read(directory) is { } saved)
+                            session.UnlockCertificates(saved);
+                    });
+                }
+                catch (Exception ex) when (ex is IOException or CryptographicException or UnauthorizedAccessException)
+                {
+                    hint = "Не удалось разблокировать сертификат сохранённым паролем. Введите пароль вручную.";
+                }
+            }
+            while (!closing && !session.Certificates.IsReady)
+            {
+                try
+                {
+                    if (!await UnlockHttpsCertificate(owner ?? this, true, hint)) return false;
+                    break;
+                }
+                catch (CryptographicException)
+                {
+                    hint = "Не удалось открыть ключ. Проверьте пароль сертификата.";
+                }
+            }
+        }
+        if (closing) return false;
+        IPAddress? networkAddress = settings.NetworkAddress is { } address ? IPAddress.Parse(address) : null;
+        try { session.Start(settings.Port, networkAddress); }
+        catch (SocketException ex) when (networkAddress != null)
+        {
+            throw new InvalidOperationException(
+                $"Не удалось запустить прокси на порту {settings.Port} с доступом через {networkAddress}. " +
+                $"Проверьте порт и адрес в «Настройки → Общие…». {ex.Message}", ex);
+        }
+        return true;
+    }
+
+    private async Task<bool> UnlockHttpsCertificate(Window owner, bool startingCapture = false, string? hint = null)
+    {
+        bool create = !session.Certificates.HasStoredAuthority;
+        var password = new TextBox { PasswordChar = '●', Watermark = "Пароль сертификата", Classes = { "input" } };
+        var confirmation = new TextBox { PasswordChar = '●', Watermark = "Повторите пароль", Classes = { "input" } };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        error.Foreground = Application.Current!.Resources["Error"] as IBrush;
+        var form = new StackPanel { Width = 360, Spacing = 8 };
+        if (startingCapture)
+            form.Children.Add(ToolEditorUi.Note("Для просмотра запросов к выбранным HTTPS-хостам нужен сертификат. Без расшифровки будут видны только соединения CONNECT."));
+        form.Children.Add(password);
+        if (create) form.Children.Add(confirmation);
+        var remember = new CheckBox { Content = "Запомнить в Связке ключей macOS" };
+        if (OperatingSystem.IsMacOS()) form.Children.Add(remember);
+        form.Children.Add(error);
+        bool skip = false;
+        if (startingCapture)
+        {
+            var skipButton = new Button { Content = "Начать без расшифровки HTTPS", Classes = { "tool" } };
+            skipButton.Click += (_, _) => { skip = true; (TopLevel.GetTopLevel(form) as Window)?.Close(true); };
+            form.Children.Add(skipButton);
+        }
+        string title = create ? "Создать сертификат HTTPS" : "Разблокировать сертификат HTTPS";
+        void SetError(string text)
+        {
+            error.Text = text;
+            error.IsVisible = true;
+        }
+        if (hint != null) SetError(hint);
+        if (!await Dialog(title, form, create ? "Создать" : "Разблокировать", owner, () =>
+        {
+            if (string.IsNullOrWhiteSpace(password.Text)) SetError("Введите пароль сертификата.");
+            else if (create && password.Text != confirmation.Text) SetError("Пароли должны совпадать.");
+            else return true;
+            return false;
+        })) return false;
+        if (skip) return true;
+
+        string secret = password.Text!;
+        password.Text = confirmation.Text = "";
+        await Task.Run(() => session.UnlockCertificates(secret));
+        if (OperatingSystem.IsMacOS() && remember.IsChecked == true)
+        {
+            try { await Task.Run(() => MacCertificateKeychain.Save(directory, secret)); }
+            catch (IOException ex)
+            {
+                await Dialog("Пароль не сохранён", ToolEditorUi.Note($"Сертификат разблокирован для этого сеанса. {ex.Message}"), owner: owner);
+            }
+        }
+        return true;
+    }
+}

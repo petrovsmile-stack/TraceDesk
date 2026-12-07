@@ -3,18 +3,79 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using TraceDesk.Core;
 
 internal static class SessionChecks
 {
+    public static async Task CheckPhoneCertificate()
+    {
+        var directory = Directory.CreateTempSubdirectory("tracedesk-phone-certificate-");
+        try
+        {
+            await using var session = new TraceSession(directory.FullName);
+            session.Start(0);
+            using var phone = new HttpClient(new SocketsHttpHandler { Proxy = new AlwaysProxy(session.Port) })
+                { Timeout = TimeSpan.FromSeconds(10) };
+            const string page = TraceSession.PhoneCertificateUrl;
+            const string certificate = page + "/TraceDesk-HTTPS.crt";
+            const string profile = page + "/TraceDesk-HTTPS.mobileconfig";
+            using var unavailable = await phone.GetAsync(page);
+            Require(unavailable.StatusCode == HttpStatusCode.ServiceUnavailable && !session.Certificates.HasStoredAuthority,
+                "the phone URL cannot create a certificate authority");
+            if (session.Certificates.RequiresPassphrase) session.UnlockCertificates(TransportChecks.NewTestPassphrase());
+            byte[] expected = session.Certificates.Root.RawData;
+            session.Rules.SaveMap(new MapRule { Method = "GET", Host = "tracedesk.test", Path = "/certificate", Status = 422 },
+                "not the certificate page"u8.ToArray());
+            using var landing = await phone.GetAsync(page);
+            string html = await landing.Content.ReadAsStringAsync();
+            Require(landing.IsSuccessStatusCode && landing.Headers.CacheControl?.NoStore == true &&
+                html.Contains("TraceDesk-HTTPS.crt") && html.Contains("TraceDesk-HTTPS.mobileconfig"),
+                "the local page offers both downloads and is independent of override rules");
+            using var android = await phone.GetAsync(certificate);
+            using var root = X509CertificateLoader.LoadCertificate(await android.Content.ReadAsByteArrayAsync());
+            Require(android.Content.Headers.ContentType?.MediaType == "application/x-x509-ca-cert" &&
+                root.RawData.SequenceEqual(expected) && !root.HasPrivateKey, "Android receives the public root certificate");
+            using var apple = await phone.GetAsync(profile);
+            var plist = XDocument.Parse(await apple.Content.ReadAsStringAsync());
+            var payload = plist.Root?.Element("dict")?.Element("array")?.Elements("dict").Single();
+            Require(apple.Content.Headers.ContentType?.MediaType == "application/x-apple-aspen-config" &&
+                payload?.Elements("string").Any(item => item.Value == "com.apple.security.root") == true &&
+                Convert.FromBase64String(payload.Element("data")!.Value).SequenceEqual(expected),
+                "iPhone gets a profile containing only the public root certificate payload");
+            using var head = new HttpRequestMessage(HttpMethod.Head, certificate);
+            using var headers = await phone.SendAsync(head);
+            Require(headers.IsSuccessStatusCode && headers.Content.Headers.ContentLength == expected.Length &&
+                (await headers.Content.ReadAsByteArrayAsync()).Length == 0, "HEAD provides download headers without a body");
+            using var post = await phone.PostAsync(page, null);
+            Require(post.StatusCode == HttpStatusCode.MethodNotAllowed, "other methods cannot use the certificate route");
+            Console.WriteLine("PASS phone certificate page, Android CRT and iPhone configuration profile via the proxy");
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     public static async Task CheckHostFilterAsync(string origin, X509Certificate2 originRoot, string directory)
     {
-        await using var session = new TraceSession(Path.Combine(directory, "host-filter"));
+        string hostDirectory = Path.Combine(directory, "host-filter");
+        Directory.CreateDirectory(hostDirectory);
+        File.WriteAllText(Path.Combine(hostDirectory, "https-hosts.json"), """["тест.example"]""");
+        await using var session = new TraceSession(hostDirectory);
+        Require(session.InspectHosts.Contains("xn--e1aybc.example"), "normalize saved HTTPS host names");
         session.IncludeInJournal = _ => false;
-        session.SetInspectHost("localhost", true);
+        session.SetInspectHosts(["localhost", "LOCALHOST", "тест.example"]);
+        Require(session.InspectHosts.SetEquals(["localhost", "xn--e1aybc.example"]), "HTTPS hosts are normalized and deduplicated");
+        try
+        {
+            session.SetInspectHosts(["other.test", "https://localhost/path"]);
+            throw new InvalidOperationException("An invalid HTTPS host was accepted");
+        }
+        catch (ArgumentException) { }
+        Require(session.InspectHosts.Contains("localhost") && !session.InspectHosts.Contains("other.test"), "invalid host list is rejected as a whole");
+        session.SetInspectHosts(["localhost"]);
         session.Rules.SaveMap(new MapRule { Method = "GET", Host = "localhost", Path = "/connection-id", Status = 200 },
             "inspected"u8.ToArray());
         session.Start(0);
+        if (session.Certificates.RequiresPassphrase) session.UnlockCertificates(TransportChecks.NewTestPassphrase());
         var trust = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
         trust.CustomTrustStore.Add(originRoot);
         trust.CustomTrustStore.Add(session.Certificates.Root);
@@ -33,13 +94,76 @@ internal static class SessionChecks
         Console.WriteLine("PASS  HTTPS keep-alive, selective filter change and reconnect");
     }
 
-    public static async Task RunAsync(string origin, string directory)
+    public static async Task RunAsync(string origin, string directory, TaskCompletionSource releaseBody, TaskCompletionSource interruptBody)
+    {
+        await CheckClientAndSaveRules(origin, directory, releaseBody, interruptBody);
+        await CheckRestoredRules(origin, directory);
+    }
+
+    private static async Task CheckClientAndSaveRules(string origin, string directory, TaskCompletionSource releaseBody, TaskCompletionSource interruptBody)
     {
         await using var session = new TraceSession(directory);
         session.Start(0);
+        int originalPort = session.Port;
         using var http = new HttpClient(new SocketsHttpHandler {
             UseProxy = true, Proxy = new AlwaysProxy(session.Port), UseCookies = false, AllowAutoRedirect = false
         }) { Timeout = TimeSpan.FromSeconds(12) };
+        session.Rules.Save(new RuleSet
+        {
+            Scripts =
+            [
+                new() { Name = "native request", Pattern = origin + "/stream-check", RequestCode = "return message;", ResponseCode = " \n" },
+                new() { Name = "Proxyman request", Pattern = origin + "/partial-stream", Format = ScriptRule.ProxymanFormat,
+                    ProxymanResponse = false, ProxymanCode = "function onRequest(context, url, request) { return request; }" },
+                new() { Pattern = origin + "/items?script=native", ResponseCode = "message.body = 'native response';" },
+                new() { Pattern = origin + "/items?script=proxyman", Format = ScriptRule.ProxymanFormat, ProxymanRequest = false,
+                    ProxymanCode = "function onResponse(context, url, request, response) { response.statusCode = 202; return response; }" }
+            ]
+        });
+        using (var streamed = await http.GetAsync(origin + "/stream-check", HttpCompletionOption.ResponseHeadersRead))
+        {
+            using var stream = await streamed.Content.ReadAsStreamAsync();
+            var firstBytes = new byte[6];
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await stream.ReadExactlyAsync(firstBytes, deadline.Token);
+                Require(firstBytes.SequenceEqual("stream"u8.ToArray()), "first bytes before upstream completes");
+            }
+            finally { releaseBody.TrySetResult(); }
+            using var rest = new MemoryStream();
+            await stream.CopyToAsync(rest);
+            Require(rest.Length + 6 == TraceSession.BodyLimit * 2, "full response delivered");
+        }
+        using (var partial = await http.GetAsync(origin + "/partial-stream", HttpCompletionOption.ResponseHeadersRead))
+        {
+            using var stream = await partial.Content.ReadAsStreamAsync();
+            var prefix = new byte[4];
+            try { await stream.ReadExactlyAsync(prefix); }
+            finally { interruptBody.TrySetResult(); }
+            Require(partial.StatusCode == HttpStatusCode.OK && prefix.SequenceEqual("part"u8.ToArray()), "partial response reached client");
+            try { await stream.CopyToAsync(Stream.Null); }
+            catch (IOException) { }
+        }
+        using (var native = await http.GetAsync(origin + "/items?script=native"))
+            Require(await native.Content.ReadAsStringAsync() == "native response", "native response script edits what the client receives");
+        using (var proxyman = await http.GetAsync(origin + "/items?script=proxyman"))
+            Require(proxyman.StatusCode == HttpStatusCode.Accepted, "Proxyman response script edits the client status");
+        await session.StopAsync();
+        var interrupted = session.Snapshot().Single(row => row.Path == "/partial-stream");
+        Require(interrupted.Response.Status == 200 && interrupted.Response.ResponseHeadersSent == true &&
+            interrupted.Response.TransferError != null && interrupted.ResponseBytes == 4 && interrupted.Response.Text == "part",
+            "journal preserves delivered status, bytes and error after interruption");
+        var raw = HttpInspectorData.RawMessage(interrupted, response: true);
+        Require(raw.Message.Contains("Content-Length: 12\r\n") && raw.Note.Contains("Передача прервана"),
+            "raw view preserves the header sent before interruption");
+        var captured = session.Snapshot().Single(row => row.Path == "/stream-check");
+        Require(captured.ResponseBytes == TraceSession.BodyLimit * 2 && captured.Response.Body.Length == TraceSession.BodyLimit &&
+            captured.ResponseTruncated, "streaming capture preserves original length and bounded preview after stop");
+        Require(captured.Note.Contains("Скрипт (Request): native request") && interrupted.Note.Contains("Скрипт (Request): Proxyman request"),
+            "both request handlers ran before proxying the streamed responses");
+        Console.WriteLine("PASS  Native and Proxyman request-only scripts stream responses, response handlers still edit them");
+        session.Start(originalPort);
         var original = new Packet { Url = origin + "/private", Headers = [new("Authorization","Bearer fixture"),new("Cookie","sid=fixture")] };
         var authorized = await session.SendAsync(original);
         Require(authorized.Response.Status == 200, "исходная авторизация");
@@ -84,6 +208,9 @@ internal static class SessionChecks
         session.Rules.Save(rules);
         var actual = session.Snapshot().Last(x => x.Request.Method=="PATCH");
         var overtaking = session.Snapshot().Last(x => x.Request.Url == origin + "/items");
+        var latest = session.IdPage(long.MaxValue, 1).Single();
+        Require(latest.Id == overtaking.Id && session.IdPage(latest.Id, 1).Single().Id == actual.Id,
+            "descending cursor preserves requests that finished out of order");
         Require(actual.Id < overtaking.Id && actual.Started <= overtaking.Started, "номер присваивается при начале обмена, в том числе при паузе");
         Require(actual.Request.Url.EndsWith("?q=2") && actual.Request.Text == change.Text, "фактическая версия в журнале");
         var again = session.SendAsync(CaptureTools.Replay(actual,false),actual.Id);
@@ -105,11 +232,13 @@ internal static class SessionChecks
         session.Rules.Save(rules);
         var map = new MapRule { Name = "fixture-map", Host = "127.0.0.1", Path="/items", Method="GET", Status=201, Headers=[new("Content-Type","application/json")] };
         session.Rules.SaveMap(map,Encoding.UTF8.GetBytes("{\"flag\":0}"));
-        await session.StopAsync();
+    }
+
+    private static async Task CheckRestoredRules(string origin, string directory)
+    {
         await using var restored = new TraceSession(directory);
         restored.Start(0);
         var settings = restored.Rules.Read();
-        settings.ScriptHosts.Add("127.0.0.1");
         settings.Scripts = [ new() { Name="first", Pattern=origin+"/items", ResponseCode="message.body = JSON.stringify({flag:true});" },
                              new() { Name="second", Pattern=origin+"/items", ResponseCode="message.body = JSON.stringify({flag:false});" } ];
         settings.Breakpoints.Add(new() { Host="127.0.0.1",Path="/items",Stage="Response" });

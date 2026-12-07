@@ -1,17 +1,30 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 namespace TraceDesk.Core;
 
 public sealed class TraceSession : IAsyncDisposable
 {
-    private const int BodyLimit = 1024 * 1024;
+    internal const int BodyLimit = 1024 * 1024;
     private readonly object gate = new();
     private readonly LinkedList<Exchange> rows = new();
     private readonly Dictionary<long,LinkedListNode<Exchange>> byId = [];
     private readonly Dictionary<long,Exchange?> pendingChanges = [];
     private bool refreshIndex = true;
     private readonly DiskJournal journal;
+    private readonly object mutation = new();
+    private static readonly System.Diagnostics.Metrics.Meter Metrics = new("TraceDesk.Journal");
+    private static readonly System.Diagnostics.Metrics.Histogram<double> QueueWait =
+        Metrics.CreateHistogram<double>("tracedesk.journal.enqueue.duration", "ms");
+    private static readonly System.Diagnostics.Metrics.Histogram<double> CommitTime =
+        Metrics.CreateHistogram<double>("tracedesk.journal.batch.duration", "ms");
+    private readonly JournalWriteQueue writes = new();
+    [ThreadStatic] private static TraceSession? dispatching;
+    private readonly Task writer;
+    public Task IndexReady { get; }
+
     public JournalLimits JournalLimits => journal.Limits;
     public string JournalPath => journal.Path;
     public event Action<string>? JournalWriteFailed;
@@ -22,63 +35,148 @@ public sealed class TraceSession : IAsyncDisposable
     private CancellationTokenSource? lifetime;
     public bool Running => lifetime is { IsCancellationRequested: false };
     public int Port => transport.Port;
+    public IPAddress? NetworkAddress => transport.NetworkAddress;
+    private sealed record TimingSettings(TimingMode Mode, ConnectionDiagnostics? Diagnostics);
+    private volatile TimingSettings timingSettings = new(TimingMode.Basic, null);
+    public TimingMode Timings
+    {
+        get => timingSettings.Mode;
+        set
+        {
+            if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+            lock (gate)
+            {
+                var old = timingSettings;
+                if (old.Mode == value) return;
+                timingSettings = new(value, value == TimingMode.Diagnostic ? new ConnectionDiagnostics() : null);
+                old.Diagnostics?.Dispose();
+            }
+        }
+    }
     public HashSet<string> InspectHosts { get { lock (gate) return new(hosts, hosts.Comparer); } }
     public RuleEngine Rules { get; }
     public Certificates Certificates { get; }
     public WindowsProxy SystemProxy { get; }
     public event Action<Exchange>? Recorded;
 
-    public TraceSession(string dataDir, IUserProxySettings? systemSettings = null, string? systemDirectory = null)
+    public TraceSession(string dataDir, IUserProxySettings? systemSettings = null, string? systemDirectory = null, bool backgroundIndex = false)
     {
         Directory.CreateDirectory(dataDir);
         hostsFile = Path.Combine(dataDir, "https-hosts.json");
-        if (File.Exists(hostsFile)) hosts.UnionWith(JsonSerializer.Deserialize<string[]>(File.ReadAllText(hostsFile)) ?? []);
-        Rules = new(dataDir);
-        Certificates = new(systemDirectory ?? dataDir);
-        SystemProxy = new(systemDirectory ?? dataDir, systemSettings);
-        transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && IncludeInJournal?.Invoke(host)!=false; },
-            async (request, ct) => (await Process(request, null, ct).ConfigureAwait(false)).Wire,
-            (host, port, application) =>
-            {
-                var stamp = BeginExchange();
-                return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
-                    new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
-            });
-        transport.SocketOpened += (request, response, elapsed) => RecordSocket(request, response, elapsed, "WebSocket");
+        if (File.Exists(hostsFile))
+        {
+            var stored = JsonSerializer.Deserialize<string[]>(File.ReadAllText(hostsFile)) ?? [];
+            hosts.UnionWith(stored.Select(NormalizeInspectHost));
+        }
         journal = new DiskJournal(systemDirectory ?? dataDir);
-        sequence = journal.LastId;
-        try { foreach (var entry in journal.ReadIndex()) byId.Add(entry.Id,rows.AddLast(entry)); }
+        try
+        {
+            Rules = new(dataDir);
+            Certificates = new(systemDirectory ?? dataDir);
+            SystemProxy = new(systemDirectory ?? dataDir, systemSettings);
+            transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && Certificates.IsReady && IncludeInJournal?.Invoke(host)!=false; },
+                async (request, ct) => (await Process(request, null, ct).ConfigureAwait(false)).Wire,
+                (host, port, application) =>
+                {
+                    var stamp = BeginExchange();
+                    return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
+                        new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
+                });
+            transport.SocketOpened += RecordSocket;
+            sequence = journal.LastId;
+            void ReadIndex()
+            {
+                try
+                {
+                    var stored = journal.ReadIndex();
+                    lock (gate)
+                        foreach (var entry in stored) byId.Add(entry.Id, rows.AddLast(entry));
+                }
+                catch (Exception ex) when (backgroundIndex)
+                {
+                    AppDiagnostics.Error("Не удалось загрузить индекс журнала трафика", ex);
+                    throw;
+                }
+            }
+            if (backgroundIndex) IndexReady = Task.Run(ReadIndex);
+            else { ReadIndex(); IndexReady = Task.CompletedTask; }
+            writer = Task.Run(WriteJournalAsync);
+        }
         catch { journal.Dispose(); throw; }
     }
 
-    private Action<SocketMessage> RecordSocket(Packet request, Packet response, long elapsed, string source)
+    internal Func<SocketMessage, ValueTask> RecordSocket(Packet request, Packet response, long elapsed)
     {
-        long id = Store(request, response, null, BeginExchange(), elapsed, source, socket: new()).Id;
-        return message => AppendSocket(id, message);
+        var row = Store(request, response, null, BeginExchange(), elapsed, "WebSocket", socket: new(SocketConnectionState.Open));
+        long id = row.Id;
+        var socket = row.Socket!;
+        return message =>
+        {
+            if (message.Kind == "disconnect") socket.Close();
+            return writes.EnqueueAsync(id, message);
+        };
     }
 
     public void SetInspectHost(string host, bool enabled)
     {
-        host = host.Trim().Trim('[',']');
-        if (Uri.CheckHostName(host) == UriHostNameType.Unknown) throw new ArgumentException("Требуется имя хоста без пути и порта.");
+        host = NormalizeInspectHost(host);
         lock (gate)
         {
             var updated = new HashSet<string>(hosts, hosts.Comparer);
             bool changed = enabled ? updated.Add(host) : updated.Remove(host);
             if (!changed) return;
-            var tmp = hostsFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(updated));
-            File.Move(tmp, hostsFile, true);
-            hosts.Clear();
-            hosts.UnionWith(updated);
+            SaveInspectHosts(updated);
         }
         transport.RefreshHostPolicy();
     }
 
-    public void Start(int port = 8888)
+    public void SetInspectHosts(IEnumerable<string> names)
+    {
+        var updated = new HashSet<string>(names.Select(NormalizeInspectHost), StringComparer.OrdinalIgnoreCase);
+        lock (gate)
+        {
+            if (hosts.SetEquals(updated)) return;
+            SaveInspectHosts(updated);
+        }
+        transport.RefreshHostPolicy();
+    }
+
+    private static string NormalizeInspectHost(string value)
+    {
+        string host = value.Trim().Trim('[', ']');
+        return Uri.CheckHostName(host) switch
+        {
+            UriHostNameType.Dns => new IdnMapping().GetAscii(host).ToLowerInvariant(),
+            UriHostNameType.IPv4 or UriHostNameType.IPv6 => IPAddress.Parse(host).ToString(),
+            _ => throw new ArgumentException("Укажите точное имя хоста или IP-адрес без порта и пути.")
+        };
+    }
+
+    private void SaveInspectHosts(HashSet<string> updated)
+    {
+        var temp = hostsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(updated.Order(StringComparer.OrdinalIgnoreCase)));
+            File.Move(temp, hostsFile, true);
+        }
+        finally { File.Delete(temp); }
+        hosts.Clear();
+        hosts.UnionWith(updated);
+    }
+
+    public void UnlockCertificates(ReadOnlySpan<char> password)
+    {
+        Certificates.Unlock(password);
+        transport.RefreshHostPolicy();
+    }
+
+    public void Start(int port = 8888) => Start(port, null);
+
+    public void Start(int port, IPAddress? networkAddress)
     {
         if (lifetime != null) throw new InvalidOperationException("Захват уже запущен.");
-        transport.Start(port);
+        transport.Start(port, networkAddress);
         lifetime = new();
     }
 
@@ -87,7 +185,7 @@ public sealed class TraceSession : IAsyncDisposable
         var current = lifetime;
         if (current == null) return;
         current.Cancel();
-        try { await transport.StopAsync().ConfigureAwait(false); }
+        try { await transport.StopAsync().ConfigureAwait(false); await FlushJournalAsync().ConfigureAwait(false); }
         finally
         {
             lifetime = null;
@@ -138,9 +236,14 @@ public sealed class TraceSession : IAsyncDisposable
         Packet response;
         try
         {
-            bool capture=IncludeInJournal?.Invoke(new Uri(request.Url).Host)!=false;
-            response=capture ? await Rules.ProcessAsync(request,ForwardAsync,notes.Add,token).ConfigureAwait(false)
-                : await ForwardAsync(request,token).ConfigureAwait(false);
+            var url = new Uri(request.Url);
+            bool capture = IncludeInJournal?.Invoke(url.Host) != false;
+            var timing = timingSettings;
+            if (capture && timing.Mode != TimingMode.Off) request.Clock = new(timing.Diagnostics);
+            request.StreamAllowed = !capture;
+            response = PhoneCertificatePage.TryServe(url, request.Method, Certificates)
+                ?? (capture ? await Rules.ProcessAsync(request, ForwardAsync, notes.Add, token).ConfigureAwait(false)
+                    : await ForwardAsync(request, token).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -160,12 +263,24 @@ public sealed class TraceSession : IAsyncDisposable
                 throw;
             }
         }
+        if (response.TransferError is { } error) notes.Add($"Передача прервана: {error}");
         response.Url = request.Url;
-        var row = Store(request,response,parent,start,elapsed.ElapsedMilliseconds,string.Join(" · ",notes));
+        var row = Capture(request, response, parent, start, elapsed.ElapsedMilliseconds, string.Join(" · ", notes), false, null);
+        if (IncludeInJournal?.Invoke(row.Host) != false)
+        {
+            if (request.DeliverStream != null)
+            {
+                long time = Stopwatch.GetTimestamp();
+                await writes.EnqueueAsync(row).ConfigureAwait(false);
+                QueueWait.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
+            }
+            else row = StoreNow(row);
+        }
         return (response,row);
     }
 
     public const string SampleUrl = "http://tracedesk.test/items";
+    public const string PhoneCertificateUrl = "http://tracedesk.test" + PhoneCertificatePage.Path;
 
     internal static bool IsSampleOrigin(Uri url) =>
         url.Scheme == Uri.UriSchemeHttp && url.IsDefaultPort && url.Host == "tracedesk.test";
@@ -188,11 +303,14 @@ public sealed class TraceSession : IAsyncDisposable
 
     private (long Id, DateTimeOffset Started) BeginExchange()
     {
-        lock (gate) return (++sequence, DateTimeOffset.Now);
+        return (Interlocked.Increment(ref sequence), DateTimeOffset.Now);
     }
 
-    private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket)
+    private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
+        long? requestBytes = null, long? responseBytes = null, string? importedFileName = null,
+        JournalResourceType? resourceType = null)
     {
+        var timings = request.Clock?.Finish();
         var saved = request.Copy(BodyLimit);
         var incoming = request.Incoming;
         if (incoming != null)
@@ -200,44 +318,132 @@ public sealed class TraceSession : IAsyncDisposable
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).SequenceEqual(saved.Body) ? saved.Body :
                 incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).ToArray() };
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
-            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = request.Body.LongLength, ResponseBytes = response.Body.LongLength,
+            Timings = timings,
+            ImportedFileName = importedFileName,
+            StoredResourceType = resourceType,
+            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
     private Exchange Store(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel=false, SocketHistory? socket=null)
     {
         var row = Capture(request,response,parent,start,ms,note,tunnel,socket);
-        lock (gate)
+        return IncludeInJournal?.Invoke(row.Host) == false ? row : StoreNow(row);
+    }
+
+    private Exchange StoreNow(Exchange row)
+    {
+        IndexReady.GetAwaiter().GetResult();
+        try
         {
-            if(note != "HAR" && IncludeInJournal?.Invoke(row.Host)==false)return row;
-            try
+            lock (mutation)
             {
                 var stored = journal.Add(row);
-                byId.Add(row.Id,rows.AddLast(stored.Row));
-                TrackChange(row.Id,stored.Row);
-                Forget(stored.Removed);
-                if (byId.ContainsKey(row.Id)) row = stored.Row;
+                lock (gate)
+                {
+                    byId.Add(row.Id, rows.AddLast(stored.Row));
+                    TrackChange(row.Id, stored.Row);
+                    Forget(stored.Removed);
+                    if (byId.ContainsKey(row.Id)) row = stored.Row;
+                }
             }
-            catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); return row; }
+        }
+        catch (IOException ex)
+        {
+            AppDiagnostics.Error("Не удалось записать обмен в журнал трафика", ex);
+            JournalWriteFailed?.Invoke(ex.Message);
+            return row;
         }
         Recorded?.Invoke(row);
         return row;
     }
-    private void AppendSocket(long id, SocketMessage message)
+
+    private async Task WriteJournalAsync()
     {
-        Exchange? evicted = null;
-        lock (gate)
+        const int batchSize = 64;
+        const long batchBodyLimit = 512L * 1024;
+        var batch = new List<JournalWriteQueue.Write>(batchSize);
+        while (await writes.Reader.WaitToReadAsync().ConfigureAwait(false))
         {
-            if (!byId.TryGetValue(id,out var node) || node.Value.Socket is not {} socket) return;
+            if (!writes.Reader.TryRead(out var first)) continue;
+            var barrier = first.Barrier;
+            long bodyBytes = first.BodyBytes;
+            if (barrier == null)
+            {
+                batch.Add(first);
+                // Give a live stream a short window to fill a transaction when the queue is idle.
+                if (first.Event.HasValue && !writes.Reader.TryPeek(out _)) await Task.Delay(5).ConfigureAwait(false);
+                while (batch.Count < batchSize && writes.Reader.TryPeek(out var next) &&
+                    (next.Barrier != null || next.BodyBytes <= batchBodyLimit - bodyBytes) && writes.Reader.TryRead(out var work))
+                {
+                    if (work.Barrier != null) { barrier = work.Barrier; break; }
+                    batch.Add(work);
+                    bodyBytes += work.BodyBytes;
+                }
+            }
             try
             {
-                var result = journal.Append(id,message);
-                socket.SetDiskTotal(result.Total);
-                Forget(result.Removed);
-                if (result.Removed.Count > 0) evicted = node.Value;
+                await IndexReady.ConfigureAwait(false);
+                if (batch.Count > 0) WriteBatch(batch);
+                barrier?.TrySetResult();
             }
-            catch (IOException ex) { JournalWriteFailed?.Invoke(ex.Message); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IndexReady.IsCompletedSuccessfully)
+                    AppDiagnostics.Error("Не удалось записать изменения в журнал трафика", ex);
+                barrier?.TrySetException(ex);
+                dispatching = this;
+                try { JournalWriteFailed?.Invoke(ex.Message); }
+                finally { dispatching = null; }
+            }
+            finally
+            {
+                int count = batch.Count;
+                batch.Clear();
+                writes.Release(count, bodyBytes);
+            }
         }
-        if (evicted != null) Recorded?.Invoke(evicted);
+    }
+
+    private async Task FlushJournalAsync()
+    {
+        if (dispatching == this) return;
+        var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await writes.EnqueueBarrierAsync(barrier).ConfigureAwait(false);
+        await barrier.Task.ConfigureAwait(false);
+    }
+
+    private void WriteBatch(List<JournalWriteQueue.Write> batch)
+    {
+        Exchange? changed = null;
+        lock (mutation)
+        {
+            long time = Stopwatch.GetTimestamp();
+            var result = journal.WriteBatch(batch);
+            CommitTime.Record(Stopwatch.GetElapsedTime(time).TotalMilliseconds);
+            lock (gate)
+            {
+                foreach (var row in result.Rows)
+                {
+                    byId.Add(row.Id, rows.AddLast(row));
+                    TrackChange(row.Id, row);
+                }
+                foreach (var (id, total) in result.Totals)
+                    if (byId.TryGetValue(id, out var node) && node.Value.Socket is { } socket)
+                    {
+                        socket.SetDiskTotal(total);
+                        if (result.Removed.Count > 0) changed ??= node.Value;
+                    }
+                Forget(result.Removed);
+            }
+        }
+        dispatching = this;
+        try
+        {
+            foreach (var work in batch)
+                if (work.Row is { } row) Recorded?.Invoke(row);
+            if (changed != null) Recorded?.Invoke(changed);
+        }
+        finally { dispatching = null; }
     }
     private void Forget(List<long> removed)
     {
@@ -256,6 +462,8 @@ public sealed class TraceSession : IAsyncDisposable
     {
         lock (gate)
         {
+            if (!IndexReady.IsCompleted) return (false, [], []);
+            IndexReady.GetAwaiter().GetResult();
             bool reset=refreshIndex;
             var added=reset ? rows.ToArray() : pendingChanges.Values.OfType<Exchange>().ToArray();
             long[] removed=reset ? [] : pendingChanges.Where(p=>p.Value==null).Select(p=>p.Key).ToArray();
@@ -265,26 +473,39 @@ public sealed class TraceSession : IAsyncDisposable
     }
     public void ConfigureJournal(JournalLimits limits)
     {
-        lock (gate) Forget(journal.Configure(limits));
+        IndexReady.GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            var removed = journal.Configure(limits);
+            lock (gate) Forget(removed);
+            journal.ReclaimDiskSpace();
+        }
     }
     public void Annotate(Exchange row,bool pinned,string comment,string color)
     {
-        lock (gate)
+        lock (mutation)
         {
-            if (!byId.ContainsKey(row.Id)) return;
-            Forget(journal.Annotate(row,pinned,comment,color));
+            lock (gate) if (!byId.ContainsKey(row.Id)) return;
+            var removed = journal.Annotate(row,pinned,comment,color);
+            lock (gate) Forget(removed);
             row.Pinned=pinned; row.Comment=comment; row.Color=color;
         }
     }
-    public void Import(IEnumerable<JournalImport.Entry> items)
+    public void Import(IEnumerable<JournalImport.Entry> items, string? fileName = null)
     {
+        IndexReady.GetAwaiter().GetResult();
+        if (string.IsNullOrEmpty(fileName)) fileName = null;
         Exchange? last;
-        lock (gate)
+        lock (mutation)
         {
-            var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(++sequence,item.Started),
-                item.Milliseconds,"HAR",item.Request.Method=="CONNECT",item.Socket)));
-            foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }
-            Forget(batch.Removed);
+            var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
+                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",
+                item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes,fileName,item.ResourceType)));
+            lock (gate)
+            {
+                foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }
+                Forget(batch.Removed);
+            }
             last=batch.Rows.LastOrDefault();
         }
         if (last != null) Recorded?.Invoke(last);
@@ -299,23 +520,80 @@ public sealed class TraceSession : IAsyncDisposable
             transport.RefreshHostPolicy();
         }
     }
-    public Exchange[] Snapshot() { lock (gate) return rows.ToArray(); }
-    public void Clear() { lock (gate) { journal.Clear(); rows.Clear(); byId.Clear(); pendingChanges.Clear(); refreshIndex=true; } }
-    public void Remove(long id) => Remove([id]);
-    public void Remove(IEnumerable<long> ids)
+    internal Exchange? FindEntry(long id) { IndexReady.GetAwaiter().GetResult(); lock (gate) return byId.GetValueOrDefault(id)?.Value; }
+
+    internal Exchange[] IdPage(long before, int count)
     {
-        var selected = ids.ToList();
+        IndexReady.GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            var ids = journal.IdPage(before, count);
+            lock (gate) return ids.Select(id => byId.GetValueOrDefault(id)?.Value).OfType<Exchange>().ToArray();
+        }
+    }
+
+    internal (int Count, Exchange[] Recent) Recent(int limit)
+    {
+        IndexReady.GetAwaiter().GetResult();
         lock (gate)
         {
-            journal.Remove(selected);
-            Forget(selected);
+            var recent = new Stack<Exchange>(limit);
+            for (var node = rows.Last; node != null && recent.Count < limit; node = node.Previous)
+                recent.Push(node.Value);
+            return (rows.Count, recent.ToArray());
+        }
+    }
+
+    public Exchange[] Snapshot() { FlushJournalAsync().GetAwaiter().GetResult(); lock (gate) return rows.ToArray(); }
+
+    public ReproductionStep[] ReadReproductionSteps() => journal.ReadReproductionSteps();
+
+    public void AddReproductionStep(ReproductionStep step)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(step.Name);
+        if (step.End < step.Start) throw new ArgumentException("Конец шага предшествует началу.", nameof(step));
+        lock (mutation) journal.AddReproductionStep(step);
+    }
+
+    public void Clear() => ClearJournal(includeReproductionSteps: true);
+
+    public int ClearJournalEntries() => ClearJournal(includeReproductionSteps: false);
+
+    private int ClearJournal(bool includeReproductionSteps)
+    {
+        FlushJournalAsync().GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            int deleted = journal.Clear(includeReproductionSteps);
+            lock (gate) { rows.Clear(); byId.Clear(); pendingChanges.Clear(); refreshIndex=true; }
+            journal.ReclaimDiskSpace();
+            return deleted;
+        }
+    }
+    public void Remove(long id) => Remove([id]);
+    public void Remove(IEnumerable<long> ids) => RemoveJournalEntries(ids);
+
+    public int RemoveJournalEntries(IEnumerable<long> ids)
+    {
+        var selected = ids.ToList();
+        if (selected.Count == 0) return 0;
+        FlushJournalAsync().GetAwaiter().GetResult();
+        lock (mutation)
+        {
+            int deleted = journal.Remove(selected);
+            lock (gate) Forget(selected);
+            return deleted;
         }
     }
     public async ValueTask DisposeAsync()
     {
         await StopAsync().ConfigureAwait(false);
         await transport.DisposeAsync().ConfigureAwait(false);
+        Timings = TimingMode.Off;
         Certificates.Dispose();
-        lock (gate) journal.Dispose();
+        writes.Complete();
+        await writer.ConfigureAwait(false);
+        try { await IndexReady.ConfigureAwait(false); }
+        finally { journal.Dispose(); }
     }
 }

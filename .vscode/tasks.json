@@ -1,0 +1,28 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Собрать TraceDesk Avalonia (Debug)",
+      "type": "process",
+      "command": "${workspaceFolder}/.tools/dotnet/dotnet",
+      "windows": {
+        "command": "${workspaceFolder}/.tools/dotnet/dotnet.exe"
+      },
+      "args": [
+        "build",
+        "${workspaceFolder}/src/TraceDesk.Avalonia/TraceDesk.Avalonia.csproj",
+        "--configuration",
+        "Debug",
+        "--nologo"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "DOTNET_CLI_HOME": "${workspaceFolder}/.tools/.dotnet",
+          "NUGET_PACKAGES": "${workspaceFolder}/.tools/packages"
+        }
+      },
+      "problemMatcher": "$msCompile"
+    }
+  ]
+}

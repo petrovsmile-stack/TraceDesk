@@ -218,9 +218,10 @@
           AutomationProperties.Name="Главное меню">
      <MenuItem Header="_Файл">
       <MenuItem Header="Загрузить HAR…" local:IconGlyph.Kind="Import" Click="ImportHar"/>
-      <MenuItem Header="Экспорт HAR…" local:IconGlyph.Kind="Export" Click="ExportAll"/>
+      <MenuItem Header="Экспорт всего журнала в HAR…" local:IconGlyph.Kind="Export" Click="ExportAll"/>
       <Separator/>
-      <MenuItem x:Name="ClearLogItem" Header="Очистить журнал" local:IconGlyph.Kind="Clear" Click="ClearJournal"/>
+      <MenuItem x:Name="ClearLogItem" Header="Очистить весь журнал" local:IconGlyph.Kind="Clear" Click="ClearJournal"/>
+      <MenuItem Header="Выборочная очистка…" local:IconGlyph.Kind="Clear" Click="OpenJournalCleanup"/>
      </MenuItem>
      <MenuItem Header="_Вид">
       <MenuItem x:Name="ThemeMenu" Header="Тема оформления" local:IconGlyph.Kind="Palette"/>
@@ -254,6 +255,7 @@
      <MenuItem Header="_Справка">
       <MenuItem x:Name="GuideItem" Header="Справка TraceDesk" local:IconGlyph.Kind="Help" Command="ApplicationCommands.Help" InputGestureText="F1"/>
       <MenuItem x:Name="TourItem" Header="Знакомство с TraceDesk…" local:IconGlyph.Kind="Play" Click="OpenTour"/>
+      <MenuItem Header="Открыть папку логов…" local:IconGlyph.Kind="Folder" Click="OpenDiagnosticsFolder"/>
      </MenuItem>
     </Menu>
    </StackPanel>
@@ -430,9 +432,17 @@
       <Button Name="SystemProxyButton" Content="Подключить Windows" Click="ToggleSystemProxy" local:IconGlyph.Kind="Connect"
               AutomationProperties.Name="{Binding Content,RelativeSource={RelativeSource Self}}"/>
       <Border Width="1" Height="18" Margin="6,0,4,0" VerticalAlignment="Center" Background="{DynamicResource Line}"/>
-      <Button x:Name="ClearJournalButton" Content="Очистить журнал" Style="{StaticResource ToolButton}" Click="ClearJournal"
-              local:IconGlyph.Kind="Clear" local:IconGlyph.IconOnly="True"
-              ToolTip="Очистить журнал" AutomationProperties.Name="Очистить журнал"/>
+      <Border CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource Line}">
+       <StackPanel Orientation="Horizontal">
+        <Button x:Name="ClearJournalButton" Content="Очистить весь журнал" Style="{StaticResource ToolButton}" Click="ClearJournal"
+                local:IconGlyph.Kind="Clear" local:IconGlyph.IconOnly="True"
+                ToolTip="Очистить весь журнал" AutomationProperties.Name="Очистить весь журнал"/>
+        <Border Width="1" Height="17" VerticalAlignment="Center" Background="{DynamicResource Line}"/>
+        <Button x:Name="JournalCleanupOptionsButton" Content="Выборочная очистка" Style="{StaticResource ToolButton}"
+                Click="OpenJournalCleanup" local:IconGlyph.Kind="ChevronDown" local:IconGlyph.IconOnly="True"
+                ToolTip="Выборочная очистка…" AutomationProperties.Name="Выборочная очистка"/>
+       </StackPanel>
+      </Border>
      </StackPanel>
      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
       <Button x:Name="JournalFiltersButton" Content="Фильтры…" Style="{StaticResource ToolButton}" Click="EditJournalFilters"

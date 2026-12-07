@@ -201,8 +201,7 @@ internal static partial class Program
             string? Alias(string path) => offsets.Generate(new Exchange { Request = new Packet { Url = "https://example.test" + path } });
             CheckThat(Alias("/a/b/c/d/?q=x") == "a|b|c|d" && Alias("/one") == "|||one" && Alias("/") == "|||/",
                 "смещения сегментов, завершающий слеш, параметры, короткий и корневой пути");
-            var restored = new MainWindow(directory, settings) { Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
-            restored.Show();
+            var restored = OpenSavedSettings(directory, "saved-alias-rules", settings, "journal-preferences.json");
             try { CheckThat(restored.ResolveAlias(entry) == entry.Alias, "сохранение правил алиасов"); }
             finally { restored.Close(); await WaitUntil(() => !restored.IsLoaded); }
             await CheckTreeHighlighting(window, directory);

@@ -1,0 +1,9 @@
+{
+  "dotnet.projectSdkPath": "C:\\repo\\petrov\\TraceDesk\\.tools\\dotnet\\dotnet.exe",
+  "dotnetAcquisitionExtension.existingDotnetPath": [
+    {
+      "extensionId": "ms-dotnettools.csharp",
+      "path": "C:\\repo\\petrov\\TraceDesk\\.tools\\dotnet\\dotnet.exe"
+    }
+  ]
+}

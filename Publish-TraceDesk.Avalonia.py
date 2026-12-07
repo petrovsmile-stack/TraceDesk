@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Publish self-contained TraceDesk Avalonia ZIPs with third-party notices."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import shutil
+import stat
+import struct
+import subprocess
+import tempfile
+from urllib.request import urlopen
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parent
+PROJECT = "TraceDesk.Avalonia"
+RIDS = ("win-x64", "osx-arm64", "osx-x64")
+JQ_VERSION = "1.8.2"
+JQ_HASH = "a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627"
+AVALONIA_NOTICES = ("Avalonia-LICENSE.txt", "Avalonia-NOTICE.md")
+VENDORED_NOTICES = {
+    **{f"Avalonia{suffix}/11.3.13": AVALONIA_NOTICES for suffix in (
+        "", ".Desktop", ".FreeDesktop", ".Native", ".Remote.Protocol", ".Skia",
+        ".Themes.Fluent", ".Win32", ".X11",
+    )},
+    "Avalonia.Controls.DataGrid/11.3.13": ("Avalonia.Controls.DataGrid-LICENSE.txt", "Avalonia-NOTICE.md"),
+    "Avalonia.AvaloniaEdit/11.4.1": ("AvaloniaEdit-LICENSE.txt",),
+    "MicroCom.Runtime/0.11.0": ("MicroCom.Runtime-LICENSE.txt",),
+    "Tmds.DBus.Protocol/0.21.3": ("Tmds.DBus.Protocol-LICENSE.txt",),
+    "Net.Codecrete.QrCodeGenerator/3.2.1": ("Net.Codecrete.QrCodeGenerator-LICENSE.txt",),
+    "Acornima/1.9.1": ("Acornima.txt",),
+    "Jint/4.18.1": ("Jint.txt",),
+    "JmesPath.Net/1.1.0": ("JmesPath.Net.txt",),
+    "JmesPath.Net.Parser/1.1.0": ("JmesPath.Net.txt",),
+    "YamlDotNet/18.1.1": ("YamlDotNet-LICENSE.txt", "YamlDotNet-LibYaml-LICENSE.txt"),
+}
+PACKAGE_NOTICES = {
+    "Avalonia.Angle.Windows.Natives": ("LICENSE",),
+    "Newtonsoft.Json": ("LICENSE.md",),
+    "SkiaSharp": ("LICENSE.txt", "THIRD-PARTY-NOTICES.txt"),
+    "HarfBuzzSharp": ("LICENSE.txt",),
+    **{f"{name}.NativeAssets.{platform}": ("LICENSE.txt", "THIRD-PARTY-NOTICES.txt")
+       for name in ("SkiaSharp", "HarfBuzzSharp") for platform in ("Win32", "macOS")},
+}
+
+
+def publish(args, rid, stage):
+    build = stage / "build"
+    output = stage / "publish"
+    command = [
+        args.dotnet, "publish", str(ROOT / "src" / PROJECT), "-c", "Release", "-r", rid,
+        "--self-contained", "true", "--artifacts-path", str(build), "-o", str(output),
+        "-p:DisableTransitiveFrameworkReferenceDownloads=true",
+    ]
+    for source in args.source:
+        command.extend(("--source", source))
+    subprocess.run(command, cwd=ROOT, check=True)
+    restore = json.loads((build / "obj" / PROJECT / "project.assets.json").read_text(encoding="utf-8-sig"))
+    return output, [Path(folder) for folder in restore["packageFolders"]]
+
+
+def add_notices(manifest, package_folders, rid, destination):
+    if not manifest["runtimeTarget"]["name"].endswith("/" + rid):
+        raise ValueError(f"Unexpected runtime in the publish manifest for {rid}")
+    dependencies = manifest["libraries"]
+    runtime = f"Microsoft.NETCore.App.Runtime.{rid}"
+    core_runtime = [key.removeprefix("runtimepack.") for key in dependencies
+                    if key.startswith(f"runtimepack.{runtime}/")]
+    if len(core_runtime) != 1:
+        raise ValueError(f"Expected one self-contained .NET runtime pack for {rid}")
+    destination.mkdir(parents=True)
+    index = ["TraceDesk Avalonia — third-party notices", f"Distribution: {rid}", ""]
+
+    def copy_and_list(component, files):
+        index.append(component)
+        for source, filename in files:
+            data = source.read_bytes()
+            if not data.strip():
+                raise ValueError(f"Empty license or notice: {source}")
+            target = destination / filename
+            if not target.exists():
+                target.write_bytes(data)
+            elif target.read_bytes() != data:
+                raise ValueError(f"Conflicting license or notice: {target}")
+            index.append(f"  {filename}")
+
+    def bundled(filename):
+        path = ROOT / "licenses" / filename
+        if not path.is_file():
+            path = ROOT / "src" / PROJECT / "Licenses" / filename
+        return path, filename
+
+    def from_package(component, filenames):
+        package, version = component.split("/")
+        relative = Path(package.lower()) / version.lower()
+        folder = next((base / relative for base in package_folders if (base / relative).is_dir()), None)
+        if folder is None:
+            raise FileNotFoundError(f"Missing restored NuGet package: {component}")
+        return [(folder / filename, f"{package}-{filename}") for filename in filenames]
+
+    for component, details in sorted(dependencies.items()):
+        if details["type"] not in ("package", "runtimepack"):
+            continue
+        package = component.split("/")[0]
+        if component in VENDORED_NOTICES:
+            files = [bundled(filename) for filename in VENDORED_NOTICES[component]]
+        elif package in PACKAGE_NOTICES:
+            files = from_package(component, PACKAGE_NOTICES[package])
+        elif component == f"runtimepack.{core_runtime[0]}":
+            files = from_package(core_runtime[0], ("LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"))
+        else:
+            raise ValueError(f"Add the license and notices for {component} before publishing.")
+        copy_and_list(component.removeprefix("runtimepack."), files)
+    if rid == "win-x64":
+        copy_and_list(f"jq/{JQ_VERSION}", [bundled("jq.txt"), bundled("Oniguruma-LICENSE.txt")])
+    index.extend(["", "System SQLite copyright information: https://sqlite.org/copyright.html", ""])
+    (destination / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(index), encoding="utf-8")
+
+
+def add_windows_jq(publish_dir, stage):
+    jq = ROOT / ".tools" / "jq.exe"
+    if not jq.is_file():
+        jq = stage / "jq.exe"
+        url = f"https://github.com/jqlang/jq/releases/download/jq-{JQ_VERSION}/jq-windows-amd64.exe"
+        with urlopen(url, timeout=60) as download, jq.open("wb") as file:
+            shutil.copyfileobj(download, file)
+    with jq.open("rb") as file:
+        if hashlib.file_digest(file, "sha256").hexdigest() != JQ_HASH:
+            raise ValueError(f"Unexpected SHA-256 for {jq}")
+    shutil.copyfile(jq, publish_dir / "jq.exe")
+
+
+def add_mac_metadata(contents, version):
+    resources = contents / "Resources"
+    resources.mkdir(exist_ok=True)
+    numeric_version = version.split("+", 1)[0].split("-", 1)[0]
+    with (contents / "Info.plist").open("wb") as file:
+        plistlib.dump({
+            "CFBundleDisplayName": "TraceDesk", "CFBundleName": "TraceDesk",
+            "CFBundleExecutable": PROJECT, "CFBundleIdentifier": "org.tracedesk.TraceDesk",
+            "CFBundleIconFile": "TraceDesk.icns", "CFBundlePackageType": "APPL",
+            "CFBundleVersion": numeric_version, "CFBundleShortVersionString": numeric_version,
+            "NSHighResolutionCapable": True,
+        }, file)
+    ico = (ROOT / "src/TraceDesk.Desktop/TraceDesk.ico").read_bytes()
+    for entry in range(struct.unpack_from("<H", ico, 4)[0]):
+        width, height, _, _, _, _, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + 16 * entry)
+        png = ico[offset:offset + size]
+        if width == height == 0 and png.startswith(b"\x89PNG\r\n\x1a\n"):
+            chunk = struct.pack(">4sI", b"ic08", len(png) + 8) + png
+            (resources / "TraceDesk.icns").write_bytes(struct.pack(">4sI", b"icns", len(chunk) + 8) + chunk)
+            return
+    raise ValueError("TraceDesk.ico needs a 256×256 PNG entry for the macOS icon.")
+
+
+def write_zip(bundle, archive_path, executable, licenses):
+    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for path in sorted(bundle.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(bundle.parent).as_posix()
+            info = zipfile.ZipInfo.from_file(path, relative)
+            info.create_system = 3
+            mode = 0o755 if path == executable or path.suffix.lower() in (".exe", ".dylib") else 0o644
+            info.external_attr = (stat.S_IFREG | mode) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with path.open("rb") as source, archive.open(info, "w") as target:
+                shutil.copyfileobj(source, target)
+    with zipfile.ZipFile(archive_path) as archive:
+        executable_info = archive.getinfo(executable.relative_to(bundle.parent).as_posix())
+        if executable_info.external_attr >> 16 & 0o111 != 0o111:
+            raise ValueError(f"Missing executable permissions in {archive_path}")
+        for file in licenses.iterdir():
+            if archive.read(file.relative_to(bundle.parent).as_posix()) != file.read_bytes():
+                raise ValueError(f"Missing or different notice in {archive_path}: {file.name}")
+        bad_entry = archive.testzip()
+        if bad_entry:
+            raise ValueError(f"Invalid ZIP entry: {bad_entry}")
+
+
+def build(args, rid, stage):
+    published, packages = publish(args, rid, stage)
+    manifest = json.loads((published / f"{PROJECT}.deps.json").read_text(encoding="utf-8-sig"))
+    version, = (component.split("/", 1)[1] for component, details in manifest["libraries"].items()
+                if details["type"] == "project" and component.startswith(f"{PROJECT}/"))
+    name = f"TraceDesk-Avalonia-{rid}"
+    if rid == "win-x64":
+        bundle = stage / name
+        published.rename(bundle)
+        add_windows_jq(bundle, stage)
+        executable = bundle / f"{PROJECT}.exe"
+        licenses = bundle / "licenses"
+        runtime = bundle / "coreclr.dll"
+    else:
+        bundle = stage / "TraceDesk.app"
+        contents = bundle / "Contents"
+        contents.mkdir(parents=True)
+        binaries = contents / "MacOS"
+        published.rename(binaries)
+        (binaries / "jq.exe").unlink(missing_ok=True)
+        add_mac_metadata(contents, version)
+        executable = binaries / PROJECT
+        licenses = contents / "Resources" / "licenses"
+        runtime = binaries / "libcoreclr.dylib"
+    if not executable.is_file() or not runtime.is_file():
+        raise FileNotFoundError(f"Incomplete self-contained publish for {rid}")
+    add_notices(manifest, packages, rid, licenses)
+    archive_path = stage / f"TraceDesk-Avalonia-{version}-{rid}.zip"
+    write_zip(bundle, archive_path, executable, licenses)
+    return archive_path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dotnet", default="dotnet", help="Path to the .NET 10 SDK executable.")
+    parser.add_argument("--rid", action="append", choices=RIDS, help="Build this target. Defaults to all three.")
+    parser.add_argument("--source", action="append", default=[], help="Optional NuGet source for restore.")
+    parser.add_argument("--output", type=Path, default=ROOT / "artifacts", help="Destination for the ZIP archives.")
+    args = parser.parse_args()
+    dotnet = shutil.which(args.dotnet)
+    if dotnet is None:
+        parser.error(f".NET SDK not found: {args.dotnet}")
+    args.dotnet = str(Path(dotnet).absolute())
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".avalonia-publish-", dir=args.output) as temporary:
+        staging = Path(temporary)
+        archives = []
+        for rid in dict.fromkeys(args.rid or RIDS):
+            stage = staging / rid
+            stage.mkdir()
+            archives.append(build(args, rid, stage))
+        for archive in archives:
+            destination = args.output / archive.name
+            archive.replace(destination)
+            print(destination, flush=True)
+
+
+if __name__ == "__main__":
+    main()

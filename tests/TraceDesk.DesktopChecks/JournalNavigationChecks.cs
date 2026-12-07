@@ -191,14 +191,17 @@ internal static partial class Program
             AddTraffic();
             await WaitUntil(() => scroll.VerticalOffset == 0);
             CheckThat(window.Journal.SelectedItem == selected, "автопрокрутка показывает новый запрос и сохраняет детали выбранного");
-            var reopened = new MainWindow(directory, settings);
-            CheckThat(reopened.JournalAutoScroll.IsChecked == true, "режим автопрокрутки сохранён");
-            Click(reopened.UrlSearchHistory);
-            var reopenedHistory = reopened.UrlSearchHistory.ContextMenu;
-            CheckThat(reopenedHistory.Items.Count == 15 && Equals(((MenuItem)reopenedHistory.Items[0]).Header, "items/0015"),
-                "история поиска сохраняется между запусками");
-            reopenedHistory.IsOpen = false;
-            reopened.Close();
+            var reopened = OpenSavedSettings(directory, "saved-search", settings, "journal-preferences.json");
+            try
+            {
+                CheckThat(reopened.JournalAutoScroll.IsChecked == true, "режим автопрокрутки сохранён");
+                Click(reopened.UrlSearchHistory);
+                var reopenedHistory = reopened.UrlSearchHistory.ContextMenu;
+                CheckThat(reopenedHistory.Items.Count == 15 && Equals(((MenuItem)reopenedHistory.Items[0]).Header, "items/0015"),
+                    "история поиска сохраняется между запусками");
+                reopenedHistory.IsOpen = false;
+            }
+            finally { reopened.Close(); await WaitUntil(() => !reopened.IsLoaded); }
             Console.WriteLine("PASS WPF URL search: history limit, deduplication, selection and persistence");
             Console.WriteLine("PASS WPF: положение журнала при поступлении запросов и переключение автопрокрутки.");
         }
@@ -244,8 +247,7 @@ internal static partial class Program
                   window.NavigationWidth.ActualWidth < 100 && SelectionPreserved(), "свёрнутая панель с сохранённым выбором");
         ExpectVisible(window, alpha, beta);
         CheckThat(File.Exists(Path.Combine(data, "hosts-layout.txt")), "сохранение состояния панели на диск");
-        var reopened = new MainWindow(data, settings) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
-        reopened.Show();
+        var reopened = OpenSavedSettings(data, "saved-host-layout", settings, "hosts-layout.txt");
         try
         {
             reopened.UpdateLayout();
@@ -409,8 +411,7 @@ internal static partial class Program
             Click(FindButton(dialog,"Применить"));
         });
         ExpectVisible(window,alpha);
-        var persisted=new MainWindow(data,settings){Opacity=0,ShowActivated=false,ShowInTaskbar=false};
-        persisted.Show();
+        var persisted = OpenSavedSettings(data, "saved-filters", settings, "journal-preferences.json");
         try
         {
             InModal("Фильтры журнала",()=>Click(persisted.JournalFiltersButton),dialog=>{
@@ -475,8 +476,7 @@ internal static partial class Program
         chooseAgain.IsOpen = false;
         Click(window.ClearUrlSearch);
         ExpectVisible(window, beta);
-        var reloaded = new MainWindow(data, settings) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
-        reloaded.Show();
+        var reloaded = OpenSavedSettings(data, "saved-presets", settings, "journal-preferences.json");
         try
         {
             InModal("Фильтры журнала", () => Click(reloaded.JournalFiltersButton), dialog =>

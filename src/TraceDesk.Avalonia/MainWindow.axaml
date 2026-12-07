@@ -1,0 +1,491 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="using:TraceDesk.Core"
+        xmlns:local="using:TraceDesk.Avalonia"
+        x:Class="TraceDesk.Avalonia.MainWindow"
+        Title="TraceDesk" Width="1360" Height="820" MinWidth="830" MinHeight="480">
+  <Window.Resources>
+    <local:JournalFormat x:Key="JournalFormat" />
+  </Window.Resources>
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+      <Border Grid.ColumnSpan="4" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+              BorderThickness="0,0,0,1" IsHitTestVisible="False" />
+      <StackPanel x:Name="CaptionBrand" Orientation="Horizontal" Spacing="8"
+                  Margin="8,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+        <Border Classes="brandMark">
+          <local:IconGlyph Kind="Wave" Width="17" Height="17" Foreground="{DynamicResource OnAccent}" />
+        </Border>
+        <TextBlock Text="TraceDesk" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
+      </StackPanel>
+      <Border x:Name="CaptionDragArea" Grid.ColumnSpan="3" IsVisible="False" Background="Transparent"
+              PointerPressed="CaptionPointerPressed" />
+      <Menu Grid.Column="1" x:Name="CaptionMenu" MinHeight="44" Background="Transparent"
+            Foreground="{DynamicResource Ink}" AutomationProperties.Name="Главное меню">
+        <MenuItem Header="_Файл">
+          <MenuItem Header="Загрузить HAR…" local:IconGlyph.MenuIcon="Import" Click="ImportHar" />
+          <MenuItem x:Name="ExportHarMenu" Header="Экспорт всего журнала в HAR…" local:IconGlyph.MenuIcon="Export" Click="ExportHar" />
+          <Separator />
+          <MenuItem Header="Выборочная очистка…" local:IconGlyph.MenuIcon="Clear" Click="OpenJournalCleanup" />
+          <MenuItem Header="Очистить весь журнал и шаги воспроизведения…" local:IconGlyph.MenuIcon="Clear" Click="ClearJournalAndSteps" />
+        </MenuItem>
+        <MenuItem Header="_Вид">
+          <MenuItem local:IconGlyph.MenuIcon="Palette" x:Name="ThemeMenu" Header="Тема оформления">
+            <MenuItem.Styles>
+              <Style Selector="MenuItem.themeChoice:checked /template/ ContentControl#PART_ToggleIconPresenter">
+                <Setter Property="Grid.Column" Value="4" />
+                <Setter Property="Margin" Value="8,0,0,0" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+              </Style>
+            </MenuItem.Styles>
+          </MenuItem>
+          <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
+          <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
+          <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
+          <MenuItem x:Name="HostCountsMenu" Header="Счётчики хостов" ToggleType="CheckBox" Click="ToggleHostCounts" />
+        </MenuItem>
+        <MenuItem Header="_Инструменты">
+          <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />
+          <MenuItem x:Name="ApiCatalogMenu" Header="Описание API…" local:IconGlyph.MenuIcon="Help" Click="OpenApiCatalog" />
+          <MenuItem Header="Сравнение запросов" local:IconGlyph.MenuIcon="Compare" Click="OpenComparison" />
+          <MenuItem Header="Создать тестовую запись" local:IconGlyph.MenuIcon="Play" Click="SendSampleRequest" />
+          <Separator />
+          <MenuItem Header="Брейкпоинты" local:IconGlyph.MenuIcon="Pause" Click="OpenBreakpoints" />
+          <MenuItem Header="Локальная подмена" local:IconGlyph.MenuIcon="Map" Click="OpenMaps" />
+          <MenuItem Header="Скрипты" local:IconGlyph.MenuIcon="Script" Click="OpenScripts" />
+          <MenuItem Header="Очередь пауз" local:IconGlyph.MenuIcon="Pause" Click="OpenPauseQueue" />
+          <Separator />
+          <MenuItem Header="Заданные алиасы" local:IconGlyph.MenuIcon="Folder" Click="ShowSavedAliases" />
+          <MenuItem Header="Правила алиасов…" local:IconGlyph.MenuIcon="Edit" Click="EditAliasRules" />
+        </MenuItem>
+        <MenuItem Header="_Настройки">
+          <MenuItem Header="Общие…" local:IconGlyph.MenuIcon="Settings" Click="EditGeneralSettings" />
+          <MenuItem Header="Импорт настроек Proxyman…" local:IconGlyph.MenuIcon="Import" Click="ImportProxyman" />
+          <MenuItem x:Name="WrapMenu" Header="Перенос строк" ToggleType="CheckBox" local:IconGlyph.MenuIcon="Wrap" Click="ToggleWrap">
+            <MenuItem.Styles>
+              <Style Selector="MenuItem#WrapMenu:checked /template/ ContentControl#PART_ToggleIconPresenter">
+                <Setter Property="Grid.Column" Value="4" />
+                <Setter Property="Margin" Value="8,0,0,0" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+              </Style>
+            </MenuItem.Styles>
+          </MenuItem>
+          <MenuItem Header="Цвета длительности…" local:IconGlyph.MenuIcon="Palette" Click="EditDurationSettings" />
+          <MenuItem Header="Горячие клавиши…" local:IconGlyph.MenuIcon="Keyboard" Click="EditShortcuts" />
+          <MenuItem Header="Хосты для журнала…" local:IconGlyph.MenuIcon="Hosts" Click="EditJournalHosts" />
+          <Separator />
+          <MenuItem Header="Список HTTPS-хостов…" local:IconGlyph.MenuIcon="Lock" Click="EditHttpsHosts" />
+          <MenuItem Header="Сертификат HTTPS…" local:IconGlyph.MenuIcon="Lock" Click="OpenHttpsCertificates" />
+          <Separator />
+          <MenuItem x:Name="McpAccessMenu" Header="Доступ MCP…" local:IconGlyph.MenuIcon="Connect" Click="OpenMcpSettings" IsEnabled="False" />
+        </MenuItem>
+        <MenuItem Header="_Справка">
+          <MenuItem Header="Справка TraceDesk" local:IconGlyph.MenuIcon="Help" Click="ShowFullHelp" InputGesture="F1" />
+          <MenuItem Header="Знакомство с TraceDesk…" local:IconGlyph.MenuIcon="Help" Click="OpenTour" />
+          <MenuItem Header="Открыть папку логов…" local:IconGlyph.MenuIcon="Folder" Click="OpenDiagnosticsFolder" />
+          <MenuItem x:Name="CheckForUpdatesMenu" Header="Проверить обновления…" local:IconGlyph.MenuIcon="Import" Click="CheckForUpdates" />
+          <Separator />
+          <MenuItem Header="О программе…" local:IconGlyph.MenuIcon="Help" Click="ShowAbout" />
+        </MenuItem>
+      </Menu>
+      <StackPanel Grid.Column="3" x:Name="CaptionButtons" IsVisible="False" Orientation="Horizontal">
+        <Button Classes="captionAction" Click="MinimizeWindow" ToolTip.Tip="Свернуть окно" AutomationProperties.Name="Свернуть окно">
+          <local:IconGlyph Kind="Minimize" Width="13" Height="13" />
+        </Button>
+        <Button x:Name="CaptionMaximizeButton" Classes="captionAction" Click="ToggleMaximizedWindow">
+          <local:IconGlyph x:Name="CaptionMaximizeIcon" Kind="Maximize" Width="13" Height="13" />
+        </Button>
+        <Button Classes="captionAction captionClose" Click="CloseWindow" ToolTip.Tip="Закрыть окно" AutomationProperties.Name="Закрыть окно">
+          <local:IconGlyph Kind="Close" Width="13" Height="13" />
+        </Button>
+      </StackPanel>
+    </Grid>
+
+    <Border Grid.Row="1" x:Name="WorkspaceTabs" IsVisible="False" Background="{DynamicResource Canvas}"
+            BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="5,3">
+      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="WorkspaceTabItems" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="JournalTab" Classes="tool workspaceTab current" Content="TraceDesk" Click="ShowJournalWorkspace" />
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+    <Border Grid.Row="2" x:Name="JournalToolbarBand" Background="{DynamicResource JournalToolbarSurface}"
+            BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+      <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="14,0" ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="3*" MaxWidth="420" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+                  BorderThickness="1" CornerRadius="9">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="CaptureButton" Classes="tool command captureMain" Click="ToggleCapture">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Panel Width="16" Height="16" VerticalAlignment="Center">
+                    <local:IconGlyph x:Name="CaptureIcon" Kind="Play" Width="14" Height="14"
+                                     HorizontalAlignment="Center" Foreground="{DynamicResource Live}" />
+                    <Border x:Name="CaptureStopIcon" Width="10" Height="10" CornerRadius="2" IsVisible="False"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource Error}" />
+                  </Panel>
+                  <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
+                  <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
+                </StackPanel>
+              </Button>
+              <Border x:Name="CaptureOptionsDivider" Width="1" Height="17" VerticalAlignment="Center"
+                      Background="{DynamicResource Line}" />
+              <Button x:Name="CaptureOptionsButton" Classes="tool command captureOptions" Click="OpenCaptureOptions"
+                      ToolTip.Tip="Способ подключения" AutomationProperties.Name="Способ подключения">
+                <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+              </Button>
+            </StackPanel>
+          </Border>
+          <Border Width="1" Height="18" Margin="4,0,3,0" VerticalAlignment="Center" Background="{DynamicResource Line}" />
+          <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+                  BorderThickness="1" CornerRadius="9">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="ClearJournalButton" Classes="tool command captureMain" Click="ClearJournal"
+                      ToolTip.Tip="Очистить весь журнал" AutomationProperties.Name="Очистить весь журнал">
+                <local:IconGlyph Kind="Clear" />
+              </Button>
+              <Border Width="1" Height="17" VerticalAlignment="Center" Background="{DynamicResource Line}" />
+              <Button x:Name="JournalCleanupOptionsButton" Classes="tool command captureOptions" Click="OpenJournalCleanup"
+                      ToolTip.Tip="Выборочная очистка…" AutomationProperties.Name="Выборочная очистка">
+                <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+              </Button>
+            </StackPanel>
+          </Border>
+          <Button x:Name="ReproductionStepsButton" Classes="tool command" Content="Шаги" Click="OpenReproductionStepCommands"
+                  ToolTip.Tip="Шаги воспроизведения" AutomationProperties.Name="Шаги воспроизведения" />
+        </StackPanel>
+        <Grid Grid.Column="1" x:Name="JournalSearchRegion" Classes="journalSearchBox">
+          <TextBox x:Name="UrlSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL, методу, статусу…" Padding="28,0,101,0"
+                   VerticalContentAlignment="Center"
+                   AutomationProperties.Name="Поиск по URL, методу, статусу" TextChanged="UrlSearchChanged" />
+          <local:IconGlyph Kind="Search" Width="14" Height="14" Margin="8,0,0,0" HorizontalAlignment="Left"
+                           Foreground="{DynamicResource Muted}" />
+          <StackPanel Orientation="Horizontal" Spacing="1" Margin="0,0,3,0" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Border Classes="searchKeyHint" VerticalAlignment="Center"><TextBlock x:Name="SearchShortcutHint" Text="Ctrl K" Classes="mono" FontSize="10" /></Border>
+            <Button x:Name="ClearUrlSearchButton" Classes="tool command inline" Click="ClearUrlSearch" IsVisible="False"
+                    ToolTip.Tip="Очистить поиск" AutomationProperties.Name="Очистить поиск">
+              <local:IconGlyph Kind="Close" Width="13" Height="13" />
+            </Button>
+            <Button x:Name="UrlHistoryButton" Classes="tool command inline" Click="OpenUrlHistory"
+                    ToolTip.Tip="История поиска" AutomationProperties.Name="История поиска">
+              <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        <ScrollViewer Grid.Column="2" x:Name="FilterTagStrip" IsVisible="False" Background="Transparent"
+                      VerticalContentAlignment="Center" AllowAutoHide="False"
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
+        </ScrollViewer>
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button x:Name="FilterButton" Classes="tool command filterCommand" Click="EditAdvancedFilters"
+                  ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <local:IconGlyph Kind="Filter" />
+              <TextBlock x:Name="FilterLabel" Text="Фильтры" VerticalAlignment="Center" />
+              <Border x:Name="FilterBadge" Classes="filterBadge" IsVisible="False">
+                <TextBlock x:Name="FilterBadgeCount" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
+              </Border>
+            </StackPanel>
+          </Button>
+          <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
+                  AutomationProperties.Name="Применить набор…" ToolTip.Tip="Применить набор…">
+            <StackPanel Orientation="Horizontal" Spacing="3">
+              <StackPanel x:Name="AppliedFilterSetLabelPanel" IsVisible="False" VerticalAlignment="Center">
+                <TextBlock x:Name="AppliedFilterSetLabel" MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
+                <TextBlock x:Name="AppliedFilterSetChanged" Text="изменён" IsVisible="False" Classes="muted" FontSize="10" />
+              </StackPanel>
+              <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="ClearFiltersButton" Classes="tool command" Click="ClearSimpleFilters" IsEnabled="False"
+                  AutomationProperties.Name="Сбросить условия" ToolTip.Tip="Сбросить условия">
+            <local:IconGlyph Kind="ClearFilter" />
+          </Button>
+          <Button x:Name="LayoutButton" Classes="tool command" Click="ToggleLayout">
+            <local:IconGlyph x:Name="LayoutIcon" Kind="LayoutRight" />
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="3" x:Name="JournalWorkspace" ColumnDefinitions="262,4,*">
+      <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Side}">
+        <Grid Margin="10,8,7,0" ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="HostHeading" Text="Хосты" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+                     Foreground="{DynamicResource SideInk}" />
+          <Button Grid.Column="1" x:Name="HostToggle" Classes="sourceAction" Click="ToggleSidebar"
+                  ToolTip.Tip="Свернуть панель хостов" AutomationProperties.Name="Свернуть панель хостов">
+            <local:IconGlyph x:Name="HostToggleIcon" Kind="Collapse" Foreground="{DynamicResource SideInk}" />
+          </Button>
+        </Grid>
+        <Grid Grid.Row="1" x:Name="HostSearchRegion" Classes="journalSearchBox" Margin="8,3,7,3">
+          <TextBox x:Name="HostSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Найти хост" Padding="27,0,5,0"
+                   AutomationProperties.Name="Поиск хостов" TextChanged="HostSearchChanged" />
+          <local:IconGlyph Kind="Search" Width="13" Height="13" Margin="8,0,0,0" HorizontalAlignment="Left"
+                           Foreground="{DynamicResource Muted}" />
+        </Grid>
+        <ScrollViewer Grid.Row="2" x:Name="SourcesScroll" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="7,0,7,5" Spacing="6">
+            <Button x:Name="AllHostsButton" HorizontalAlignment="Stretch" Classes="sourceAction" Click="ClearHosts" AutomationProperties.Name="Все хосты">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                <local:IconGlyph Kind="Hosts" Foreground="{DynamicResource SideInk}" />
+                <TextBlock Grid.Column="1" Text="Все хосты" Foreground="{DynamicResource SideInk}" />
+                <TextBlock Grid.Column="2" x:Name="AllHostsCount" Classes="mono muted" VerticalAlignment="Center" />
+              </Grid>
+            </Button>
+            <StackPanel x:Name="HostChoices" />
+            <Expander Header="Приложения" x:Name="Applications" Classes="sources" IsExpanded="True" HorizontalContentAlignment="Stretch"
+                      Foreground="{DynamicResource SideInk}">
+              <StackPanel x:Name="ApplicationChoices" />
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+      <GridSplitter Grid.Column="1" x:Name="SidebarSplitter" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                    Background="{DynamicResource Line}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+      <Grid Grid.Column="2" RowDefinitions="Auto,*">
+        <Border x:Name="ReproductionStepPanel" IsVisible="False" Background="{DynamicResource SurfaceAlt}"
+                BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,0,0,1" Padding="12,5">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="ReproductionStepTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="ReproductionStepScope" Classes="muted" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <WrapPanel Grid.Column="1" ItemSpacing="4" LineSpacing="4" VerticalAlignment="Center">
+              <Button x:Name="FinishReproductionStepButton" Classes="tool" Content="Завершить шаг"
+                      IsVisible="False" Click="FinishReproductionStep" />
+              <Button x:Name="CancelReproductionStepButton" Classes="tool" Content="Отменить шаг"
+                      IsVisible="False" Click="CancelReproductionStep" />
+              <Button x:Name="ExportReproductionStepButton" Classes="tool" Content="Экспорт шага в HAR"
+                      IsVisible="False" Click="ExportReproductionStep" />
+              <Button x:Name="CloseReproductionStepButton" Classes="tool" Content="Вернуться в журнал"
+                      IsVisible="False" Click="CloseReproductionStep" />
+            </WrapPanel>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="1" x:Name="Workspace">
+          <Grid x:Name="JournalRegion">
+            <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
+                      Margin="5,0"
+                      HorizontalScrollBarVisibility="Auto"
+                      SelectionChanged="JournalSelectionChanged" SelectionMode="Extended"
+                      CanUserResizeColumns="True" CanUserReorderColumns="True" CanUserSortColumns="True">
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Header="Время" SortMemberPath="Started" Width="112" MinWidth="98">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <StackPanel Orientation="Horizontal" Margin="6,0" ToolTip.Tip="{Binding Started, Converter={StaticResource JournalFormat}, ConverterParameter=Time}">
+                        <TextBlock Margin="0" Classes="mono" FontWeight="SemiBold"
+                                   Text="{Binding Started, Converter={StaticResource JournalFormat}, ConverterParameter=TimeSeconds}" />
+                        <TextBlock Margin="0" Classes="mono muted"
+                                   Text="{Binding Started, Converter={StaticResource JournalFormat}, ConverterParameter=TimeFraction}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Метод" SortMemberPath="Request.Method" Width="76" MinWidth="62">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <Border Classes="journalBadge" Background="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
+                        <TextBlock Text="{Binding Request.Method}" Margin="0" FontWeight="SemiBold"
+                                   Foreground="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+                      </Border>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Статус" SortMemberPath="Response.Status" Width="73" MinWidth="62">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <Border Classes="journalBadge journalStatus"
+                              Classes.socketOpen="{Binding Socket.ConnectionState, Converter={StaticResource JournalFormat}, ConverterParameter=SocketOpen, FallbackValue=False}"
+                              Classes.socketClosed="{Binding Socket.ConnectionState, Converter={StaticResource JournalFormat}, ConverterParameter=SocketClosed, FallbackValue=False}"
+                              Background="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBackground}">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="{Binding Response.Status}" Margin="0" FontSize="{DynamicResource SecondaryFontSize}"
+                                     Foreground="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBrush}" />
+                          <local:IconGlyph Classes="journalSocketState" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Хост" Binding="{ReflectionBinding Host}" Width="150" MinWidth="108" />
+                <DataGridTemplateColumn Header="Алиас" SortMemberPath="Alias" Width="175" MinWidth="102">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                        <Path Width="11" Height="11" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource Ink}"
+                              Data="M8,3 H16 M9,3 V10 L6,13 V15 H18 V13 L15,10 V3 M12,15 V22"
+                              VerticalAlignment="Center" IsVisible="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Pinned}"
+                              ToolTip.Tip="Запрос закреплён" />
+                        <TextBlock Grid.Column="1" Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Alias}"
+                                   Foreground="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=EndpointColor}"
+                                   ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Параметры запроса" Binding="{ReflectionBinding RequestParameters}" Width="*" MinWidth="110" />
+                <DataGridTemplateColumn Header="Инструменты" SortMemberPath="AppliedTools" Width="113" MinWidth="66">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <ItemsControl ItemsSource="{Binding AppliedTools, Converter={StaticResource JournalFormat}, ConverterParameter=Tools}"
+                                    ToolTip.Tip="{Binding AppliedTools}" Margin="6,0" VerticalAlignment="Center">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <local:IconGlyph Kind="{ReflectionBinding}" Width="13" Height="13"
+                                             Foreground="{DynamicResource Ink}" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="◷" SortMemberPath="DurationMs" Width="90" MinWidth="70">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <ContentControl Classes="durationBadge" Margin="5,0"
+                                      Background="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}"
+                                      Content="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}"
+                                      ToolTip.Tip="{Binding DurationMs, StringFormat='{}{0} мс'}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Размер ответа" SortMemberPath="ResponseBytes" Width="113" MinWidth="70">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding ResponseBytes, Converter={StaticResource JournalFormat}, ConverterParameter=Size}"
+                                 ToolTip.Tip="{Binding ResponseBytes, StringFormat='{}{0:N0} Б'}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="№" IsVisible="False" Binding="{ReflectionBinding Id}" Width="65" />
+                <DataGridTemplateColumn Header="URL" IsVisible="False" SortMemberPath="Request.Url" Width="250">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding Request.Url}" ToolTip.Tip="{Binding Request.Url}"
+                                 Foreground="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=EndpointColor}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Путь" IsVisible="False" SortMemberPath="Path" Width="160">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding Path}" Foreground="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=EndpointColor}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="TLS" IsVisible="False" Binding="{ReflectionBinding Encrypted, Mode=OneWay, Converter={StaticResource JournalFormat}, ConverterParameter=Tls}"
+                                    SortMemberPath="Encrypted" Width="66" />
+                <DataGridTextColumn Header="Приложение" IsVisible="False" Binding="{ReflectionBinding SourceName}" Width="140" />
+                <DataGridTextColumn Header="Примечание" IsVisible="False" Binding="{ReflectionBinding Note}" Width="160" />
+                <DataGridTextColumn Header="Комментарий" IsVisible="False" Binding="{ReflectionBinding Comment}" Width="150" />
+                <DataGridTemplateColumn Header="Размер запроса" IsVisible="False" SortMemberPath="RequestBytes" Width="118" MinWidth="70">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="core:Exchange">
+                      <TextBlock Text="{Binding RequestBytes, Converter={StaticResource JournalFormat}, ConverterParameter=Size}"
+                                 ToolTip.Tip="{Binding RequestBytes, StringFormat='{}{0:N0} Б'}" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+              </DataGrid.Columns>
+            </DataGrid>
+            <StackPanel x:Name="EmptyJournalState" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Margin="12" IsVisible="False">
+              <local:IconGlyph x:Name="EmptyJournalIcon" Kind="Wave" Width="40" Height="40" Foreground="{DynamicResource Muted}" />
+              <TextBlock x:Name="EmptyJournal" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+              <TextBlock x:Name="EmptyJournalHint" Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
+                         MaxWidth="450" MaxLines="5" TextTrimming="CharacterEllipsis" />
+              <WrapPanel ItemSpacing="6" LineSpacing="6" HorizontalAlignment="Center">
+                <Button x:Name="EmptyJournalAction" Classes="tool" Click="EmptyJournalCommand" />
+                <Button x:Name="ResetEmptyJournalSearch" Classes="tool" Content="Очистить поиск" Click="ClearUrlSearch" />
+                <Button x:Name="ResetEmptyJournalFilters" Classes="tool" Content="Сбросить условия"
+                        Click="ClearSimpleFilters" />
+                <Button x:Name="ResetEmptyJournalSources" Classes="tool" Content="Сбросить выбор источников"
+                        Click="ClearJournalSourceSelection" />
+              </WrapPanel>
+            </StackPanel>
+            <Border x:Name="JournalSelectionBar" Classes="journalSelectionBar" IsVisible="False"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,8,8,15">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock x:Name="JournalSelectionCount" Classes="mono" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
+                <Button Classes="tool" Content="Сравнить" Click="CompareSelection" />
+                <Button Classes="tool" Content="Удалить" Click="DeleteSelection" />
+                <Button Classes="tool" Content="Экспорт" Click="ExportSelection" />
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <GridSplitter x:Name="InspectorSplitter" Background="{DynamicResource Line}"
+                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+          <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
+            <Border Background="{DynamicResource SurfaceAlt}" Padding="8,4" BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,1">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="7">
+                <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Border Grid.Column="1" Classes="journalBadge" DataContext="{Binding #Journal.SelectedItem}"
+                        Background="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
+                  <TextBlock Text="{ReflectionBinding Request.Method}" FontSize="{DynamicResource SecondaryFontSize}"
+                             Foreground="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+                </Border>
+                <Border Grid.Column="2" CornerRadius="5" Background="{DynamicResource Surface}" Padding="5,2" VerticalAlignment="Center">
+                  <local:UrlPreview x:Name="ExchangeUrl" FontFamily="{DynamicResource CodeFont}" Foreground="{DynamicResource JournalText}" />
+                </Border>
+                <Button Grid.Column="3" x:Name="SelectedMapButton" Classes="inspectorAction" Click="EditSelectedMap" ToolTip.Tip="Подмена…" AutomationProperties.Name="Подмена…">
+                  <local:IconGlyph Kind="Map" Width="14" Height="14" />
+                </Button>
+                <ToggleButton Grid.Column="4" x:Name="ApiHintsToggle" Classes="tool" Padding="6,2"
+                              ToolTip.Tip="Подсказки API" AutomationProperties.Name="Подсказки API">
+                  <local:IconGlyph Kind="Info" Width="14" Height="14" />
+                </ToggleButton>
+                <Button Grid.Column="5" Classes="inspectorAction" Click="ClearJournalSelection"
+                        ToolTip.Tip="Закрыть детали" AutomationProperties.Name="Закрыть детали">
+                  <local:IconGlyph Kind="Close" Width="14" Height="14" />
+                </Button>
+              </Grid>
+            </Border>
+            <Grid Grid.Row="1" x:Name="PacketRegion">
+              <local:PacketInspector x:Name="RequestInspector" />
+              <GridSplitter x:Name="PacketSplitter" Background="{DynamicResource Line}"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+              <local:PacketInspector x:Name="ResponseInspector" />
+            </Grid>
+          </Grid>
+        </Grid>
+      </Grid>
+    </Grid>
+
+    <Grid Grid.Row="3" x:Name="ToolWorkspaces" IsVisible="False" />
+    <Border Grid.Row="4" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
+            BorderThickness="0,1,0,0" Padding="14,3" MinHeight="30">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Ellipse x:Name="CaptureLight" Width="8" Height="8" VerticalAlignment="Center" />
+          <TextBlock x:Name="CaptureState" VerticalAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}" />
+        </StackPanel>
+        <Button Grid.Column="1" x:Name="Listener" Background="Transparent" Padding="4,0" MinHeight="22"
+                VerticalAlignment="Center" VerticalContentAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}"
+                Click="CopyAddress" ToolTip.Tip="Скопировать адрес прокси" />
+        <TextBlock Grid.Column="2" x:Name="Feedback" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <StackPanel Grid.Column="3" x:Name="JournalStatistics" Orientation="Horizontal" Spacing="10">
+          <CheckBox x:Name="AutoScroll" Content="Автопрокрутка" FontSize="{DynamicResource SecondaryFontSize}" MinHeight="23" />
+          <TextBlock x:Name="CountLabel" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" />
+          <TextBlock x:Name="SizeLabel" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="4" x:Name="ToolIndicators" Orientation="Horizontal" Spacing="5" />
+      </Grid>
+    </Border>
+    <Border Grid.RowSpan="5" x:Name="FilterScrim" IsVisible="False" IsHitTestVisible="False" Background="#9905080E" />
+  </Grid>
+</Window>

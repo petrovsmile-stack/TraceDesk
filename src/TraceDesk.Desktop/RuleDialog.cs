@@ -487,13 +487,7 @@ internal static class RuleDialog
             {
                 if(table.SelectedItem is ScriptRule r)Mutate(cfg=>{var copy=cfg.Scripts.First(x=>x.Id==r.Id);var clone=JsonSerializer.Deserialize<ScriptRule>(JsonSerializer.Serialize(copy))!;clone.Id=Guid.NewGuid().ToString("N");clone.Name+=" (копия)";cfg.Scripts.Add(clone);});
             }));
-            var options=new WrapPanel{Margin=new Thickness(3,6,3,6)};
-            options.Children.Add(Ui.Button("Тестовые хосты…",()=>
-            {
-                var hosts=Ui.Ask(w,"Тестовые хосты · по одному имени на строку",string.Join(Environment.NewLine,engine.Read().ScriptHosts),true);
-                if(hosts!=null)Mutate(cfg=>cfg.ScriptHosts=hosts.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
-            }));
-            Ui.Dock(root,options,Dock.Top);table.AllowDrop=true;
+            table.AllowDrop=true;
             Point start=default; ScriptRule? dragged=null;
             table.PreviewMouseLeftButtonDown+=(_,e)=>{start=e.GetPosition(table);dragged=HitsFlag(e)?null:(ItemsControl.ContainerFromElement(table,e.OriginalSource as DependencyObject) as DataGridRow)?.Item as ScriptRule;};
             table.PreviewMouseMove+=(_,e)=>

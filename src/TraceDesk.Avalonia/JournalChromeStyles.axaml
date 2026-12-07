@@ -1,0 +1,410 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:TraceDesk.Avalonia">
+  <Styles.Resources>
+    <ControlTheme x:Key="JournalCellTheme" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}">
+            <Grid Name="PART_CellRoot" ColumnDefinitions="*,Auto">
+              <ContentPresenter Margin="{TemplateBinding Padding}" Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              <Rectangle Name="PART_RightGridLine" Grid.Column="1" Width="1" IsHitTestVisible="False"
+                         Fill="Transparent" />
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:current">
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="BorderBrush" Value="{DynamicResource JournalOutline}" />
+      </Style>
+    </ControlTheme>
+  </Styles.Resources>
+  <Style Selector="DataGrid.compactJournal">
+    <Setter Property="CellTheme" Value="{StaticResource JournalCellTheme}" />
+    <Setter Property="RowHeight" Value="{DynamicResource JournalRowHeight}" />
+    <Setter Property="ColumnHeaderHeight" Value="{DynamicResource JournalHeaderHeight}" />
+    <Setter Property="FontSize" Value="{DynamicResource GridFontSize}" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="GridLinesVisibility" Value="Horizontal" />
+    <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource JournalDivider}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridRow">
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridRow, DataGrid.compactJournal DataGridRow:nth-child(even)">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
+    <Setter Property="Fill" Value="{DynamicResource JournalHighlight}" />
+    <Setter Property="Stroke" Value="{DynamicResource JournalOutline}" />
+    <Setter Property="StrokeThickness" Value="1" />
+    <Setter Property="RadiusX" Value="6" />
+    <Setter Property="RadiusY" Value="6" />
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Margin" Value="0,1" />
+  </Style>
+  <Style Selector="Border.journalBadge">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Padding" Value="7,0" />
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal Border.journalBadge">
+    <Setter Property="Margin" Value="5,0" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal Border.journalStatus.socketOpen, DataGrid.compactJournal Border.journalStatus.socketClosed">
+    <Setter Property="Margin" Value="5,0,0,0" />
+    <Setter Property="Padding" Value="5,0,0,0" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketOpen">
+    <Setter Property="ToolTip.Tip" Value="WebSocket открыт" />
+    <Setter Property="AutomationProperties.ItemStatus" Value="WebSocket открыт" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketClosed">
+    <Setter Property="ToolTip.Tip" Value="WebSocket закрыт" />
+    <Setter Property="AutomationProperties.ItemStatus" Value="WebSocket закрыт" />
+  </Style>
+  <Style Selector="local|IconGlyph.journalSocketState">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Margin" Value="2,0,0,0" />
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketOpen local|IconGlyph.journalSocketState">
+    <Setter Property="IsVisible" Value="True" />
+    <Setter Property="Kind" Value="Connect" />
+    <Setter Property="Foreground" Value="{DynamicResource Live}" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketClosed local|IconGlyph.journalSocketState">
+    <Setter Property="IsVisible" Value="True" />
+    <Setter Property="Kind" Value="Unplug" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="ContentControl.durationBadge">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Panel>
+          <Border CornerRadius="12" Background="{TemplateBinding Background}" Opacity="0.14" />
+          <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0">
+            <Ellipse Width="6" Height="6" Fill="{TemplateBinding Background}" VerticalAlignment="Center" />
+            <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource Ink}"
+                       FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" Margin="0" />
+          </StackPanel>
+        </Panel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridCell">
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridColumnHeader">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="9,2" />
+    <Setter Property="Background" Value="{DynamicResource JournalHeaderSurface}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.tool.command">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="MinWidth" Value="29" />
+    <Setter Property="MinHeight" Value="30" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Padding" Value="6,3" />
+  </Style>
+  <Style Selector="Button.tool.command:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+  </Style>
+  <Style Selector="Button.tool.command.active">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Button.tool.command.inline">
+    <Setter Property="MinWidth" Value="23" />
+    <Setter Property="MinHeight" Value="23" />
+    <Setter Property="Padding" Value="3,0" />
+  </Style>
+  <Style Selector="Button.tool.command.captureMain">
+    <Setter Property="Padding" Value="8,3" />
+  </Style>
+  <Style Selector="Button.tool.command.captureOptions">
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="Padding" Value="4,3" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command.inline">
+    <Setter Property="Height" Value="25" />
+    <Setter Property="Padding" Value="3,0" />
+  </Style>
+  <Style Selector="Grid.journalToolbar">
+    <Setter Property="MinHeight" Value="51" />
+  </Style>
+  <Style Selector="ScrollViewer#FilterTagStrip /template/ ScrollBar#PART_HorizontalScrollBar:horizontal">
+    <Setter Property="Margin" Value="4,0,4,2" />
+    <Setter Property="Background" Value="Transparent" />
+    <Style Selector="^ /template/ Thumb">
+      <Setter Property="RenderTransform" Value="none" />
+      <Style Selector="^ /template/ Border">
+        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Background" Value="{DynamicResource InputLine}" />
+      </Style>
+      <Style Selector="^:pointerover /template/ Border, ^:pressed /template/ Border">
+        <Setter Property="Background" Value="{DynamicResource Muted}" />
+      </Style>
+    </Style>
+  </Style>
+  <Style Selector="TextBox.journalSearch">
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+  <Style Selector="Button.tool.command.filterCommand">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.tool.command.filterCommand.active">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Border.brandMark, Border.filterBadge">
+    <Setter Property="Background" Value="{DynamicResource FilterPrimary}" />
+  </Style>
+  <Style Selector="Border.brandMark">
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="4" />
+  </Style>
+  <Style Selector="Border.filterBadge">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="4,1" />
+    <Setter Property="MinWidth" Value="17" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.filterBadge TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="Border.searchKeyHint">
+    <Setter Property="Background" Value="{DynamicResource FilterInputSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="4,2" />
+  </Style>
+  <Style Selector="Border.searchKeyHint TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="Border.journalSelectionBar, Border.appliedFilter">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="8,5" />
+  </Style>
+  <Style Selector="Border.appliedFilter">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="6,0" />
+  </Style>
+  <Style Selector="Border.appliedFilter.active">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="StackPanel.filterTagActions">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.appliedFilter:pointerover StackPanel.filterTagActions,
+                   Border.appliedFilter.keyboardFocus StackPanel.filterTagActions">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
+  <Style Selector="Grid.journalSearchBox">
+    <Setter Property="Height" Value="29" />
+    <Setter Property="Margin" Value="0,3" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Grid.journalSearchBox">
+    <Setter Property="Height" Value="34" />
+  </Style>
+  <Style Selector="Grid.journalSearchBox TextBox.journalSearch">
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="Button.captionAction">
+    <Setter Property="Width" Value="44" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="Button.captionAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Button.captionAction.captionClose:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#C42B36" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button.tool.filterTag">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="3,0" />
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="MinWidth" Value="22" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="Button.tool.filterTag:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.tool.filterTag:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Button.sourceAction">
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="MinHeight" Value="27" />
+    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="Button.sourceAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SideHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+  </Style>
+  <Style Selector="Button.sourceAction.active">
+    <Setter Property="Background" Value="{DynamicResource SideActive}" />
+  </Style>
+  <Style Selector="Button#AllHostsButton">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="TextBlock.sourceGroup">
+    <Setter Property="Foreground" Value="{DynamicResource SideMuted}" />
+    <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
+    <Setter Property="Margin" Value="5,6,0,3" />
+  </Style>
+  <Style Selector="Expander.sources">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid RowDefinitions="Auto,*">
+          <ToggleButton Classes="sourceSection"
+                        IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                        AutomationProperties.Name="{TemplateBinding Header}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <local:IconGlyph Kind="ChevronDown" Width="12" Height="12" Foreground="{DynamicResource SideInk}" />
+              <ContentPresenter Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                Foreground="{DynamicResource SideInk}" VerticalContentAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
+          <ContentPresenter Grid.Row="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            IsVisible="{TemplateBinding IsExpanded}" HorizontalContentAlignment="Stretch" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ToggleButton.sourceSection">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="4,2" />
+    <Setter Property="MinHeight" Value="27" />
+  </Style>
+  <Style Selector="ToggleButton.sourceSection /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+  </Style>
+  <Style Selector="ToggleButton.sourceSection:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SideHover}" />
+  </Style>
+  <Style Selector="ToggleButton.sourceSection:not(:checked) local|IconGlyph">
+    <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice">
+    <Setter Property="Foreground" Value="{DynamicResource SideInk}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="MinHeight" Value="27" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="SourceBackground" Background="Transparent" CornerRadius="4"
+                BorderThickness="1" BorderBrush="Transparent" Padding="5,2">
+          <Grid ColumnDefinitions="14,*" ColumnSpacing="7">
+            <Border BorderBrush="{DynamicResource SideLine}" BorderThickness="1" CornerRadius="3"
+                    Width="14" Height="14" VerticalAlignment="Center">
+              <local:IconGlyph x:Name="SourceCheck" Kind="Check" Width="11" Height="11" IsVisible="False"
+                               Foreground="{DynamicResource SideInk}" />
+            </Border>
+            <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:pointerover /template/ Border#SourceBackground">
+    <Setter Property="Background" Value="{DynamicResource SideHover}" />
+  </Style>
+  <Style Selector="CheckBox.hostChoice TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SideMuted}" />
+  </Style>
+  <Style Selector="CheckBox.hostChoice">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="SourceBackground" Background="Transparent" CornerRadius="7"
+                BorderThickness="1" BorderBrush="Transparent">
+          <Grid ColumnDefinitions="6,*" ColumnSpacing="7" Margin="9,0,5,0">
+            <Border x:Name="HostIndicator" Width="6" Height="6" CornerRadius="2"
+                    VerticalAlignment="Center" Background="{DynamicResource SideMuted}" />
+            <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox.hostChoice Border.hostCount">
+    <Setter Property="BorderBrush" Value="{DynamicResource SideLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="4,0" />
+  </Style>
+  <Style Selector="CheckBox.hostChoice:checked TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="CheckBox.hostChoice:checked /template/ Border#HostIndicator">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:checked /template/ Border#SourceBackground">
+    <Setter Property="Background" Value="{DynamicResource SideActive}" />
+  </Style>
+  <Style Selector="CheckBox.hostChoice:checked /template/ Border#SourceBackground">
+    <Setter Property="Background" Value="{DynamicResource HostSelection}" />
+  </Style>
+  <Style Selector="CheckBox.sourceChoice:checked /template/ local|IconGlyph#SourceCheck">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+</Styles>

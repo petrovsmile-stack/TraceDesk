@@ -1,0 +1,2568 @@
+using System.Diagnostics;
+using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Data;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using TraceDesk.Avalonia;
+using TraceDesk.Core;
+
+if (args is ["--inspect-proxyman", var profileDirectory])
+{
+    var profile = ProxymanProfile.Read(profileDirectory);
+    Console.WriteLine($"Breakpoints={profile.Breakpoints.Count} Scripts={profile.Scripts.Count} Maps={profile.Maps.Count} " +
+        $"Pinned={profile.Pinned.Count} Include={profile.Included.Count} Exclude={profile.Excluded.Count} " +
+        $"HTTPS={profile.Https.Count} Port={profile.Port} Warnings={profile.Warnings.Count}");
+    foreach (var group in profile.Warnings.GroupBy(w => (w.Result, w.Category)))
+        Console.WriteLine($"{group.Key.Result} {group.Key.Category}: {group.Count()}");
+    return;
+}
+
+DiagnosticsChecks.Run();
+if (args is ["--verify-diagnostics"]) return;
+
+if (args.Length == 0 || args is ["--verify-updates"]) await ReleaseUpdateChecks.RunAsync();
+
+AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+    .SetupWithoutStarting();
+AvaloniaSynchronizationContext.InstallIfNeeded();
+
+var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
+File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
+var proxy = SystemProxyConnection.Create(directory.FullName);
+var owner = new MainWindow(directory.FullName, proxy);
+owner.Show();
+try
+{
+    if (args.Length == 0 || args is ["--verify-updates"]) ReleaseUpdateChecks.CheckStartup(owner, Wait);
+    if (args is ["--verify-updates"]) return;
+
+    if (args is ["--verify-api-catalog"])
+    {
+        ApiCatalogChecks.Run(owner, directory.FullName);
+        return;
+    }
+    if (args is ["--verify-journal-autoscroll"])
+    {
+        CheckJournalAutoScrollSelection(owner);
+        return;
+    }
+    if (args is ["--verify-reproduction-steps"])
+    {
+        CheckReproductionSteps(owner);
+        return;
+    }
+    if (args is ["--verify-inspector"])
+    {
+        CheckInspectorTabs(owner);
+        CheckJournalInspector(owner);
+        CheckRawInspectors(owner);
+        CheckJournalWebSocketIndicator(owner);
+        return;
+    }
+    if (args is ["--verify-hosts"])
+    {
+        CheckHostUpdates(owner);
+        CheckImportedFileSources(owner);
+        return;
+    }
+    if (args is ["--verify-journal-toolbar"])
+    {
+        CheckCaptureIcons(owner);
+        CheckJournalFilterAppearance(owner);
+        CheckJournalFilterEditor(owner);
+        return;
+    }
+    if (args is ["--verify-caption-menu"])
+    {
+        CheckThemeMenu(owner);
+        CheckNativeCaptionMenu(owner);
+        return;
+    }
+    if (args is ["--verify-selection-actions"])
+    {
+        CheckJournalSelectionActions(owner);
+        return;
+    }
+    if (args is ["--verify-journal-cleanup"])
+    {
+        JournalCleanupChecks.Run(owner, Field<TraceSession>(owner, "session"), Wait);
+        return;
+    }
+
+    CheckRuleEditors(owner);
+    Call(owner, "ShowAbout", null, new RoutedEventArgs());
+    var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
+    var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+        .InformationalVersion.Split('+', 2)[0];
+    Check(about.GetVisualDescendants().OfType<SelectableTextBlock>().Any(label => label.Text == $"Версия {version}"),
+        "About shows the application release version");
+    about.Close();
+
+    Call(owner, "OpenTour", null, new RoutedEventArgs());
+    var tour = owner.OwnedWindows.Single(w => w.Title == "Знакомство с TraceDesk");
+    if (!OperatingSystem.IsMacOS())
+        Check(owner.Icon != null && ReferenceEquals(tour.Icon, owner.Icon), "tour uses the TraceDesk window icon");
+    Check(tour.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+        t.Text?.Contains("127.0.0.1:18123") == true && t.Text.Contains("Порт прослушивания")),
+        "guide shows the configured port and where to change it");
+    tour.Close();
+    var capture = owner.FindControl<Button>("CaptureButton")!;
+    capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var modes = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(capture)!;
+    var modesOffered = modes.Items.OfType<MenuItem>().Select(AutomationProperties.GetName).ToArray();
+    Check(modes.IsOpen && owner.FindControl<TextBlock>("CaptureLabel")!.Text == "Начать захват"
+        && !Field<TraceSession>(owner, "session").Running && modesOffered.Contains("Начать ручной захват")
+        && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}")),
+        "start capture opens the applicable modes without starting the listener");
+    if (modes.Items.OfType<MenuItem>().Last().Header is StackPanel descriptions)
+    {
+        var detail = (TextBlock)descriptions.Children[1];
+        Wait(() => detail.Bounds.Width > 0);
+        Check(detail.TextLayout.TextLines.Count > 1 && detail.Bounds.Height + 1 >= detail.TextLayout.Height,
+            "capture mode explains the full action across multiple lines");
+    }
+    modes.Hide();
+    CheckCertificatePrompt(owner);
+    CheckPhoneCertificateUi(owner);
+    var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var timingTab = responseInspector.FindControl<TabItem>("TimingTab")!;
+    Check(timingTab.IsVisible && !owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<TabItem>("TimingTab")!.IsVisible,
+        "timings tab belongs to the response inspector");
+    Check(Field<TraceSession>(owner, "session").Timings == TimingMode.Basic, "existing preferences default to basic timings");
+    responseInspector.FindControl<TabControl>("Tabs")!.SelectedItem = timingTab;
+    responseInspector.Show(new Exchange { Request = new() { Url = "http://localhost/" }, Response = new(),
+        Timings = new([new(TimingStage.Headers, 1600)], true, new(null, null, null, true)) });
+    Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.OfType<TextBlock>()
+        .Any(t => t.Text?.Contains("использовано открытое") == true), "warm connection is identified");
+    responseInspector.Show(null);
+    Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.Count == 0, "selection clears timings");
+    foreach (var mode in new[] { TimingMode.Diagnostic, TimingMode.Off, TimingMode.Basic })
+    {
+        Call(owner, "EditGeneralSettings", null, new RoutedEventArgs());
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
+        var choices = dialog.GetVisualDescendants().OfType<ComboBox>();
+        var network = choices.Single(box => box.Name == "NetworkProxyAddress");
+        Check(Equals(network.SelectedItem, "Только этот компьютер"), "existing preferences keep capture on loopback");
+        choices.Single(box => box.Name == "CaptureTimingMode").SelectedIndex = (int)mode;
+        dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => Field<TraceSession>(owner, "session").Timings == mode);
+        using var preferences = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "window.json")));
+        Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
+    }
+    CheckAppearanceMenu(owner);
+    CheckThemeMenu(owner);
+    CheckNativeCaptionMenu(owner);
+    CheckShortcutRecording(owner);
+    CheckHostUpdates(owner);
+    CheckImportedFileSources(owner);
+    var statusLabel = owner.FindControl<TextBlock>("CaptureState")!;
+    var address = owner.FindControl<Button>("Listener")!.GetVisualDescendants().OfType<TextBlock>().Single();
+    var indicator = owner.FindControl<Avalonia.Controls.Shapes.Ellipse>("CaptureLight")!;
+    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value.Y;
+    var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
+    var toolbarActions = toolbar.GetVisualDescendants().OfType<Control>()
+        .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel")).ToArray();
+    Check(toolbar.Bounds.Height == 51 && toolbarActions.Length > 6 && toolbarActions.All(c =>
+        c.Bounds.Height > 0 && c.Bounds.Height <= 34 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
+        "the full-width journal toolbar centers the search field and actions");
+    var hostField = owner.FindControl<TextBox>("HostSearch")!;
+    var urlField = owner.FindControl<TextBox>("UrlSearch")!;
+    var header = (Grid)owner.FindControl<TextBlock>("HostHeading")!.Parent!;
+    var sources = owner.FindControl<ScrollViewer>("SourcesScroll")!;
+    double Top(Control control) => control.TranslatePoint(default, owner)!.Value.Y;
+    Check(hostField.Bounds.Height == 29 && urlField.Bounds.Height == 34 &&
+        Math.Abs(CenterY(urlField) - CenterY(toolbar)) <= 1 &&
+        Top(hostField) - (Top(header) + header.Bounds.Height) == 3 &&
+        Top(sources) - (Top(hostField) + hostField.Bounds.Height) == 3,
+        "host and URL search fields keep their heights and vertical spacing");
+    using (var frame = owner.CaptureRenderedFrame()!)
+    using (var encoded = new MemoryStream())
+    {
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+        var origin = urlField.TranslatePoint(default, owner)!.Value;
+        int x = (int)(origin.X + urlField.Bounds.Width / 2);
+        int first = (int)origin.Y, after = first + (int)urlField.Bounds.Height;
+        var surface = ((Avalonia.Media.ISolidColorBrush)Application.Current!.Resources["Surface"]!).Color;
+        var background = new SkiaSharp.SKColor(surface.R, surface.G, surface.B, surface.A);
+        Check(Enumerable.Range(0, 8).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
+            bitmap.GetPixel(x, after + i) == background),
+            "URL search has eight or more painted background pixels on both sides");
+    }
+    Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
+        && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
+        "capture indicator, status and proxy address align on the same line");
+    CheckRawInspectors(owner);
+    CheckJournalInspector(owner);
+    CheckInspectorTabs(owner);
+    CheckDurationEditor(owner);
+    CheckJournalSelectionActions(owner);
+    CheckComparison(owner);
+    CheckEvictedPair(owner);
+    CheckSearchIndex();
+    CheckJournalFilterAppearance(owner);
+    CheckJournalFilterEditor(owner);
+    CheckProxymanImport(owner, directory.FullName);
+    CheckJournalAutoScrollSelection(owner);
+    CheckJournalWebSocketIndicator(owner);
+}
+finally
+{
+    owner.Close();
+    Wait(() => !owner.IsVisible);
+    directory.Delete(true);
+}
+
+static void CheckJournalFilterAppearance(MainWindow owner)
+{
+    Call(owner, "EditAdvancedFilters", null, new RoutedEventArgs());
+    var dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала");
+    var app = (App)Application.Current!;
+    try
+    {
+        Wait(() => dialog.GetVisualDescendants().OfType<CheckBox>().Any());
+        var method = dialog.GetVisualDescendants().OfType<ComboBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Метод запроса");
+        var status = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+            .Single(chip => AutomationProperties.GetName(chip) == "5xx");
+        var condition = dialog.GetVisualDescendants().OfType<CheckBox>()
+            .Single(box => AutomationProperties.GetName(box) == "Учитывать условие");
+        Point Position(Control control) => control.TranslatePoint(default, dialog)!.Value;
+        IconGlyph Tick() => condition.GetVisualDescendants().OfType<IconGlyph>().Single(icon => icon.Name == "Tick");
+
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor", "Signal", "Midnight" })
+        {
+            app.ApplyTheme(theme);
+            Wait(() => Equals(Tick().Foreground, app.Resources["OnAccent"]));
+            Check(condition.IsChecked == true && Tick().IsEffectivelyVisible, $"checked filter condition keeps its mark in {theme}");
+
+            using var frame = dialog.CaptureRenderedFrame()!;
+            using var encoded = new MemoryStream();
+            frame.Save(encoded);
+            encoded.Position = 0;
+            using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+            var origin = Position(Tick());
+            var accent = ((ISolidColorBrush)app.Resources["Accent"]!).Color;
+            var pixels = (from x in Enumerable.Range(1, 9)
+                          from y in Enumerable.Range(1, 9)
+                          select bitmap.GetPixel((int)origin.X + x, (int)origin.Y + y)).ToArray();
+            int fill = pixels.Count(pixel => pixel.Red == accent.R && pixel.Green == accent.G && pixel.Blue == accent.B);
+            Check(fill > pixels.Length / 2 && pixels.Count(pixel => Math.Abs(pixel.Red - accent.R) + Math.Abs(pixel.Green - accent.G) +
+                Math.Abs(pixel.Blue - accent.B) > 60) >= 3, $"checked filter condition paints a contrasting mark in {theme}");
+        }
+
+        app.ApplyTheme("Harbor");
+        condition.IsChecked = false;
+        Wait(() => !Tick().IsEffectivelyVisible);
+        Check(Tick().IsVisible == false, "unchecking a filter condition hides its mark in Harbor");
+        condition.IsChecked = true;
+        Wait(() => Tick().IsEffectivelyVisible);
+        Check(Tick().IsVisible, "checking the condition again restores its mark in Harbor");
+        condition.IsThreeState = true;
+        condition.IsChecked = null;
+        var mixed = condition.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "Mixed");
+        Check(mixed.IsEffectivelyVisible && !Tick().IsEffectivelyVisible, "a mixed checkbox shows the dash instead of the checkmark");
+
+        app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+        dialog.Width = dialog.MinWidth;
+        dialog.Height = dialog.MinHeight;
+        Wait(() => dialog.ClientSize.Width == dialog.MinWidth && method.FontSize == 20 &&
+            Position(status).Y > Position(method).Y + method.Bounds.Height);
+        var selected = method.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "Все методы");
+        var glyph = method.GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Name == "DropDownGlyph");
+        var measurement = new FormattedText(selected.Text!, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(selected.FontFamily, selected.FontStyle, selected.FontWeight, selected.FontStretch), selected.FontSize, selected.Foreground);
+        Check(Position(selected).X + measurement.Width <= Position(glyph).X &&
+            Position(status).X + status.Bounds.Width <= dialog.ClientSize.Width - 16,
+            "at minimum width and font 20 the method is readable and the status chips wrap inside the dialog");
+        Check(Math.Abs(status.Bounds.Height - method.Bounds.Height) <= 1,
+            $"wrapped status chips still match the request method height at font 20 ({status.Bounds.Height} and {method.Bounds.Height})");
+    }
+    finally
+    {
+        dialog.Close(false);
+        app.ApplyAppearance(new());
+        app.ApplyTheme("Paper");
+    }
+}
+
+static void CheckCaptureIcons(MainWindow owner)
+{
+    var app = (App)Application.Current!;
+    app.ApplyTheme("Signal");
+    var session = Field<TraceSession>(owner, "session");
+    var play = owner.FindControl<IconGlyph>("CaptureIcon")!;
+    var stop = owner.FindControl<Border>("CaptureStopIcon")!;
+    var resources = app.Resources;
+    Wait(() => play.Bounds.Width > 0 && play.IsEffectivelyVisible);
+    Check(play.Kind == "Play" && play.Foreground is ISolidColorBrush startBrush &&
+        startBrush.Color == ((ISolidColorBrush)resources["Live"]!).Color && !stop.IsEffectivelyVisible,
+        "capture start uses a green play icon");
+    session.Start(0);
+    try
+    {
+        Call(owner, "UpdateCaptureStatus");
+        Check(stop.IsEffectivelyVisible && !play.IsEffectivelyVisible && stop.Width == stop.Height &&
+            stop.CornerRadius.TopLeft > 0 && stop.Background is ISolidColorBrush stopBrush &&
+            stopBrush.Color == ((ISolidColorBrush)resources["Error"]!).Color,
+            "capture stop uses a red rounded square");
+    }
+    finally
+    {
+        var stopping = session.StopAsync();
+        Wait(() => stopping.IsCompleted);
+        stopping.GetAwaiter().GetResult();
+        Call(owner, "UpdateCaptureStatus");
+    }
+}
+
+static void CheckJournalFilterEditor(MainWindow owner)
+{
+    var scrim = owner.FindControl<Border>("FilterScrim")!;
+    Window Open()
+    {
+        const string title = "Фильтры журнала";
+        Wait(() => !scrim.IsVisible);
+        Call(owner, "EditAdvancedFilters", null, new RoutedEventArgs());
+        var dialog = owner.OwnedWindows.Single(w => w.Title == title && w.IsVisible);
+        Wait(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(b => AutomationProperties.GetName(b) == "Значение условия"));
+        return dialog;
+    }
+    static void Press(Window window, string label)
+    {
+        Button? button = null;
+        Wait(() => (button = window.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b => Equals(b.Content, label) || AutomationProperties.GetName(b) == label))?.IsEffectivelyVisible == true);
+        button!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    static TextBox[] Values(Window w) => w.GetVisualDescendants().OfType<TextBox>().Where(b => AutomationProperties.GetName(b) == "Значение условия").ToArray();
+    static bool HasText(Window w, string text) => w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains(text) == true);
+    static Avalonia.Controls.Primitives.ToggleButton Chip(Window w, string label) =>
+        w.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => AutomationProperties.GetName(b) == label);
+    var session = Field<TraceSession>(owner, "session");
+    var samples = new[] { ("https", "alpha", 404), ("https", "beta", 503), ("https", "alpha", 200),
+        ("http", "beta", 400), ("ws", "alpha", 403), ("wss", "beta", 502) };
+    session.Import(samples.Select(s => new JournalImport.Entry(new Packet { Method = "POST", Url = $"{s.Item1}://filter-preview.test/{s.Item2}" },
+        new Packet { Status = s.Item3 }, DateTimeOffset.Now, 1)).ToArray());
+    Call(owner, "RefreshJournal");
+    var dialog = Open();
+    var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса");
+    var quickChips = new[] { "HTTP", "HTTPS", "WS", "1xx", "2xx", "3xx", "4xx", "5xx" }.Select(label => Chip(dialog, label)).ToArray();
+    Wait(() => method.Bounds.Height > 0 && quickChips.All(chip => chip.Bounds.Height > 0));
+    Check(!method.FindAncestorOfType<WrapPanel>()!.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+        label.IsEffectivelyVisible && label.Text is "Метод запроса" or "Протокол" or "Статус ответа"),
+        "quick filters have no visible captions above their controls");
+    Check(quickChips.All(chip => chip.Bounds.Height == method.Bounds.Height &&
+        chip.TranslatePoint(default, dialog)!.Value.Y == method.TranslatePoint(default, dialog)!.Value.Y),
+        "protocol and status chips align with the request method");
+
+    var labels = Chip(dialog, "Метки условий");
+    var conditionLabel = dialog.GetVisualDescendants().OfType<TextBox>()
+        .Single(b => AutomationProperties.GetName(b) == "Метка условия в журнале");
+    Check(!conditionLabel.IsEffectivelyVisible, "condition labels start hidden");
+    labels.IsChecked = true;
+    Check(conditionLabel.IsEffectivelyVisible && HasText(dialog, "Метки вкл"), "the eye shows the optional label column");
+    labels.IsChecked = false;
+    Check(!conditionLabel.IsEffectivelyVisible && HasText(dialog, "Метки выкл"), "the eye hides the optional label column");
+
+    Values(dialog).Single().Text = "/alpha";
+    Press(dialog, "Добавить условие");
+    Values(dialog)[1].Text = "/beta";
+    var titleEditor = dialog.GetVisualDescendants().OfType<TextBox>()
+        .Single(b => AutomationProperties.GetName(b) == "Название группы");
+    Check(!titleEditor.IsEffectivelyVisible, "the group name is plain text outside editing");
+    Press(dialog, "Изменить название группы");
+    Wait(() => titleEditor.IsEffectivelyVisible && titleEditor.IsFocused);
+    titleEditor.Text = "Заявки";
+    dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    dialog.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    Check(!titleEditor.IsEffectivelyVisible && HasText(dialog, "Заявки") && dialog.IsVisible,
+        "Enter saves the group name inline without applying the filter");
+    Press(dialog, "Изменить название группы");
+    titleEditor.Text = "Отменённое имя";
+    dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    dialog.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Check(!titleEditor.IsEffectivelyVisible && HasText(dialog, "Заявки") && dialog.IsVisible,
+        "Escape cancels editing the group name without closing the filter editor");
+    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса").SelectedItem = "POST";
+    Press(dialog, "Добавить группу условий");
+    Values(dialog)[2].Text = "filter-preview.test";
+    Wait(() => HasText(dialog, "POST И (URL содержит «/alpha» ИЛИ URL содержит «/beta») И URL содержит «filter-preview.test»"));
+    Chip(dialog, "4xx").IsChecked = true;
+    Chip(dialog, "5xx").IsChecked = true;
+    Chip(dialog, "WS").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 2 из"));
+    var prospectiveCount = dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("filterResult"));
+    Check(prospectiveCount.Text == $"Будет показано 2 из {session.Snapshot().Length:N0}" &&
+        prospectiveCount.Parent is Grid footer && footer.Children.OfType<Button>().Any(b => Equals(b.Content, "Применить к журналу")),
+        "the live preview has one count beside the apply action");
+    Chip(dialog, "HTTPS").IsChecked = true;
+    Press(dialog, "Пересчитать");
+    Wait(() => HasText(dialog, "Будет показано 4 из"));
+    Chip(dialog, "WS").IsChecked = false;
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    int before = journal.ItemsSource.Cast<Exchange>().Count();
+    Press(dialog, "Пересчитать");
+    Wait(() => HasText(dialog, "Будет показано 2 из"));
+    Check(before > 2 && before == journal.ItemsSource.Cast<Exchange>().Count(), "filter preview uses draft groups without changing the journal");
+    var expander = dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true);
+    expander.IsExpanded = true;
+    var app = (App)Application.Current!;
+    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        var header = expander.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First();
+        Wait(() => Equals(header.Background, app.Resources["SurfaceAlt"]) &&
+            expander.GetVisualDescendants().OfType<Border>().Any(b => b.TemplatedParent == expander && Equals(b.Background, app.Resources["Surface"])));
+        Check(Equals(header.Foreground, app.Resources["Ink"]), $"saved filter presets use the active palette ({theme})");
+    }
+    Press(dialog, "Сохранить как новый набор…");
+    var naming = dialog.OwnedWindows.Single();
+    Wait(() => naming.GetVisualDescendants().OfType<TextBox>().Any());
+    naming.GetVisualDescendants().OfType<TextBox>().Single().Text = "API";
+    Press(naming, "Сохранить");
+    Wait(() => !naming.IsVisible && HasText(dialog, "Набор «API» сохранён"));
+    Check(owner.OwnedWindows.Single(w => w.Title == dialog.Title && w.IsVisible) == dialog,
+        "saving a filter preset leaves a single filter editor open");
+    Press(dialog, "Отмена");
+    dialog = Open();
+    Check(Values(dialog).Single().Text is null or "", "cancel discards filter edits");
+    dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true).IsExpanded = true;
+    Wait(() => dialog.GetVisualDescendants().OfType<ComboBox>().Any(b => AutomationProperties.GetName(b) == "Сохранённый набор" && b.IsEffectivelyVisible));
+    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Сохранённый набор").SelectedItem = "API";
+    Check(Values(dialog).Single().Text is null or "", "selecting a preset waits for the draft load command");
+    Press(dialog, "Загрузить в черновик");
+    Check(journal.ItemsSource.Cast<Exchange>().Count() == before, "loading the preset into the draft leaves the journal unchanged");
+    Check(HasText(dialog, "Заявки"), "the preset restores the group name as a heading");
+    Check(Chip(dialog, "HTTPS").IsChecked == true && Chip(dialog, "4xx").IsChecked == true && Chip(dialog, "5xx").IsChecked == true &&
+        Chip(dialog, "WS").IsChecked == false, "quick filter chips survive saving and loading a preset");
+    var update = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Обновить набор"));
+    Check(!update.IsEnabled, "unchanged filter preset cannot be updated");
+    Chip(dialog, "5xx").IsChecked = false;
+    Check(update.IsEnabled, "changing filter conditions enables the preset update");
+    Chip(dialog, "5xx").IsChecked = true;
+    Check(!update.IsEnabled, "restoring filter conditions disables the preset update");
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
+    Check(journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Url.StartsWith("https://filter-preview.test/") && e.Response.Status is 404 or 503),
+        "saved filter applies the same rows as the preview");
+    var strip = owner.FindControl<ScrollViewer>("FilterTagStrip")!;
+    var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
+    var searchBox = owner.FindControl<TextBox>("UrlSearch")!;
+    var filterButton = owner.FindControl<Button>("FilterButton")!;
+    Point Position(Control control) => control.TranslatePoint(default, toolbar)!.Value;
+    Avalonia.Controls.Primitives.ScrollBar ScrollBar() => strip.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
+        .Single(bar => bar.Name == "PART_HorizontalScrollBar");
+    Avalonia.Controls.Primitives.Thumb? ScrollThumb() => ScrollBar().GetVisualDescendants()
+        .OfType<Avalonia.Controls.Primitives.Thumb>().SingleOrDefault();
+    Border? ScrollThumbFill() => ScrollThumb()?.GetVisualDescendants().OfType<Border>().SingleOrDefault();
+    Wait(() => strip.Bounds.Width > 0 && strip.IsEffectivelyVisible);
+    Check(Position(strip).X >= Position(searchBox).X + searchBox.Bounds.Width &&
+        Position(strip).X + strip.Bounds.Width <= Position(filterButton).X,
+        "applied filters sit between search and the filter button on the toolbar");
+    double width = owner.Width;
+    owner.Width = Math.Max(width, 1800);
+    Wait(() => owner.ClientSize.Width >= 1799);
+    owner.UpdateLayout();
+    Check(strip.Extent.Width <= strip.Viewport.Width && !ScrollBar().IsEffectivelyVisible,
+        $"the filter scrollbar is hidden when all chips fit (extent {strip.Extent.Width}, viewport {strip.Viewport.Width})");
+    Button FilterAction(string label)
+    {
+        Button? button = null;
+        Wait(() => (button = strip.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b => AutomationProperties.GetName(b)?.StartsWith(label + " · ", StringComparison.Ordinal) == true))?.IsEffectivelyVisible == true);
+        return button!;
+    }
+    var customEye = FilterAction("Приостановить условие «/alpha»");
+    Check(AutomationProperties.GetName(customEye)!.EndsWith("Группа 1 «Заявки»: URL содержит «/alpha»", StringComparison.Ordinal) &&
+        ToolTip.GetTip(customEye)?.ToString()?.Contains("Группа 1 «Заявки»: URL", StringComparison.Ordinal) == true,
+        "filter chip actions identify the group and field in accessibility and tooltips");
+    var actions = (StackPanel)customEye.Parent!;
+    var chipLayout = (Grid)actions.Parent!;
+    var caption = (TextBlock)chipLayout.Children[0];
+    var chip = (Border)chipLayout.Parent!;
+    chip.BringIntoView();
+    owner.UpdateLayout();
+    var outside = searchBox.TranslatePoint(new Rect(searchBox.Bounds.Size).Center, owner)!.Value;
+    owner.MouseMove(outside);
+    Wait(() => actions.Opacity == 0);
+    var idleWidth = chip.Bounds.Width;
+    Check(caption.Text == "/alpha" && !actions.IsHitTestVisible && caption.Bounds.Right > actions.Bounds.Left,
+        "hidden filter actions overlap the label instead of reserving a separate column");
+    var chipPoint = chip.TranslatePoint(new Point(3, chip.Bounds.Height / 2), owner)!.Value;
+    owner.MouseMove(chipPoint);
+    Wait(() => actions.Opacity == 1 && actions.IsHitTestVisible);
+    Check(chip.Bounds.Width == idleWidth && customEye.Content is IconGlyph { Kind: "Eye" } &&
+        actions.Children.OfType<Button>().Last().Content is IconGlyph { Kind: "Close" },
+        "hover reveals both icons without changing the filter chip width");
+    owner.MouseMove(outside);
+    Wait(() => actions.Opacity == 0);
+    Check(customEye.Focus(NavigationMethod.Tab) && actions.Opacity == 1,
+        "keyboard focus reveals the filter actions without a mouse hover");
+    var eyePoint = customEye.TranslatePoint(new Rect(customEye.Bounds.Size).Center, owner)!.Value;
+    owner.MouseMove(eyePoint);
+    Wait(() => customEye.IsPointerOver);
+    owner.MouseDown(eyePoint, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(eyePoint, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Select(entry => entry.Response.Status).SequenceEqual([503]));
+    var pausedEye = FilterAction("Возобновить «/alpha»");
+    Check(pausedEye.Content is IconGlyph { Kind: "EyeOff" } && pausedEye.IsFocused && !pausedEye.Classes.Contains(":focus-visible"),
+        "clicking the filter eye keeps the paused filter without showing a focus ring");
+    owner.MouseMove(outside);
+    Wait(() => ((StackPanel)pausedEye.Parent!).Opacity == 0);
+    var pausedCaption = (TextBlock)((Grid)pausedEye.Parent!.Parent!).Children[0];
+    var pausedChip = pausedEye.FindAncestorOfType<Border>()!;
+    var originalTheme = app.CurrentThemeKey;
+    foreach (string theme in new[] { "Signal", "Paper" })
+    {
+        app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        using var frame = owner.CaptureRenderedFrame()!;
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var image = SkiaSharp.SKBitmap.Decode(encoded);
+        var topLeft = pausedCaption.TranslatePoint(default, owner)!.Value;
+        var background = ((ISolidColorBrush)pausedChip.Background!).Color;
+        int left = (int)Math.Ceiling(topLeft.X + 1);
+        int right = (int)Math.Floor(topLeft.X + pausedCaption.Bounds.Width - 1);
+        int middle = (int)(topLeft.Y + pausedCaption.Bounds.Height / 2);
+        bool IsStrikeRow(int y)
+        {
+            for (int x = left; x < right; x++)
+            {
+                var pixel = image.GetPixel(x, y);
+                if (Contrast(Color.FromRgb(pixel.Red, pixel.Green, pixel.Blue), background) < 2.5)
+                    return false;
+            }
+            return right - left > 12;
+        }
+        Check(Enumerable.Range(middle - 3, 5).Any(y => IsStrikeRow(y) && IsStrikeRow(y + 1)),
+            $"the paused journal filter has a visible strikethrough across the label in {theme}");
+    }
+    app.ApplyTheme(originalTheme);
+    pausedEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
+    owner.Width = owner.MinWidth;
+    Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
+    var tags = owner.FindControl<StackPanel>("FilterTags")!;
+    strip.Offset = default;
+    owner.UpdateLayout();
+    var firstChip = tags.Children[0];
+    owner.MouseMove(outside);
+    var thumbFill = ScrollThumbFill()!;
+    Check(ScrollBar().IsEffectivelyVisible && ScrollThumb()!.Bounds.Height == 8 && thumbFill.Bounds.Height == 4 &&
+        thumbFill.CornerRadius == new CornerRadius(2) && Position(thumbFill).Y > Position(firstChip).Y + firstChip.Bounds.Height,
+        "overflow shows a thin rounded scrollbar below the filter chips");
+    foreach (var theme in new[] { "Signal", "Paper", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        Wait(() => Equals(ScrollThumbFill()?.Background, app.Resources["InputLine"]));
+    }
+    thumbFill = ScrollThumbFill()!;
+    var thumbPoint = thumbFill.TranslatePoint(new Rect(thumbFill.Bounds.Size).Center, owner)!.Value;
+    owner.MouseMove(thumbPoint);
+    Wait(() => Equals(thumbFill.Background, app.Resources["Muted"]));
+    owner.MouseDown(thumbPoint, MouseButton.Left, RawInputModifiers.None);
+    var draggedPoint = thumbPoint + new Vector(18, 0);
+    owner.MouseMove(draggedPoint);
+    owner.MouseUp(draggedPoint, MouseButton.Left, RawInputModifiers.None);
+    Check(strip.Offset.X > 0, "dragging the filter scrollbar still reveals more chips");
+    double gapX = firstChip.Bounds.Right + tags.Spacing / 2;
+    strip.Offset = new Vector(Math.Max(0, gapX - strip.Viewport.Width / 2), 0);
+    owner.UpdateLayout();
+    double offsetBeforeWheel = strip.Offset.X;
+    var gap = tags.TranslatePoint(new Point(gapX, firstChip.Bounds.Center.Y), owner)!.Value;
+    owner.MouseWheel(gap, new Vector(0, -1), RawInputModifiers.None);
+    Wait(() => strip.Offset.X > offsetBeforeWheel);
+    double offsetAfterWheel = strip.Offset.X;
+    var stripPoint = strip.TranslatePoint(new Point(8, firstChip.Bounds.Center.Y), owner)!.Value;
+    owner.MouseWheel(stripPoint, new Vector(0, 1), RawInputModifiers.None);
+    Wait(() => strip.Offset.X < offsetAfterWheel);
+    strip.Offset = default;
+    owner.UpdateLayout();
+    Check(filterButton.IsEffectivelyVisible && strip.Offset.Y == 0,
+        "the mouse wheel scrolls the narrow filter strip horizontally in both directions, including over gaps");
+    var lastFilterAction = FilterAction("Убрать условие «/alpha»");
+    Check(lastFilterAction.Focus(NavigationMethod.Tab), "the last filter remains reachable by keyboard");
+    Wait(() => strip.Offset.X > 0 &&
+        Position(lastFilterAction).X + lastFilterAction.Bounds.Width <= Position(strip).X + strip.Viewport.Width + 1);
+    owner.Width = width;
+    dialog = Open();
+    Press(dialog, "Сбросить условия");
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before);
+
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var clearFilters = owner.FindControl<Button>("ClearFiltersButton")!;
+    var clearSearch = owner.FindControl<Button>("ClearUrlSearchButton")!;
+    int RowCount() => journal.ItemsSource.Cast<Exchange>().Count();
+    Button RemoveButton(string caption)
+    {
+        Button? button = null;
+        Wait(() => (button = owner.GetVisualDescendants().OfType<Button>()
+            .SingleOrDefault(b => AutomationProperties.GetName(b)?.StartsWith($"Убрать условие «{caption}» · ", StringComparison.Ordinal) == true))?.IsEffectivelyVisible == true);
+        return button!;
+    }
+    void RemoveWithKeyboard(string caption)
+    {
+        Check(RemoveButton(caption).Focus(NavigationMethod.Tab), $"keyboard can focus the remove button for {caption}");
+        owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    }
+    void ApplyHttpsAnd4xx()
+    {
+        var editor = Open();
+        Chip(editor, "HTTPS").IsChecked = true;
+        Chip(editor, "4xx").IsChecked = true;
+        Press(editor, "Применить к журналу");
+        Wait(() => RowCount() == 1);
+    }
+
+    dialog = Open();
+    Chip(dialog, "WS").IsChecked = true;
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 2);
+    var wsEye = FilterAction("Приостановить условие «WS»");
+    var wsTag = wsEye.FindAncestorOfType<Border>()!;
+    owner.UpdateLayout();
+    var wsBounds = wsTag.Bounds;
+    var wsCenterY = Position(wsTag).Y + wsBounds.Height / 2;
+    var searchCenterY = Position(searchBox).Y + searchBox.Bounds.Height / 2;
+    Check(wsBounds.Height == 24 && wsBounds.Height < searchBox.Bounds.Height &&
+        wsTag.CornerRadius == new CornerRadius(12) && Math.Abs(wsCenterY - searchCenterY) <= 1,
+        $"a single WS filter is rounded and centered beside the search field (heights {wsBounds.Height} and {searchBox.Bounds.Height}, centers {wsCenterY} and {searchCenterY})");
+    wsEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == before);
+    var pausedWsTag = FilterAction("Возобновить «WS»").FindAncestorOfType<Border>()!;
+    owner.UpdateLayout();
+    Check(pausedWsTag.Bounds == wsBounds && pausedWsTag.CornerRadius == new CornerRadius(12),
+        "pausing the WS filter preserves its size and position");
+    RemoveButton("WS").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !strip.IsVisible);
+
+    const string searchText = "filter-preview.test/alpha";
+    search.Text = searchText;
+    Wait(() => RowCount() == 3);
+    Check(clearSearch.IsVisible && !clearFilters.IsEnabled, "a URL search alone only enables its own clear action");
+    ApplyHttpsAnd4xx();
+    Check(FilterAction("Приостановить условие «4xx»").Focus(NavigationMethod.Tab), "the quick filter eye is keyboard focusable");
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => RowCount() == 2);
+    var enableStatus = FilterAction("Возобновить «4xx»");
+    Check(enableStatus.IsFocused && enableStatus.Classes.Contains(":focus-visible") && enableStatus.Content is IconGlyph { Kind: "EyeOff" },
+        "pausing the status filter restores keyboard focus to its eye");
+    dialog = Open();
+    Press(dialog, "Применить к журналу");
+    Wait(() => !dialog.IsVisible && RowCount() == 2);
+    FilterAction("Возобновить «4xx»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 1);
+    RemoveWithKeyboard("4xx");
+    Wait(() => RowCount() == 2);
+    Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), RemoveButton("HTTPS")),
+        "removing the last chip in the row focuses the previous chip");
+    RemoveWithKeyboard("HTTPS");
+    Wait(() => RowCount() == 3);
+    Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), owner.FindControl<Button>("FilterButton")),
+        "removing the only chip focuses the filters button");
+
+    ApplyHttpsAnd4xx();
+    RemoveWithKeyboard("HTTPS");
+    Wait(() => RowCount() == 2);
+    Check(ReferenceEquals(owner.FocusManager?.GetFocusedElement(), RemoveButton("4xx")),
+        "removing the first chip focuses the next chip");
+    clearFilters.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+    Check(search.Text == searchText && clearSearch.IsVisible && !clearFilters.IsEnabled,
+        "clearing journal filters preserves the URL search and its clear action");
+    clearSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == before);
+    Check(string.IsNullOrEmpty(search.Text), "the URL clear action clears the search");
+    var searchable = journal.ItemsSource.Cast<Exchange>().ToArray();
+    search.Text = "4xx";
+    Wait(() => RowCount() == searchable.Count(e => e.StatusClass == 4) &&
+        journal.ItemsSource.Cast<Exchange>().All(e => e.StatusClass == 4));
+    search.Text = "POST";
+    Wait(() => RowCount() == searchable.Count(e => e.Request.Method == "POST") &&
+        journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Method == "POST"));
+    search.Clear();
+    Wait(() => RowCount() == before);
+
+    dialog = Open();
+    Values(dialog).Single().Text = "filter-preview.test/alpha";
+    Press(dialog, "Добавить группу условий");
+    Values(dialog)[1].Text = "filter-preview.test/beta";
+    Wait(() => HasText(dialog, "Будет показано 0 из") && HasText(dialog, "Нет совпадений"));
+    Press(dialog, "Добавить группу условий");
+    var groupOptions = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().ToArray();
+    var groupAll = groupOptions.Single(b => AutomationProperties.GetName(b) == "Группы: все (И)");
+    var groupAny = groupOptions.Single(b => AutomationProperties.GetName(b) == "Группы: любая (ИЛИ)");
+    Check(groupAll.IsEffectivelyVisible && groupAll.IsChecked == true && groupAny.IsEffectivelyVisible && groupAny.IsChecked == false,
+        "one global group switch shows both operators with AND selected by default");
+    Check(groupAny.Focus(NavigationMethod.Tab), "the global OR option can receive keyboard focus");
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => HasText(dialog, $"Будет показано {samples.Length} из"));
+    Check(groupAll.IsChecked == false && groupAny.IsChecked == true, "the global operator applies to every group");
+    groupAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => HasText(dialog, "Будет показано 0 из"));
+    Press(dialog, "Отмена");
+    Check(RowCount() == before, "switching the operator between groups changes only the preview until applied");
+
+    dialog = Open();
+    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Поле")
+        .SelectedItem = "Тело ответа";
+    Values(dialog).Single().Text = "needle";
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 0);
+
+    var pending = Field<Dictionary<long, Exchange?>>(session, "pendingChanges");
+    var request = new Packet { Url = "https://filter-preview.test/slow-body" };
+    session.Import([new(request, new Packet { Status = 404, Text = "needle" }, DateTimeOffset.Now, 1)]);
+    var stored = pending.Values.Single(row => row?.Request.Url == request.Url)!;
+    int uiThread = Environment.CurrentManagedThreadId;
+    using var started = new ManualResetEventSlim();
+    using var release = new ManualResetEventSlim();
+    bool readOnUi = false;
+    pending[stored.Id] = new Exchange
+    {
+        Id = stored.Id, Started = stored.Started, Request = request,
+        Response = new Packet { Status = 404, CapturedBodyLength = 6, LoadBody = () =>
+        {
+            readOnUi = Environment.CurrentManagedThreadId == uiThread;
+            started.Set();
+            if (!readOnUi && !release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Waiting for the body filter to be replaced.");
+            return "needle"u8.ToArray();
+        } }
+    };
+
+    try
+    {
+        Call(owner, "RefreshJournal");
+        Wait(() => started.IsSet);
+        Check(!readOnUi, "incremental body filter reads new responses off the UI thread");
+        dialog = Open();
+        Press(dialog, "Сбросить условия");
+        Chip(dialog, "2xx").IsChecked = true;
+        Press(dialog, "Применить к журналу");
+        Wait(() => journal.ItemsSource.Cast<Exchange>().Any());
+    }
+    finally { release.Set(); }
+
+    Wait(() => Field<CancellationTokenSource?>(owner, "incrementalFilterWork") == null);
+    Check(journal.ItemsSource.Cast<Exchange>().All(row => row.StatusClass == 2),
+        "an obsolete body filter cannot insert results after another filter has been applied");
+    dialog = Open();
+    Press(dialog, "Сбросить условия");
+    Press(dialog, "Применить к журналу");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before + 1);
+
+    var presetButton = owner.FindControl<Button>("FilterSetsButton")!;
+    var presetName = owner.FindControl<TextBlock>("AppliedFilterSetLabel")!;
+    var presetChanged = owner.FindControl<TextBlock>("AppliedFilterSetChanged")!;
+    void ChoosePreset(string text)
+    {
+        presetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var menu = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(presetButton)!;
+        menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, text)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Hide();
+    }
+    void PausedAction(Window editor, string condition, string action)
+    {
+        var chip = Chip(editor, condition + " · на паузе");
+        var menu = chip.ContextMenu!;
+        Wait(() => chip.IsEffectivelyVisible && chip.Bounds.Width > 0);
+        var point = chip.TranslatePoint(new Rect(chip.Bounds.Size).Center, editor)!.Value;
+        editor.MouseMove(point);
+        editor.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        editor.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        Wait(() => menu.IsOpen);
+        menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, action)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
+    ChoosePreset("API");
+    Wait(() => RowCount() == 2 && presetName.IsEffectivelyVisible && presetName.Text == "Набор: API");
+    Check(!presetChanged.IsVisible, "the toolbar applies the named preset immediately and shows its identity");
+    foreach (string value in new[] { "POST", "HTTPS", "4xx" })
+        FilterAction($"Приостановить условие «{value}»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => presetChanged.IsVisible && journal.ItemsSource.Cast<Exchange>().All(row => row.StatusClass == 5));
+    var pausedRows = journal.ItemsSource.Cast<Exchange>().Select(row => row.Id).ToArray();
+    dialog = Open();
+    var pausedMethod = dialog.GetVisualDescendants().OfType<ComboBox>()
+        .Single(control => AutomationProperties.GetName(control) == "Метод запроса · POST на паузе");
+    var pausedStatus = Chip(dialog, "4xx · на паузе");
+    Check(Equals(pausedMethod.SelectedItem, "POST · на паузе") && pausedStatus.IsChecked == null &&
+        Chip(dialog, "HTTPS · на паузе").IsChecked == null && Chip(dialog, "HTTP").IsChecked == false,
+        "the editor differentiates a paused method, protocol and status from unselected values");
+    pausedMethod.SelectedItem = "POST";
+    Check(pausedStatus.Focus(NavigationMethod.Tab), "the paused status accepts keyboard focus");
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => HasText(dialog, "Будет показано 5 из"));
+    PausedAction(dialog, "HTTPS", "Возобновить");
+    Wait(() => HasText(dialog, "Будет показано 2 из"));
+    Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.Id).SequenceEqual(pausedRows),
+        "resuming draft conditions updates the preview and leaves the applied journal alone");
+    Press(dialog, "Отмена");
+    dialog = Open();
+    Check(Chip(dialog, "4xx · на паузе").IsChecked == null && Chip(dialog, "HTTPS · на паузе").IsChecked == null &&
+        Equals(dialog.GetVisualDescendants().OfType<ComboBox>().Single(control =>
+            AutomationProperties.GetName(control) == "Метод запроса · POST на паузе").SelectedItem, "POST · на паузе"),
+        "cancel leaves all three originally paused conditions intact");
+    PausedAction(dialog, "HTTPS", "Убрать условие");
+    Check(Chip(dialog, "HTTPS").IsChecked == false, "removing the paused protocol disengages it without activating it");
+    Press(dialog, "Применить к журналу");
+    Wait(() => !dialog.IsVisible && Field<string[]>(owner, "selectedProtocols").Length == 0);
+    Check(presetChanged.IsVisible && Field<string[]>(owner, "disabledQuickFilters").ToHashSet().SetEquals(["POST", "4xx"]),
+        "applying the edited preset drops the removed condition and retains the other pauses");
+
+    var sourceHosts = Field<HashSet<string>>(owner, "hosts");
+    var sourcePaths = Field<HashSet<(string Host, string Path)>>(owner, "selectedPaths");
+    var sourceApps = Field<HashSet<JournalSource>>(owner, "applications");
+    var empty = owner.FindControl<StackPanel>("EmptyJournalState")!;
+    var hint = owner.FindControl<TextBlock>("EmptyJournalHint")!;
+    void SelectSources()
+    {
+        sourceHosts.Add("only-host.test");
+        sourcePaths.Add(("only-path.test", "/path"));
+        sourceApps.Add(new("Only Application"));
+        Call(owner, "ApplyFilters", false);
+    }
+    void EmptyAction(string name) => owner.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    const string absent = "no-match-search";
+    search.Text = absent;
+    SelectSources();
+    Wait(() => empty.IsVisible && hint.Text?.Contains("Only Application", StringComparison.Ordinal) == true);
+    Check(hint.Text!.Contains(absent, StringComparison.Ordinal) && hint.Text.Contains("Условия:", StringComparison.Ordinal) &&
+        hint.Text.Contains("only-host.test", StringComparison.Ordinal) && hint.Text.Contains("only-path.test/path", StringComparison.Ordinal),
+        "the empty journal names the search, applied conditions and source restrictions");
+    EmptyAction("ResetEmptyJournalSearch");
+    Wait(() => string.IsNullOrEmpty(search.Text));
+    Check(sourceHosts.Count == 1 && sourcePaths.Count == 1 && sourceApps.Count == 1 && presetChanged.IsVisible,
+        "clearing the empty journal search preserves the conditions and all sources");
+    search.Text = absent;
+    EmptyAction("ResetEmptyJournalFilters");
+    Check(search.Text == absent && sourceHosts.Count == 1 && sourcePaths.Count == 1 && sourceApps.Count == 1 &&
+        Field<string[]>(owner, "disabledQuickFilters").Length == 0 && !presetName.IsEffectivelyVisible,
+        "resetting conditions removes pauses and preset identity while preserving search and sources");
+    ChoosePreset("API");
+    EmptyAction("ResetEmptyJournalSources");
+    Check(search.Text == absent && presetName.IsEffectivelyVisible && sourceHosts.Count == 0 && sourcePaths.Count == 0 && sourceApps.Count == 0,
+        "resetting sources preserves the search and named preset");
+    SelectSources();
+    var capturePolicy = session.IncludeInJournal;
+    int total = session.Snapshot().Length;
+    EmptyAction("EmptyJournalAction");
+    Wait(() => RowCount() == total && !empty.IsVisible);
+    Check(string.IsNullOrEmpty(search.Text) && !presetName.IsEffectivelyVisible && sourceHosts.Count == 0 && sourcePaths.Count == 0 &&
+        sourceApps.Count == 0 && session.Snapshot().Length == total && ReferenceEquals(capturePolicy, session.IncludeInJournal),
+        "showing the entire journal clears all three layers and preserves traffic and capture policy");
+    ChoosePreset("API");
+    Wait(() => RowCount() == 2);
+    ChoosePreset("Сбросить условия");
+    Wait(() => RowCount() == total && !presetName.IsEffectivelyVisible);
+
+    JournalImport.Entry Resource(string path, int status, Header[] request, Header[] response) => new(
+        new Packet { Url = "https://resource-filter.test" + path, Headers = [.. request] },
+        new Packet { Status = status, Headers = [.. response] }, DateTimeOffset.Now, 1);
+    session.Import([
+        Resource("/data.js", 200, [new("Sec-Fetch-Dest", "empty"), new("Sec-Fetch-Mode", "cors")], []),
+        Resource("/module", 200, [], [new("Content-Type", "Text/JavaScript; charset=utf-8")]),
+        Resource("/logo.svg", 304, [], []),
+        Resource("/page.js", 200, [new("Sec-Fetch-Dest", "document")], [new("Content-Type", "text/html")])
+    ]);
+    using var har = new MemoryStream("""
+        {"log":{"entries":[
+        {"_resourceType":"xhr","request":{"method":"GET","url":"https://resource-filter.test/har-fetch"},
+         "response":{"status":200}},
+        {"request":{"method":"GET","url":"https://resource-filter.test/har-image"},
+         "response":{"status":200,"content":{"mimeType":"image/webp"}}}
+        ]}}
+        """u8.ToArray());
+    session.Import(JournalImport.ReadHar(har), "resources.har");
+    Call(owner, "RefreshJournal");
+    search.Text = "resource-filter.test";
+    Wait(() => RowCount() == 6);
+    dialog = Open();
+    Chip(dialog, "Fetch/XHR").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 2 из"));
+    Chip(dialog, "JS").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 3 из"));
+    Chip(dialog, "Img").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 5 из"));
+    Chip(dialog, "2xx").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 4 из"));
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 4);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.Path).ToHashSet()
+        .SetEquals(["/data.js", "/module", "/har-fetch", "/har-image"]), "resource types combine with status filters");
+    FilterAction("Приостановить условие «Fetch/XHR»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 2);
+    dialog = Open();
+    Check(Chip(dialog, "Fetch/XHR · на паузе").IsChecked == null && Chip(dialog, "Img").IsChecked == true,
+        "the filter editor restores applied and paused resource types");
+    Check(!dialog.GetVisualDescendants().OfType<Button>().Any(button =>
+            button.Content is string caption && caption.EndsWith(" · на паузе…", StringComparison.Ordinal)),
+        "paused quick filters have no separate action links");
+    Press(dialog, "Сбросить быстрые");
+    Check(new[] { "Fetch/XHR", "JS", "Img" }.All(label => Chip(dialog, label).IsChecked == false),
+        "reset clears the resource type chips");
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 6);
+    search.Clear();
+    Wait(() => RowCount() == total + 6);
+}
+
+static void CheckPhoneCertificateUi(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    if (session.Certificates.RequiresPassphrase && !session.Certificates.IsReady)
+        session.UnlockCertificates(Guid.NewGuid().ToString("N"));
+    Call(owner, "OpenHttpsCertificates", null, new RoutedEventArgs());
+    var certificates = owner.OwnedWindows.Single(w => w.Title == "Сертификат HTTPS");
+    certificates.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Установить на телефон…"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var phone = certificates.OwnedWindows.Single(w => w.Title == "Установить сертификат на телефон");
+    Check(phone.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsReadOnly && box.Text == TraceSession.PhoneCertificateUrl) &&
+        phone.GetVisualDescendants().OfType<Image>().Any(image => image.Source is global::Avalonia.Media.Imaging.Bitmap),
+        "phone certificate dialog shows a QR image and a selectable download URL");
+    phone.Close();
+    certificates.Close();
+
+    Check(!owner.GetVisualDescendants().OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Справка TraceDesk"),
+        "the main title bar has no separate help button");
+    owner.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
+    owner.KeyRelease(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
+    var help = owner.OwnedWindows.Single(w => w.Title == "Справка TraceDesk");
+    Check(help.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Как установить сертификат на телефон"),
+        "application help includes the phone certificate instructions");
+    help.Close();
+}
+
+static void CheckCertificatePrompt(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var method = typeof(MainWindow).GetMethod("UnlockHttpsCertificate", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    foreach (bool skip in new[] { false, true })
+    {
+        var result = (Task<bool>)method.Invoke(owner, [owner, true, null])!;
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Создать сертификат HTTPS");
+        var controls = dialog.GetVisualDescendants().ToList();
+        Check(controls.OfType<CheckBox>().Any(c => Equals(c.Content, "Запомнить в Связке ключей macOS")) == OperatingSystem.IsMacOS(),
+            "remember password is offered only on macOS");
+        controls.OfType<Button>().Single(b => Equals(b.Content, skip ? "Начать без расшифровки HTTPS" : "Отмена"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => result.IsCompleted);
+        Check(result.GetAwaiter().GetResult() == skip && !session.Certificates.HasStoredAuthority,
+            "skipping and cancelling are distinct and neither creates a certificate");
+    }
+}
+
+static void CheckProxymanImport(MainWindow owner, string directory)
+{
+    string source = Path.Combine(directory, "source");
+    Check(ProxymanProfile.ReadIfPresent(source) == null, "missing default profile triggers manual selection");
+    Directory.CreateDirectory(source);
+    Check(ProxymanProfile.ReadIfPresent(source) == null, "empty default folder triggers manual selection");
+    void Write(string name, string content)
+    {
+        string path = Path.Combine(source, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+    }
+    Write("config.json", """{"PROXY_PORT":18222,"APP_CONFIG_KEY_SCRIPTING_TOOL_IS_ENABLED":false,"APP_CONFIG_KEY_ALLOW_LIST_TOOL_IS_ENABLED":false}""");
+    Write("user-data/SourceListService.json", """{"pinnedDomains":["pinned.test"]}""");
+    Write("user-data/AllowListFile", """[{"url":"allow.test"},{"url":"*.skip.test"}]""");
+    Write("user-data/BlockListFile", """[{"url":"block.test"},{"url":"https://extra.test:443/path"}]""");
+    Write("user-data/ssl-proxying-list-tool.json", """{"entries":[{"type":"DOMAIN","name":"tls.test"}]}""");
+    Write("debugging-rules/BreakpointFiles-RuleTree.json", """
+        {"nodes":[{"isEnabled":false,"children":[{"name":"bp","entry":{"id":"b","method":{"matchingMode":"exact","exactHTTPMethod":{"name":"GET"}},"matcher":{"pattern":"^http://localhost/b$"},"responseEnablded":true}}]}]}
+        """);
+    Write("debugging-rules/ScriptingFiles-RuleTree.json", """
+        {"nodes":[{"name":"js","entry":{"id":"s","method":{"matchingMode":"any"},"matcher":{"pattern":"^http://localhost/b$"},"filePath":"old/path/test.js","isEnableRequest":false,"isEnableResponse":true}}]}
+        """);
+    Write("scripts/test.js","function onResponse(context,url,request,response){return response;}");
+    Write("debugging-rules/MapLocalFiles-RuleTree.json", """
+        {"nodes":[{"name":"map","entry":{"id":"m","method":{"matchingMode":"any"},"matcher":{"pattern":"^http://localhost/b$"},"localFile":{"path":"reply.json"},"advanceSettings":{"delayMs":450}}},
+        {"name":"missing","entry":{"id":"x","method":{"matchingMode":"any"},"matcher":{"pattern":".*"},"localFile":{"path":"missing.json"}}}]}
+        """);
+    Write("map-local/reply.json","HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 42\r\n\r\n{\"ok\":true}");
+    var profile = ProxymanProfile.Read(source);
+    Check(profile.Warnings.Count(w => w.Result == ProxymanProfile.Outcome.Skipped) == 3
+        && profile.Warnings.Single(w => w.Result == ProxymanProfile.Outcome.Adjusted).Entry == "map"
+        && profile.Included.SetEquals(["allow.test"]), "report distinguishes skipped entries from imported maps without delay");
+    var session = Field<TraceSession>(owner, "session");
+    Window Open()
+    {
+        Call(owner, "PreviewProxyman", profile, source);
+        return owner.OwnedWindows.Single(w => w.Title == "Импорт настроек Proxyman");
+    }
+    var preview = Open();
+    Check(preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("Будут пропущены: 3") == true),
+        "import outcomes are visible before opening the report");
+    Check(preview.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Сменить папку…")), "profile folder can be changed after discovery");
+    Wait(() => preview.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == "*.skip.test"));
+    Check(preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains("Восстановите файл") == true),
+        "details identify the original entry and how to fix it");
+    Write("map-local/missing.json", "{}");
+    preview.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Перечитать профиль"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Замечания (3)"));
+    Check(!preview.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == "missing"),
+        "rereading the profile replaces resolved notices before import");
+    preview.Close();
+    Check(!session.Rules.Read().Maps.Any(), "cancel leaves destination rules intact");
+    void Apply(int added, bool skipMap = false)
+    {
+        var dialog = Open();
+        var sourceRow = (StackPanel)dialog.GetVisualDescendants().OfType<SelectableTextBlock>()
+            .Single(t => t.Text == "https://extra.test:443/path").Parent!;
+        var hostBox = sourceRow.GetVisualDescendants().OfType<TextBox>().Single();
+        Check(hostBox.Text == "extra.test", "preview extracts the exact host from a URL");
+        void Choose(string label) => sourceRow.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Choose("Преобразовать в хост");
+        if (skipMap)
+        {
+            var mapRow = (StackPanel)dialog.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Text == "map").Parent!;
+            mapRow.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Пропустить"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        Choose("Пропустить");
+        Choose("Преобразовать в хост");
+        dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content,"Импортировать"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => owner.FindControl<TextBlock>("Feedback")!.Text?.Contains($"Добавлено правил: {added}.") == true);
+    }
+    Apply(2, skipMap: true);
+    Check(session.Rules.Read().Maps.Count == 0, "skipped map is not saved");
+    Apply(1);
+    var rules = session.Rules.Read();
+    Check(rules.Breakpoints.Single() is { Enabled:false, Stage:"Response", Method:"GET" }
+        && rules.Scripts.Single() is { ProxymanRequest:false, ProxymanResponse:true } && !rules.ScriptsEnabled,
+        "group state, tool state, method and stages survive");
+    var map = rules.Maps.Single();
+    Check(map.Status == 201 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
+        && File.ReadAllText(map.FilePath) == "{\"ok\":true}" && map.Headers.Single().Name == "Content-Type",
+        "local response body, headers, status and matcher survive");
+    using var journal = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "journal-ui.json")));
+    var cfg = journal.RootElement;
+    Check(cfg.GetProperty("PinnedHosts").EnumerateArray().Any(v => v.GetString() == "pinned.test")
+        && cfg.GetProperty("ExcludeHosts").EnumerateArray().Select(v => v.GetString()).ToHashSet().SetEquals(["block.test", "extra.test"])
+        && !cfg.GetProperty("IncludeHostsEnabled").GetBoolean() && session.InspectHosts.Contains("tls.test"),
+        "journal policies, pinned hosts and HTTPS selection are applied separately");
+    using var prefs = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory,"window.json")));
+    Check(prefs.RootElement.GetProperty("Port").GetInt32() == 18222, "proxy port persists");
+    Apply(0);
+    Check(session.Rules.Read().Maps.Single().FilePath == map.FilePath, "repeat import reuses existing records and body");
+}
+
+static void CheckNativeCaptionMenu(MainWindow owner)
+{
+    var windowMenu = owner.FindControl<Menu>("CaptionMenu")!;
+    if (OperatingSystem.IsWindows())
+        Check(windowMenu.IsVisible && NativeMenu.GetMenu(owner) == null, "Windows keeps its menu in the window");
+
+    var nativeMenu = NativeMenu.GetMenu(owner) ?? owner.CreateNativeCaptionMenu();
+    var groups = nativeMenu.Items.OfType<NativeMenuItem>().ToArray();
+    Check(groups.Select(item => item.Header).SequenceEqual(["Файл", "Вид", "Инструменты", "Настройки", "Справка"]),
+        "macOS native menu contains all caption menu groups without access key markers");
+    Check(groups.Single(item => item.Header == "Справка").Menu!.Items.OfType<NativeMenuItem>()
+        .Any(item => item.Header == "Проверить обновления…" && item.Command?.CanExecute(null) == true),
+        "macOS native Help menu can check for updates");
+    var view = groups.Single(item => item.Header == "Вид").Menu!;
+    var settings = groups.Single(item => item.Header == "Настройки").Menu!;
+    NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);
+    var themes = Find(view, "Тема оформления").Menu!.Items.OfType<NativeMenuItem>().ToArray();
+    Check(themes.Select(item => item.Header).SequenceEqual(App.Themes.Select(theme => theme.Label)) &&
+        view.Items.OfType<NativeMenuItem>().All(item => item.Header != "Фильтры журнала…"),
+        "macOS native View menu includes the themes and omits the journal filters");
+    var app = (App)Application.Current!;
+    var themeKey = app.CurrentThemeKey;
+    var paper = themes.Single(item => item.Header == "Фарфор");
+    paper.Command!.Execute(null);
+    Check(app.CurrentThemeKey == "Paper" && themes.Where(item => item.IsChecked).SequenceEqual([paper]),
+        "selecting a native theme updates the palette and its only checkmark");
+    app.ApplyTheme(themeKey);
+    Check(settings.Items.OfType<NativeMenuItemSeparator>().Count() == 2, "macOS native menu preserves separators");
+
+    var wrap = Find(settings, "Перенос строк");
+    bool wrapWasChecked = wrap.IsChecked;
+    wrap.Command!.Execute(null);
+    Check(wrap.ToggleType == NativeMenuItemToggleType.CheckBox && wrap.IsChecked != wrapWasChecked &&
+        wrap.IsChecked == owner.FindControl<MenuItem>("WrapMenu")!.IsChecked,
+        "macOS native menu invokes the existing toggle and synchronizes its checkmark");
+    wrap.Command.Execute(null);
+
+    var layout = owner.FindControl<MenuItem>("LayoutMenu")!;
+    string layoutLabel = (string)layout.Header!;
+    var nativeLayout = Find(view, layoutLabel);
+    nativeLayout.Command!.Execute(null);
+    Check(nativeLayout.Header != layoutLabel && Equals(nativeLayout.Header, layout.Header),
+        "macOS native menu updates the inspector position label after changing the layout");
+    nativeLayout.Command.Execute(null);
+
+    var mcp = Find(settings, "Доступ MCP…");
+    var mcpSource = owner.FindControl<MenuItem>("McpAccessMenu")!;
+    Check(!mcp.Command!.CanExecute(null) && !mcp.IsEnabled, "macOS native menu disables unavailable actions");
+    mcpSource.IsEnabled = true;
+    Check(mcp.Command.CanExecute(null) && mcp.IsEnabled, "macOS native menu enables actions as they become available");
+    mcpSource.IsEnabled = false;
+}
+
+static void CheckAppearanceMenu(MainWindow owner)
+{
+    var menu = owner.FindControl<Menu>("CaptionMenu")!;
+    var settings = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Настройки"));
+    var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Вид"));
+    Check(settings.Items.Contains(owner.FindControl<MenuItem>("WrapMenu")!) &&
+        view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
+        "wrap in Settings and typography icon in View");
+    settings.IsSubMenuOpen = true;
+    var wrap = owner.FindControl<MenuItem>("WrapMenu")!;
+    bool original = wrap.IsChecked;
+    wrap.IsChecked = true;
+    Wait(() => wrap.GetVisualDescendants().OfType<ContentControl>().Any(c => c.Name == "PART_ToggleIconPresenter" && c.Bounds.Width > 0));
+    var tick = wrap.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Name == "PART_ToggleIconPresenter");
+    var label = wrap.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(c => c.Name == "PART_HeaderPresenter");
+    Check(tick.IsVisible && tick.Bounds.X >= label.Bounds.Right, "wrap checkmark appears to the right of the label");
+    var popup = settings.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
+    var background = (Border)popup.Child!;
+    var app = (App)Application.Current!;
+    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        Wait(() => Equals(background.Background, app.Resources["SurfaceAlt"]));
+        Check(Equals(background.BorderBrush, app.Resources["Line"]), $"open menu uses active palette ({theme})");
+    }
+    wrap.IsChecked = false;
+    Check(!tick.IsVisible, "wrap checkmark disappears when unchecked");
+    wrap.IsChecked = original;
+    settings.IsSubMenuOpen = false;
+    Call(owner, "EditAppearance", null, new RoutedEventArgs());
+    var dialog = owner.OwnedWindows.Single(w => w.Title == "Шрифт и масштаб");
+    var fonts = dialog.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Items.Contains("Системный")).ToArray();
+    Check(fonts.Length == 2 && fonts.All(c => c.Items.Contains("DejaVu Sans Mono") && c.Items.Contains("Monaco")),
+        "both font selectors offer DejaVu Sans Mono and Monaco");
+    var picker = fonts[1];
+    picker.SelectedIndex = 2;
+    var trigger = picker.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "Background");
+    Check(trigger.Background is ISolidColorBrush { Color.A: 0 }, "closed dropdown has a quiet background");
+    picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F4 });
+    Check(picker.IsDropDownOpen, "F4 opens the compact dropdown");
+    Wait(() => picker.ContainerFromIndex(1) is ComboBoxItem { Bounds.Width: > 0 });
+    var listPopup = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
+    var listBorder = (Border)listPopup.Child!;
+    var hovered = (ComboBoxItem)picker.ContainerFromIndex(1)!;
+    var selected = (ComboBoxItem)picker.ContainerFromIndex(2)!;
+    ((IPseudoClasses)hovered.Classes).Add(":pointerover");
+    var hoverContent = hovered.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+    var selectedContent = selected.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+    var selectedBar = selected.GetVisualDescendants().OfType<Border>().Single(p => p.Name == "SelectionBar");
+    var selectedCheck = selected.GetVisualDescendants().OfType<IconGlyph>().Single(p => p.Name == "SelectionCheck");
+    var hoveredCheck = hovered.GetVisualDescendants().OfType<IconGlyph>().Single(p => p.Name == "SelectionCheck");
+    foreach (var (theme, _, _) in App.Themes)
+    {
+        app.ApplyTheme(theme);
+        Dispatcher.UIThread.RunJobs();
+        Check(picker.IsDropDownOpen && Equals(trigger.Background, app.Resources["SurfaceAlt"])
+            && Equals(listBorder.Background, app.Resources["Surface"]) && Equals(listBorder.BorderBrush, app.Resources["Line"]),
+            $"compact dropdown updates the open field and popup palette ({theme})");
+        Check(Equals(hoverContent.Background, app.Resources["Hover"]) && Equals(selectedContent.Background, app.Resources["SurfaceAlt"]),
+            $"compact dropdown updates hover and selection backgrounds ({theme})");
+        Check(selectedBar.IsVisible && Equals(selectedBar.Background, app.Resources["Accent"])
+            && selectedCheck.IsVisible && Equals(selectedCheck.Foreground, app.Resources["Accent"]) && !hoveredCheck.IsVisible,
+            $"compact dropdown updates the selected row markers ({theme})");
+    }
+    picker.SelectedIndex = 1;
+    Check(hoveredCheck.IsVisible && !selectedCheck.IsVisible && !selectedBar.IsVisible,
+        "compact dropdown marks follow the selected item");
+    picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+    Check(!picker.IsDropDownOpen && picker.SelectedIndex == 1, "Escape closes the dropdown and preserves selection");
+    app.ApplyTheme("Harbor");
+    dialog.Close();
+}
+
+static void CheckThemeMenu(MainWindow owner)
+{
+    var app = (App)Application.Current!;
+    var themeKey = app.CurrentThemeKey;
+    var menu = owner.FindControl<Menu>("CaptionMenu")!;
+    var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Вид"));
+    var themeMenu = owner.FindControl<MenuItem>("ThemeMenu")!;
+    var themes = themeMenu.Items.OfType<MenuItem>().ToArray();
+    Check(view.Items.OfType<MenuItem>().All(i => !Equals(i.Header, "Фильтры журнала…")) &&
+        owner.FindControl<Button>("FilterButton") is { IsEffectivelyEnabled: true },
+        "journal filters remain available on the toolbar and are absent from View");
+    Check(themes.Length == App.Themes.Length && themes.All(i => i.Icon is Border { Child: Border }),
+        "each theme has a background and accent swatch");
+    view.IsSubMenuOpen = true;
+    themeMenu.IsSubMenuOpen = true;
+    var paper = themes.Single(item => Equals(item.Header, "Фарфор"));
+    var navy = themes.Single(item => Equals(item.Header, "Ночная гавань"));
+    ContentControl? Tick(MenuItem item) => item.GetVisualDescendants().OfType<ContentControl>()
+        .SingleOrDefault(c => c.Name == "PART_ToggleIconPresenter");
+    app.ApplyTheme("Harbor");
+    Wait(() => Tick(navy) is { IsVisible: true, Bounds.Width: > 0 });
+    var label = navy.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+        .Single(c => c.Name == "PART_HeaderPresenter");
+    Check(themes.Where(item => item.IsChecked).SequenceEqual([navy]) && Tick(navy)!.Bounds.X >= label.Bounds.Right,
+        "only the current theme has a checkmark to the right of its label");
+    paper.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Check(app.CurrentThemeKey == "Paper" && themes.Where(item => item.IsChecked).SequenceEqual([paper]) &&
+        !Tick(navy)!.IsVisible, "the checkmark follows a theme selected from the menu");
+    themeMenu.IsSubMenuOpen = view.IsSubMenuOpen = false;
+    app.ApplyTheme(themeKey);
+}
+
+static void CheckShortcutRecording(MainWindow owner)
+{
+    Call(owner, "EditShortcuts", null, new RoutedEventArgs());
+    var window = owner.OwnedWindows.Single(w => w.Title == "Горячие клавиши");
+    var recorder = window.GetVisualDescendants().OfType<ShortcutRecorder>().First();
+    var original = recorder.Gesture;
+    recorder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var modifiers = Avalonia.Input.RawInputModifiers.Control | Avalonia.Input.RawInputModifiers.Shift;
+    window.KeyPress(Avalonia.Input.Key.K, modifiers, Avalonia.Input.PhysicalKey.K, "k");
+    window.KeyRelease(Avalonia.Input.Key.K, modifiers, Avalonia.Input.PhysicalKey.K, "k");
+    var gesture = Avalonia.Input.KeyGesture.Parse(recorder.Gesture);
+    Check(gesture.Key == Avalonia.Input.Key.K && gesture.KeyModifiers == (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift),
+        "shortcut recorder captures the pressed chord");
+    recorder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+    Check(window.IsVisible && recorder.Content?.ToString() == recorder.Gesture, "Escape cancels recording and keeps the dialog open");
+    window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "По умолчанию")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(recorder.Gesture == original, "shortcut recorder restores the default");
+    window.Close(false);
+}
+
+static void CheckHostUpdates(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    void Add(string host, string path)
+    {
+        session.Import([new(new Packet { Url = "https://" + host + path }, new Packet { Status = 200 }, DateTimeOffset.Now, 0)]);
+        Call(owner, "RefreshJournal");
+    }
+
+    Add("a.test", "/first");
+    Call(owner, "TogglePinnedHost", "a.test");
+    var app = (App)Application.Current!;
+    app.ApplyTheme("Harbor");
+    Border? FocusUnderline() => owner.GetVisualDescendants().OfType<Border>()
+        .SingleOrDefault(border => border.Name == "KeyboardFocusUnderline");
+    var hostRows = Field<Dictionary<string, Control>>(owner, "hostRows");
+    var root = (Grid)hostRows["a.test"];
+    var choice = root.Children.OfType<CheckBox>().Single();
+    var expand = root.Children.OfType<Button>().Single(b => b.Classes.Contains("sourceAction"));
+    Wait(() => choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "HostIndicator"));
+    var title = ((Grid)choice.Content!).Children.OfType<TextBlock>().Single();
+    var marker = choice.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "HostIndicator");
+    Check(title.Text == "a.test" && expand.Content is IconGlyph { Kind: "ChevronDown" },
+        "pinned host has a status marker, caption and disclosure chevron");
+    foreach (var theme in new[] { "Harbor", "Paper", "Signal", "Midnight" })
+    {
+        app.ApplyTheme(theme);
+        Wait(() => Equals(marker.Background, app.Resources["SideMuted"]) && Equals(title.Foreground, marker.Background));
+        Check(choice.Focus(NavigationMethod.Tab), $"host indicator accepts keyboard focus in {theme}");
+        owner.UpdateLayout();
+        Check(FocusUnderline() is { Bounds.Height: 3 } underline && Equals(underline.Background, app.Resources["Focus"]),
+            $"host keyboard focus uses the theme underline in {theme}");
+        owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        Wait(() => choice.IsChecked == true && Equals(marker.Background, app.Resources["Accent"]) &&
+            Equals(title.Foreground, marker.Background));
+        Check(!choice.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "HostSelectionEdge"),
+            $"selected host has a dot without a preceding line in {theme}");
+        choice.IsChecked = false;
+        Dispatcher.UIThread.RunJobs();
+    }
+    expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var panels = Field<Dictionary<string, StackPanel>>(owner, "pathPanels");
+    var original = panels["a.test"].Children.Single();
+    var applications = owner.FindControl<Expander>("Applications")!;
+    var sourcesHeader = applications.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
+        .Single(button => button.Classes.Contains("sourceSection"));
+    var applicationChoice = owner.FindControl<StackPanel>("ApplicationChoices")!.Children.OfType<CheckBox>().Single();
+    foreach (var control in new[] { original, sourcesHeader, applicationChoice, owner.FindControl<Button>("AllHostsButton")!,
+                 owner.FindControl<Button>("FilterButton")! })
+    {
+        Check(control.Focus(NavigationMethod.Tab) && FocusUnderline() != null,
+            $"{AutomationProperties.GetName(control) ?? control.Name} uses the shared keyboard focus underline");
+    }
+    Add("b.test", "/one");
+    Add("b.test", "/two");
+    Add("a.test", "/first");
+    Check(ReferenceEquals(original, panels["a.test"].Children.Single()), "unrelated traffic and duplicate paths preserve the expanded tree");
+    Add("a.test", "/second");
+    Check(panels["a.test"].Children.Count == 2, "new path in open host appears");
+    session.Remove(session.Snapshot().Single(x => x.Path == "/second").Id);
+    Call(owner, "RefreshJournal");
+    Check(panels["a.test"].Children.Count == 1, "last removed path disappears");
+
+    Call(owner, "TogglePinnedHost", "0-pinned.test");
+    Add("0-journal.test", "/one");
+    var hostChoices = owner.FindControl<StackPanel>("HostChoices")!;
+    var groups = new[] { "Закреплённые", "В журнале" };
+    var testHosts = new[] { "0-pinned.test", "a.test", "0-journal.test", "b.test" };
+    string[] VisibleOrder() => hostChoices.Children.Select(control => control is TextBlock label ? label.Text :
+        hostRows.First(pair => ReferenceEquals(pair.Value, control)).Key)
+        .OfType<string>().Where(name => groups.Contains(name) || testHosts.Contains(name) || name == "Выбранные").ToArray();
+    string[] normalOrder = ["Закреплённые", "0-pinned.test", "a.test", "В журнале", "0-journal.test", "b.test"];
+    string[] selectedOrder = ["Закреплённые", "a.test", "0-pinned.test", "В журнале", "b.test", "0-journal.test"];
+    Check(VisibleOrder().SequenceEqual(normalOrder), "unselected hosts are alphabetical within their sections");
+    var pinnedChoice = hostRows["a.test"].GetVisualDescendants().OfType<CheckBox>()
+        .Single(box => AutomationProperties.GetName(box) == "a.test");
+    var journalChoice = (CheckBox)hostRows["b.test"];
+    owner.UpdateLayout();
+    var hostPoint = journalChoice.TranslatePoint(new Rect(journalChoice.Bounds.Size).Center, owner)!.Value;
+    owner.MouseDown(hostPoint, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(hostPoint, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => VisibleOrder().TakeLast(2).SequenceEqual(["b.test", "0-journal.test"]));
+    Check(journalChoice.IsFocused && !journalChoice.Classes.Contains(":focus-visible") && FocusUnderline() == null,
+        "moving a host selected by mouse preserves pointer focus");
+    pinnedChoice.IsChecked = true;
+    Wait(() => VisibleOrder().SequenceEqual(selectedOrder));
+    Check(panels.ContainsKey("a.test") && ReferenceEquals(hostRows["b.test"], journalChoice),
+        "selected hosts move to the top of their own sections without collapsing their paths");
+    pinnedChoice.IsChecked = false;
+    journalChoice.IsChecked = false;
+    Wait(() => VisibleOrder().SequenceEqual(normalOrder));
+    ((CheckBox)panels["a.test"].Children.Single()).IsChecked = true;
+    Wait(() => VisibleOrder().Take(3).SequenceEqual(["Закреплённые", "a.test", "0-pinned.test"]));
+    Check(!VisibleOrder().Contains("Выбранные"), "selecting a path moves its host up within the pinned section");
+    Call(owner, "ClearHosts", null, new RoutedEventArgs());
+    Wait(() => VisibleOrder().SequenceEqual(normalOrder));
+
+    var counts = Field<Dictionary<string, Border>>(owner, "hostBadges");
+    var totalCount = owner.FindControl<TextBlock>("AllHostsCount")!;
+    var countMenu = owner.FindControl<MenuItem>("HostCountsMenu")!;
+    Check(countMenu.IsChecked && totalCount.IsVisible && counts.Values.All(badge => badge.IsVisible),
+        "host counts are visible by default");
+
+    void ToggleCountsFromContextMenu(Control source, ContextMenu menu, bool visible)
+    {
+        owner.UpdateLayout();
+        var point = source.TranslatePoint(new Rect(source.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        Wait(() => source.IsPointerOver);
+        owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        Wait(() => menu.IsOpen);
+        var option = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, countMenu.Header));
+        Check(option.ToggleType == MenuItemToggleType.CheckBox && option.IsChecked == visible,
+            "the host context menu reflects the current counter setting");
+        option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
+
+    var sidebar = owner.FindControl<Grid>("HostSidebar")!;
+    ToggleCountsFromContextMenu(owner.FindControl<Button>("AllHostsButton")!, sidebar.ContextMenu!, true);
+    Add("c.test", "/one");
+    Check(!countMenu.IsChecked && !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
+        "the sidebar context menu hides total and per-host counters and updates the View menu");
+    using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
+        Check(!config.RootElement.GetProperty("ShowHostCounts").GetBoolean(), "hidden host counters are saved");
+    var hostRow = hostRows["b.test"];
+    var hostMenu = hostRow.ContextMenu!;
+    ToggleCountsFromContextMenu(hostRow, hostMenu, false);
+    Check(hostMenu.ItemsView.OfType<MenuItem>().Any(item => Equals(item.Header, "Закрепить хост")),
+        "the host row context menu keeps its host commands");
+    Check(countMenu.IsChecked && totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
+        "the host row context menu restores current counts and updates the View menu");
+}
+
+static void CheckImportedFileSources(MainWindow owner)
+{
+    const string fileName = "Сценарий.har";
+    var session = Field<TraceSession>(owner, "session");
+    using var file = new MemoryStream("""{"log":{"entries":[{"request":{"method":"GET","url":"https://import.test/from-file"},"response":{"status":200}}]}}"""u8.ToArray());
+    session.Import(JournalImport.ReadHar(file), fileName);
+    session.Import([new(new Packet { Url = "https://import.test/from-app", ClientApplication = fileName },
+        new Packet { Status = 200 }, DateTimeOffset.Now, 0)]);
+    Call(owner, "RefreshJournal");
+
+    var choices = owner.FindControl<StackPanel>("ApplicationChoices")!;
+    CheckBox FileChoice() => choices.Children.OfType<CheckBox>().Single(box =>
+        AutomationProperties.GetName(box) == fileName && box.Content is Grid);
+    foreach (string theme in new[] { "Paper", "Midnight" })
+    {
+        var app = (App)Application.Current!;
+        app.ApplyTheme(theme);
+        var row = (Grid)FileChoice().Content!;
+        var icon = row.Children.OfType<IconGlyph>().Single();
+        var name = row.Children.OfType<TextBlock>().Single();
+        Wait(() => Equals(icon.Foreground, app.Resources["SideInk"]) && icon.Bounds.Width > 0);
+        Check(icon.Kind == "File" && name.Text == fileName && icon.Bounds.Right < name.Bounds.Left,
+            $"the import source shows a themed file icon before the complete filename in {theme}");
+    }
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    FileChoice().IsChecked = true;
+    Wait(() => journal.ItemsSource.OfType<Exchange>().Select(row => row.Path).SequenceEqual(["/from-file"]));
+    FileChoice().IsChecked = false;
+    session.Remove(session.Snapshot().Where(row => row.Host == "import.test").Select(row => row.Id));
+    Call(owner, "RefreshJournal");
+    Dispatcher.UIThread.RunJobs();
+}
+
+static void CheckJournalAutoScrollSelection(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    session.Clear();
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var bar = owner.FindControl<Border>("JournalSelectionBar")!;
+    var title = owner.FindControl<TextBlock>("ExchangeTitle")!;
+    var started = DateTimeOffset.Now;
+
+    void AddRows(int first, int count)
+    {
+        session.Import(Enumerable.Range(first, count).Select(number => new JournalImport.Entry(
+            new Packet { Url = $"https://journal-autoscroll.test/{number}" },
+            new Packet { Status = 200 }, started.AddSeconds(number), 0)));
+        Call(owner, "RefreshJournal");
+        owner.UpdateLayout();
+    }
+
+    DataGridRow? DisplayedRow(Exchange entry) => journal.GetVisualDescendants().OfType<DataGridRow>()
+        .FirstOrDefault(row => row.IsEffectivelyVisible && ReferenceEquals(row.DataContext, entry));
+
+    AddRows(1, 50);
+    var entries = journal.ItemsSource.Cast<Exchange>().ToArray();
+    var first = entries[1];
+    var second = entries[3];
+    journal.ScrollIntoView(first, null);
+    journal.SelectedItem = first;
+    owner.UpdateLayout();
+    Check(DisplayedRow(first) is { IsSelected: true }, "the chosen journal row is highlighted");
+
+    AddRows(51, 2);
+    Check(ReferenceEquals(journal.SelectedItem, first) && DisplayedRow(first) is { IsSelected: true }
+        && title.Text == $"#{first.Id}", "autoscroll retains the single selected row and its inspector");
+
+    journal.SelectedItems.Add(second);
+    AddRows(53, 50);
+    Check(DisplayedRow(first) == null, "autoscroll returns to the newest rows");
+    Check(journal.SelectedItems.Count == 2 && journal.SelectedItems.Contains(first)
+        && journal.SelectedItems.Contains(second) && bar.IsVisible && title.Text == $"#{first.Id}",
+        "autoscroll retains both selected entries and their actions after the rows scroll out of view");
+
+    journal.ScrollIntoView(second, null);
+    owner.UpdateLayout();
+    Check(DisplayedRow(first) is { IsSelected: true } && DisplayedRow(second) is { IsSelected: true },
+        "selected rows are highlighted when scrolled back into view");
+}
+
+static void CheckReproductionSteps(MainWindow owner)
+{
+    const string fullExport = "Экспорт всего журнала в HAR…";
+    const string stepExport = "Экспорт шага в HAR…";
+    const string filterDialogTitle = "Фильтры журнала";
+    const string selectedHost = "EXAMPLE.test";
+    var session = Field<TraceSession>(owner, "session");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var stepButton = owner.FindControl<Button>("ReproductionStepsButton")!;
+    var export = owner.FindControl<Button>("ExportReproductionStepButton")!;
+    var fileExport = owner.FindControl<MenuItem>("ExportHarMenu")!;
+    var close = owner.FindControl<Button>("CloseReproductionStepButton")!;
+    var finish = owner.FindControl<Button>("FinishReproductionStepButton")!;
+    var cancel = owner.FindControl<Button>("CancelReproductionStepButton")!;
+    var filterButton = owner.FindControl<Button>("FilterButton")!;
+    var scrim = owner.FindControl<Border>("FilterScrim")!;
+    var nativeMenu = NativeMenu.GetMenu(owner) ?? owner.CreateNativeCaptionMenu();
+    NativeMenuItem NativeItem(string group, string title) => nativeMenu.Items.OfType<NativeMenuItem>()
+        .Single(item => item.Header == group).Menu!.Items.OfType<NativeMenuItem>().Single(item => item.Header == title);
+    var nativeExport = NativeItem("Файл", fullExport);
+
+    void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    void ChooseCommand(string label, string? scope = null)
+    {
+        Click(stepButton);
+        var menu = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(stepButton)!;
+        var item = menu.Items.OfType<MenuItem>().Single(control => Equals(control.Header, label));
+        if (scope != null)
+            item = item.Items.OfType<MenuItem>().Single(control => Equals(control.Header, scope));
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Hide();
+    }
+    Window OpenDialog(string title)
+    {
+        Wait(() => owner.OwnedWindows.Any(window => window.Title == title));
+        return owner.OwnedWindows.Single(window => window.Title == title);
+    }
+    DateTimeOffset SaveStep(string title)
+    {
+        var now = DateTimeOffset.UtcNow;
+        Wait(() => DateTimeOffset.UtcNow > now.AddMilliseconds(10));
+        Click(finish);
+        var dialog = OpenDialog("Сохранить шаг воспроизведения");
+        var nameEntered = DateTimeOffset.UtcNow;
+        dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = title;
+        Click(dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить")));
+        Wait(() => close.IsVisible && journal.IsEnabled);
+        return nameEntered;
+    }
+    void PressFilterShortcut()
+    {
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        owner.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F,
+            KeyModifiers = modifier | KeyModifiers.Shift });
+    }
+    JournalImport.Entry Entry(string url, DateTimeOffset time) =>
+        new(new Packet { Url = url, Method = "GET", Headers = [new("Authorization", "Bearer fixture-secret")] },
+            new Packet { Status = 200 }, time, 0);
+    Exchange[] Rows() => journal.ItemsSource?.OfType<Exchange>().ToArray() ?? [];
+
+    var hosts = Field<HashSet<string>>(owner, "hosts");
+    hosts.Add(selectedHost);
+    search.Text = "first-attempt";
+    Check(Equals(fileExport.Header, fullExport) && fileExport.IsEnabled, "the File menu labels the full journal export");
+    ChooseCommand("Начать шаг", selectedHost);
+    Check(finish.IsVisible && cancel.IsVisible, "a single selected host can be chosen from the step submenu");
+    var nameEntered = SaveStep("Промокод, попытка 2");
+    var saved = session.ReadReproductionSteps().Single();
+    Check(saved.Name == "Промокод, попытка 2" && saved.Host == selectedHost && saved.End <= nameEntered,
+        "saving records the selected host and freezes the end before editing the name");
+    Check(!export.IsVisible && !fileExport.IsEnabled && Equals(fileExport.Header, stepExport) &&
+        nativeExport.Header == stepExport && nativeExport.Command?.CanExecute(null) == false &&
+        owner.FindControl<TextBlock>("EmptyJournal")!.Text == "За этот шаг запросов не найдено",
+        "an empty step disables the scoped HAR command in the File and native menus");
+    PressFilterShortcut();
+    Check(!filterButton.IsEnabled && !scrim.IsVisible &&
+        owner.OwnedWindows.All(window => window.Title != filterDialogTitle),
+        "the filter button and shortcut are blocked while a step is open");
+
+    session.Import([
+        Entry("https://example.test/first-attempt", saved.Start.AddTicks(-1)),
+        Entry("https://example.test/on-start", saved.Start),
+        Entry("https://other.test/another-host", saved.Start),
+        Entry("https://example.test/on-end", saved.End),
+        Entry("https://example.test/late-response", saved.End.AddTicks(-1))]);
+    Call(owner, "RefreshJournal");
+    Wait(() => Rows().Length == 2 && export.IsVisible);
+    Check(Rows().Select(row => row.Path).SequenceEqual(new[] { "/late-response", "/on-start" }),
+        "the opened step uses its host and half-open interval for late entries");
+    Check(!search.IsEffectivelyEnabled && fileExport.IsEnabled && nativeExport.Command?.CanExecute(null) == true,
+        "the opened step suspends the ordinary search and enables HAR export after a row arrives");
+    using var archive = new MemoryStream();
+    CaptureTools.WriteHar(archive, Rows());
+    archive.Position = 0;
+    var har = JournalImport.ReadHar(archive).ToArray();
+    Check(har.Select(entry => entry.Request.Url).SequenceEqual(Rows().Select(row => row.Request.Url)) &&
+        har.All(entry => entry.Request.Headers.Any(header => header.Name == "Authorization" && header.Value == "[REDACTED]")),
+        "the visible step rows round-trip through the standard masked HAR export");
+
+    Click(close);
+    Wait(() => search.IsEffectivelyEnabled && Rows().Length == 1 && Rows()[0].Path == "/first-attempt");
+    Check(Equals(fileExport.Header, fullExport) && nativeExport.Header == fullExport && filterButton.IsEnabled &&
+        hosts.SetEquals([selectedHost]),
+        "leaving a step restores the full export and the ordinary filters");
+    PressFilterShortcut();
+    OpenDialog(filterDialogTitle).Close();
+    Wait(() => !scrim.IsVisible);
+
+    ChooseCommand("Начать шаг", selectedHost);
+    Click(cancel);
+    Check(session.ReadReproductionSteps().Length == 1 && session.Snapshot().Length == 5 && !finish.IsVisible,
+        "cancelling the next draft keeps the saved step and the traffic");
+    ChooseCommand("Открыть шаг…");
+    var listDialog = OpenDialog("Шаги воспроизведения");
+    Click(listDialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Открыть")));
+    Wait(() => close.IsVisible && Rows().Length == 2);
+
+    ChooseCommand("Начать шаг", "Все хосты");
+    SaveStep("Все хосты, второй шаг");
+    var allHosts = session.ReadReproductionSteps().Single(step => step.Name == "Все хосты, второй шаг");
+    session.Import([
+        Entry("https://example.test/selected-host", allHosts.Start),
+        Entry("https://other.test/other-host", allHosts.Start)]);
+    Call(owner, "RefreshJournal");
+    Wait(() => Rows().Length == 2 && Rows().Any(row => row.Path == "/other-host"));
+    Check(allHosts.Host == null && hosts.SetEquals([selectedHost]) &&
+        Rows().Select(row => row.Host).ToHashSet().SetEquals(["example.test", "other.test"]) &&
+        owner.FindControl<TextBlock>("ReproductionStepScope")!.Text!.Contains("Все хосты", StringComparison.Ordinal),
+        "choosing all hosts from the single-host submenu captures both hosts without changing the ordinary selection");
+    Console.WriteLine("PASS Avalonia: reproduction step commands, late rows, filters, empty state and HAR");
+}
+
+static void CheckJournalSelectionActions(MainWindow owner)
+{
+    const string host = "selection-actions.test";
+    var session = Field<TraceSession>(owner, "session");
+    session.Import(Enumerable.Range(1, 2).Select(number => new JournalImport.Entry(
+        new Packet { Url = $"https://{host}/{number}" }, new Packet { Status = 200, Text = $"item {number}" },
+        DateTimeOffset.Now, 0)));
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var bar = owner.FindControl<Border>("JournalSelectionBar")!;
+    var rows = journal.ItemsSource.Cast<Exchange>().Where(row => row.Host == host).ToArray();
+    journal.SelectedItem = rows[0];
+    Check(!bar.IsVisible, "the selection bar is hidden for a single entry");
+    journal.SelectedItems.Add(rows[1]);
+    var actions = ((StackPanel)bar.Child!).Children.OfType<Button>().ToArray();
+    Wait(() => bar.IsEffectivelyVisible && actions[0].Bounds.Width > 0);
+    Check(actions.Select(button => button.Content as string).SequenceEqual(["Сравнить", "Удалить", "Экспорт"]),
+        "the selection bar shows compare, delete and export in order");
+
+    Check(actions[0].Focus(NavigationMethod.Tab), "the compare button accepts keyboard focus");
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    ExchangeComparison? comparison = null;
+    Wait(() => (comparison = Field<Control?>(owner, "activeWorkspace") as ExchangeComparison) is { Left: not null, Right: not null });
+    Check(new[] { comparison!.Left!.Id, comparison.Right!.Id }.Order().SequenceEqual(rows.Select(row => row.Id).Order()),
+        "the compare button opens both selected journal entries");
+    Call(owner, "CloseWorkspace", comparison);
+    Wait(() => bar.IsEffectivelyVisible);
+    actions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !bar.IsVisible && !journal.ItemsSource.Cast<Exchange>().Any(row => row.Host == host));
+    Check(!session.Snapshot().Any(row => row.Host == host), "the delete button removes the selected journal entries");
+}
+
+static void CheckComparison(MainWindow owner)
+{
+    var loads = new int[150];
+    var entries = Enumerable.Range(0, loads.Length).Select(i => new Exchange
+    {
+        Id = i + 1, Request = new Packet { Url = i == 2 ? "https://example.test/other" : "https://example.test/items" },
+        Response = new Packet { Status = 200, Text = $"first{i} https://example.test/{new string('x', 240)}\n" + string.Join('\n', Enumerable.Range(1, 200).Select(n => $"same {n}")) + $"\nlast{i}" },
+        LoadDetails = () =>
+        {
+            if (Dispatcher.UIThread.CheckAccess()) throw new Exception("Journal detail loading ran on the UI thread");
+            Interlocked.Increment(ref loads[i]);
+            return i == loads.Length - 1 ? throw new JournalEntryExpiredException() : new object();
+        }
+    }).ToArray();
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 1000, Height = 500, Content = compare };
+    window.Show();
+    try
+    {
+        compare.AddEntries(entries);
+        var next = compare.FindControl<Button>("NextDifference")!;
+        var position = compare.FindControl<TextBlock>("DifferencePosition")!;
+        Wait(() => compare.FindControl<StackPanel>("DifferenceNavigation")!.IsVisible);
+        var editors = new[] { compare.FindControl<DiffText>("LeftEditor")!, compare.FindControl<DiffText>("RightEditor")! };
+        var resources = Application.Current!.Resources;
+        var originalWrap = resources["ToolWordWrap"];
+        foreach (bool wrap in new[] { true, false })
+        {
+            resources["ToolWordWrap"] = wrap;
+            Wait(() => editors.All(e => e.WordWrap == wrap && e.TextArea.TextView.VisualLinesValid
+                && e.TextArea.TextView.VisualLines.Any(l => l.FirstDocumentLine.LineNumber == 1 && (l.TextLines.Count > 1) == wrap)));
+        }
+        resources["ToolWordWrap"] = originalWrap;
+        Check(true, "long URLs reflow in both open comparison panes when wrap changes");
+        Check(loads.Take(2).All(n => n == 1) && loads.Skip(2).All(n => n == 0), "150 candidates load only the active pair");
+        void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click(next);
+        Check(position.Text == "Изменение 1 из 2", "first difference selected");
+        Click(compare.FindControl<Button>("LeftSearchButton")!);
+        var box = compare.GetVisualDescendants().OfType<TextBox>().Single(x => AutomationProperties.GetName(x) == "Найти слева");
+        box.Text = "first";
+        box.Text = "same 199";
+        Wait(() => compare.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Text == "1 из 1"));
+        Check(position.Text == "Изменение 1 из 2", "search inside a folded block preserves the difference");
+        Click(next);
+        Check(position.Text == "Изменение 2 из 2", "next difference continues from the original selection");
+
+        var leftDetails = compare.FindControl<TextBlock>("LeftDetails")!;
+        var rightDetails = compare.FindControl<TextBlock>("RightDetails")!;
+        var candidates = compare.FindControl<DataGrid>("Candidates")!;
+        bool UrlsAreOnlyInList() => compare.GetVisualDescendants().OfType<UrlPreview>()
+            .All(url => url.GetVisualAncestors().Contains(candidates));
+        IEnumerable<string?> VisibleCandidateUrls() => candidates.GetVisualDescendants().OfType<UrlPreview>()
+            .Where(url => url.IsEffectivelyVisible).Select(url => url.Text);
+        Check(leftDetails.Text!.StartsWith("#1 · ") && rightDetails.Text!.StartsWith("#2 · ") &&
+            VisibleCandidateUrls().Contains(entries[0].Request.Url) && UrlsAreOnlyInList(),
+            "an identical URL appears only in the candidate list");
+        Check(candidates.GetVisualDescendants().OfType<SelectableTextBlock>().First().FontSize == (double)resources["GridFontSize"]!
+            && candidates.RowHeight == (double)resources["JournalRowHeight"]!, "candidate URLs and rows use journal sizing");
+        CheckBox Selector(long id, string name) => candidates.GetVisualDescendants().OfType<CheckBox>()
+            .First(check => check.DataContext is ComparisonCandidate candidate && candidate.Exchange.Id == id &&
+                AutomationProperties.GetName(check) == name);
+        void Choose(CheckBox check)
+        {
+            window.UpdateLayout();
+            var point = check.TranslatePoint(new Rect(check.Bounds.Size).Center, window)!.Value;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+        }
+
+        var checkedLeft = Selector(1, "Сравнить слева");
+        Check(checkedLeft.IsChecked == true && checkedLeft.GetVisualDescendants().OfType<Border>()
+            .Single(border => border.Name == "Box").Bounds.Size == new Size(15, 15), "comparison uses the standard checkbox");
+        Choose(checkedLeft);
+        Check(checkedLeft.IsChecked == true && compare.Left == entries[0], "clicking the checked request keeps its assignment");
+        Choose(Selector(1, "Сравнить справа"));
+        Check(compare.Left == entries[1] && compare.Right == entries[0] && checkedLeft.IsChecked == false,
+            "choosing the same request on the other side swaps the pair");
+        Choose(Selector(3, "Сравнить справа"));
+        var visibleUrls = VisibleCandidateUrls().ToArray();
+        Check(compare.Right == entries[2] && visibleUrls.Contains(entries[1].Request.Url) &&
+            visibleUrls.Contains(entries[2].Request.Url) && UrlsAreOnlyInList(),
+            "different URLs appear only in the candidate list");
+        compare.AddEntries([entries[^1]], selectRight: true);
+        Wait(() => compare.FindControl<TextBlock>("Summary")!.Text?.Contains("удалены из журнала") == true);
+        Check(loads[^1] == 1, "expired candidate is reported when selected");
+    }
+    finally { compare.Stop(); window.Close(); }
+}
+
+static void CheckEvictedPair(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    session.Import(Enumerable.Range(1, 3).Select(i => new JournalImport.Entry(
+        new Packet { Url = "https://retention.test/" + i }, new Packet { Status = 200, Text = $"item {i}" }, DateTimeOffset.Now, 0)));
+    var rows = session.Snapshot().Where(row => row.Host == "retention.test").ToArray();
+    var compare = new ExchangeComparison(owner);
+    try
+    {
+        compare.AddEntries(rows);
+        var differences = compare.FindControl<StackPanel>("DifferenceNavigation")!;
+        Wait(() => differences.IsVisible);
+        foreach (var row in rows) session.Remove(row.Id);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        compare.AddEntries([rows[0]]);
+        Wait(() => differences.IsVisible);
+        Check(rows[0].Response.Text != rows[1].Response.Text, "active pair remains readable after eviction and collection");
+        compare.AddEntries([rows[2]], selectRight: true);
+        Wait(() => compare.FindControl<TextBlock>("Summary")!.Text?.Contains("удалены из журнала") == true);
+        Console.WriteLine("PASS unselected body is released after eviction");
+    }
+    finally { compare.Stop(); }
+}
+
+static void CheckInspectorTabs(MainWindow owner)
+{
+    const string host = "inspector-tabs.test";
+    var session = Field<TraceSession>(owner, "session");
+    using var pixel = new SkiaSharp.SKBitmap(1, 1);
+    using var png = pixel.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+    var now = DateTimeOffset.Now;
+    string longValue = new('x', 450);
+    session.Import([
+        new(new Packet { Url = $"https://{host}/json" }, new Packet { Status = 200,
+            Text = $$$"""[{"AssetType":1,"MarketValue":280.12,"Currency":"RUR","Optional":null,"LongValue":"{{{longValue}}}","Nested":{"Value":"{{{longValue}}}"}}]""" }, now, 0),
+        new(new Packet { Url = $"https://{host}/cached.png" }, new Packet { Status = 304 }, now, 0),
+        new(new Packet { Url = $"https://{host}/image.png" },
+            new Packet { Status = 200, Headers = [new("Content-Type", "image/png")], Body = png.ToArray() }, now, 0),
+        new(new Packet { Url = $"wss://{host}/socket?channel=quotes" }, new Packet { Status = 101 }, now, 0, new SocketHistory()),
+        new(new Packet { Url = $"wss://{host}/socket-no-frames" }, new Packet { Status = 101 }, now, 0)
+    ]);
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var rows = journal.ItemsSource.Cast<Exchange>().Where(row => row.Host == host).ToArray();
+    var request = owner.FindControl<PacketInspector>("RequestInspector")!;
+    var response = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var responseTabs = response.FindControl<TabControl>("Tabs")!;
+    var requestHeaders = request.FindControl<TabItem>("HeadersTab")!;
+    var body = response.FindControl<TabItem>("BodyTab")!;
+    var tree = response.FindControl<TabItem>("TreeTab")!;
+    var image = response.FindControl<TabItem>("ImageTab")!;
+    var info = response.FindControl<TextBlock>("ImageInfo")!;
+    var app = (App)Application.Current!;
+
+    static Border TabHighlight(TabItem tab) =>
+        tab.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "PacketTabHighlight");
+    static Border TabBackground(TabItem tab) => (Border)TabHighlight(tab).GetVisualParent()!;
+
+    void Select(string path) => journal.SelectedItem = rows.Single(row => row.Path == path);
+    ContextMenu OpenTabMenu(TabItem source)
+    {
+        Wait(() => source.IsEffectivelyVisible && source.Bounds.Width > 0);
+        owner.UpdateLayout();
+        var menu = source.ContextMenu!;
+        var point = source.TranslatePoint(new Rect(source.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        Wait(() => source.IsPointerOver);
+        owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        Wait(() => menu.IsOpen);
+        return menu;
+    }
+
+    void Toggle(TabItem source, string caption, bool visible)
+    {
+        var menu = OpenTabMenu(source);
+        var option = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, caption));
+        Check(option.IsChecked == visible && option.IsEnabled, $"the tab menu shows the visibility of {caption}");
+        option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
+
+    Select("/json");
+    var requestRaw = request.FindControl<TabItem>("RawTab")!;
+    var responseRaw = response.FindControl<TabItem>("RawTab")!;
+    var requestTree = request.FindControl<TabItem>("TreeTab")!;
+    var rightCorners = new CornerRadius(0, 5, 5, 0);
+    Toggle(requestHeaders, "Raw", true);
+    Check(!requestRaw.IsVisible && responseRaw.IsVisible, "request and response tabs have independent visibility");
+    Check(TabBackground(requestTree).CornerRadius == rightCorners, "rounding moves to the last visible tab");
+    Toggle(requestHeaders, "Raw", false);
+    Check(TabBackground(requestRaw).CornerRadius == rightCorners && TabBackground(requestTree).CornerRadius == default,
+        "restoring the last tab moves the rounding back");
+
+    responseTabs.SelectedItem = body;
+    Select("/cached.png");
+    Wait(() => responseTabs.SelectedItem == image && info.Text?.Contains("304") == true);
+    Check(!body.IsVisible && !tree.IsVisible && responseRaw.IsVisible,
+        "a cached image defaults to the image preview and keeps Raw available");
+    Toggle(image, "Тело", false);
+    Check(body.IsVisible && !tree.IsVisible, "the image tab menu can show the response body");
+    using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
+        Check(config.RootElement.GetProperty("ResponseInspectorTabs").GetProperty("Image:BodyTab").GetBoolean(),
+            "image tab visibility is saved separately");
+    Toggle(image, "Тело", true);
+    Toggle(image, "Изображение", true);
+    Check(!image.IsVisible && responseTabs.SelectedItem is TabItem { IsVisible: true },
+        "hiding the current tab selects a visible fallback");
+    Toggle((TabItem)responseTabs.SelectedItem!, "Изображение", false);
+    responseTabs.SelectedItem = image;
+    Select("/image.png");
+    Wait(() => response.FindControl<Image>("PreviewImage")!.Source != null);
+    Check(!body.IsVisible && !tree.IsVisible, "an image payload renders with the default image tabs");
+
+    var responseHeaders = response.FindControl<TabItem>("HeadersTab")!;
+    var timing = response.FindControl<TabItem>("TimingTab")!;
+    foreach (string theme in new[] { "Meadow", "Signal" })
+    {
+        app.ApplyTheme(theme);
+        var highlight = TabHighlight(image);
+        Check(Equals(highlight.Background, app.Resources["Selection"]) && highlight.CornerRadius == new CornerRadius(5) &&
+            Equals(TabBackground(image).Background, app.Resources["SurfaceAlt"]) && TabBackground(image).CornerRadius == default,
+            $"inspector tabs keep a continuous background between tabs and a rounded selection in {theme}");
+        Check(!responseHeaders.IsSelected && !timing.IsSelected &&
+            TabBackground(responseHeaders).CornerRadius == new CornerRadius(5, 0, 0, 5) &&
+            TabBackground(timing).CornerRadius == rightCorners,
+            $"inactive outer tabs use the same corner radius as the selection in {theme}");
+    }
+    Select("/json");
+    Check(body.IsVisible && tree.IsVisible && !image.IsVisible, "JSON responses keep body and tree tabs");
+    responseTabs.SelectedItem = tree;
+    CheckPacketTreeContrast(owner, response);
+    CheckPacketTreeWrap(owner, response);
+    app.ApplyTheme("Paper");
+
+    var requestTabs = request.FindControl<TabControl>("Tabs")!;
+    var parameters = request.FindControl<TabItem>("ParametersTab")!;
+    var requestBody = request.FindControl<TabItem>("BodyTab")!;
+    var socket = response.FindControl<TabItem>("SocketTab")!;
+    requestTabs.SelectedItem = parameters;
+    Select("/socket");
+    Check(!parameters.IsVisible && !requestBody.IsVisible && !requestTree.IsVisible &&
+        !body.IsVisible && !tree.IsVisible && socket.IsVisible && responseTabs.SelectedItem == socket &&
+        requestTabs.SelectedItem is TabItem { IsVisible: true } && requestRaw.IsVisible && responseRaw.IsVisible,
+        "WebSocket requests and responses hide payload tabs and keep Raw and the frame inspector");
+    var requestMenu = OpenTabMenu(requestHeaders);
+    var requestOptions = requestMenu.ItemsView.OfType<MenuItem>().Select(item => item.Header).ToArray();
+    Check(requestOptions.Contains("Raw") && !requestOptions.Any(header => header is "Параметры" or "Тело" or "Дерево"),
+        "the WebSocket tab menu omits unavailable payload tabs");
+    requestMenu.Close();
+
+    Select("/socket-no-frames");
+    Check(!parameters.IsVisible && !requestBody.IsVisible && !tree.IsVisible && !socket.IsVisible &&
+        responseTabs.SelectedItem is TabItem { IsVisible: true },
+        "a WebSocket record without captured frames still hides the payload tabs");
+    Select("/json");
+    Check(parameters.IsVisible && requestBody.IsVisible && requestTree.IsVisible &&
+        body.IsVisible && tree.IsVisible && !socket.IsVisible,
+        "switching back to HTTP restores its request and response tabs");
+
+    session.Remove(rows.Select(row => row.Id).ToArray());
+    Call(owner, "RefreshJournal");
+}
+
+static void CheckPacketTreeContrast(MainWindow owner, PacketInspector inspector)
+{
+    var tree = inspector.FindControl<TreeView>("BodyTree")!;
+    Wait(() => tree.Items.Count == 1);
+    var root = (TreeViewItem)tree.Items[0]!;
+    var item = (TreeViewItem)root.Items[0]!;
+    item.IsExpanded = true;
+    var fields = item.Items.OfType<TreeViewItem>().ToArray();
+    var selected = fields[0];
+    var hovered = fields[1];
+    var captions = fields.Prepend(item).Prepend(root).SelectMany(node => ((TextBlock)node.Header!).Inlines!.OfType<Run>()).ToArray();
+    var app = (App)Application.Current!;
+
+    static Border Row(TreeViewItem node) => node.GetVisualDescendants().OfType<Border>()
+        .Single(border => border.Name == "PART_LayoutRoot");
+    Point BackgroundPoint(TreeViewItem node)
+    {
+        var row = Row(node);
+        return row.TranslatePoint(new Point(row.Bounds.Width - 16, row.Bounds.Height / 2), owner)!.Value;
+    }
+
+    Wait(() => selected.Bounds.Width > 0);
+    owner.UpdateLayout();
+    var selectedPoint = BackgroundPoint(selected);
+    owner.MouseMove(selectedPoint);
+    owner.MouseDown(selectedPoint, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(selectedPoint, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => selected.IsSelected && Row(selected).IsPointerOver);
+    Check(Equals(Row(selected).Background, app.Resources["PacketTreeSelection"]) &&
+        Equals(Row(selected).BorderBrush, app.Resources["Accent"]), "the selected JSON row keeps its selection style under the pointer");
+    owner.MouseMove(BackgroundPoint(hovered));
+    Wait(() => hovered.IsPointerOver);
+
+    foreach (var (theme, _, _) in App.Themes)
+    {
+        app.ApplyTheme(theme);
+        using var frame = owner.CaptureRenderedFrame()!;
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+        Color PaintedBackground(TreeViewItem node)
+        {
+            var point = BackgroundPoint(node);
+            var pixel = bitmap.GetPixel((int)point.X, (int)point.Y);
+            return Color.FromRgb(pixel.Red, pixel.Green, pixel.Blue);
+        }
+
+        var backgrounds = new[] { PaintedBackground(selected), PaintedBackground(hovered), PaintedBackground(fields[2]) };
+        double minimumContrast = backgrounds.Min(background => captions.Min(caption =>
+            Contrast(background, ((ISolidColorBrush)caption.Foreground!).Color)));
+        Check(backgrounds.Distinct().Count() == backgrounds.Length && minimumContrast >= 4.5,
+            $"JSON tree text remains readable on normal, hovered and selected rows in {theme} ({minimumContrast:F2}:1)");
+    }
+}
+
+static void CheckPacketTreeWrap(MainWindow owner, PacketInspector inspector)
+{
+    var toggle = inspector.FindControl<CheckBox>("TreeWrap")!;
+    var menu = owner.FindControl<MenuItem>("WrapMenu")!;
+    var requestToggle = owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<CheckBox>("TreeWrap")!;
+    var tree = inspector.FindControl<TreeView>("BodyTree")!;
+    var root = (TreeViewItem)tree.Items[0]!;
+    var item = (TreeViewItem)root.Items[0]!;
+    var value = (TreeViewItem)item.Items[4]!;
+    var nested = (TreeViewItem)item.Items[5]!;
+    var row = (TextBlock)value.Header!;
+    Wait(() => row.Bounds.Width > 0);
+    Check(toggle.IsChecked == false && row.TextLayout.TextLines is [{ HasCollapsed: true }],
+        "JSON tree starts with long values shortened to one line");
+
+    Check(toggle.Focus(), "the JSON tree wrap option can receive keyboard focus");
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => toggle.IsChecked == true && row.TextLayout.TextLines.Count > 1);
+    Check(row.Bounds.Height + 1 >= row.TextLayout.Height && row.TextLayout.TextLines.All(line => !line.HasCollapsed)
+        && root.IsExpanded && item.IsExpanded && ((TreeViewItem)item.Items[0]!).IsSelected,
+        "wrapping shows the entire JSON value and keeps the expanded and selected nodes");
+    Check(menu.IsChecked && requestToggle.IsChecked == true,
+        "the response tree turns on the shared wrap option for both inspectors");
+
+    nested.IsExpanded = true;
+    var nestedRow = (TextBlock)((TreeViewItem)nested.Items[0]!).Header!;
+    Wait(() => nestedRow.Bounds.Width > 0 && nestedRow.TextLayout.TextLines.Count > 1);
+    Check(nestedRow.TextLayout.TextLines.All(line => !line.HasCollapsed),
+        "nodes expanded after enabling wrapping show their full values");
+
+    var point = toggle.TranslatePoint(new Rect(toggle.Bounds.Size).Center, owner)!.Value;
+    owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => toggle.IsChecked == false && nestedRow.TextLayout.TextLines is [{ HasCollapsed: true }]);
+    Check(!menu.IsChecked && requestToggle.IsChecked == false && nested.IsExpanded
+        && row.TextLayout.TextLines is [{ HasCollapsed: true }],
+        "disabling wrapping restores single lines without collapsing the tree");
+
+    menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Wait(() => toggle.IsChecked == true && row.TextLayout.TextLines.Count > 1);
+    Check(nestedRow.TextLayout.TextLines.Count > 1 && nestedRow.TextLayout.TextLines.All(line => !line.HasCollapsed),
+        "enabling wrapping from settings shows the entire JSON value in the tree");
+    menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+}
+
+static void CheckJournalWebSocketIndicator(MainWindow owner)
+{
+    const string socketUrl = "wss://socket-indicator.test/live";
+    const string harUrl = "wss://socket-indicator.test/imported";
+    const string httpUrl = "https://socket-indicator.test/page";
+    var session = Field<TraceSession>(owner, "session");
+    var record = session.RecordSocket(new Packet { Url = socketUrl }, new Packet { Status = 101 }, 46);
+    session.Import([
+        new(new Packet { Url = harUrl }, new Packet { Status = 101 }, DateTimeOffset.Now, 1, new SocketHistory()),
+        new(new Packet { Url = httpUrl }, new Packet { Status = 200 }, DateTimeOffset.Now, 1)
+    ]);
+    var samples = session.Snapshot().Where(item => item.Host == "socket-indicator.test").ToArray();
+    var live = samples.Single(item => item.Request.Url == socketUrl);
+    var grid = owner.FindControl<DataGrid>("Journal")!;
+    var column = grid.Columns.Single(c => Equals(c.Header, "Статус"));
+    var previousWidth = column.Width;
+    var resources = Application.Current!.Resources;
+    var previousFont = resources["SecondaryFontSize"];
+
+    Border? FindStatus(Exchange row) => grid.GetVisualDescendants().OfType<DataGridRow>()
+        .SingleOrDefault(item => ReferenceEquals(item.DataContext, row))?.GetVisualDescendants()
+        .OfType<Border>().SingleOrDefault(badge => badge.Classes.Contains("journalStatus"));
+    IconGlyph Indicator(Border status) => status.GetVisualDescendants().OfType<IconGlyph>()
+        .Single(glyph => glyph.Classes.Contains("journalSocketState"));
+
+    try
+    {
+        Call(owner, "RefreshJournal");
+        Wait(() => grid.ItemsSource.Cast<Exchange>().Contains(live));
+        grid.SelectedItem = live;
+        grid.ScrollIntoView(live, column);
+        Wait(() => FindStatus(live) is { } badge && Indicator(badge).IsEffectivelyVisible);
+        var status = FindStatus(live)!;
+        var indicator = Indicator(status);
+        Check(indicator.Kind == "Connect" && Equals(ToolTip.GetTip(status), "WebSocket открыт"),
+            "an open WebSocket shows a plug beside the HTTP status");
+
+        column.Width = new DataGridLength(column.MinWidth);
+        resources["SecondaryFontSize"] = 19d;
+        Wait(() => status.GetVisualDescendants().OfType<TextBlock>().Any(text => text.FontSize == 19));
+        owner.UpdateLayout();
+        var cell = status.FindAncestorOfType<DataGridCell>()!;
+        Check(indicator.Bounds.Width == 14 && indicator.TranslatePoint(new Point(14, 0), cell)!.Value.X <= cell.Bounds.Width,
+            "the plug fits the original minimum status column width at the largest font size");
+
+        Task.Run(async () => await record(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто")))
+            .GetAwaiter().GetResult();
+        Wait(() => indicator.Kind == "Unplug");
+        Check(Equals(ToolTip.GetTip(status), "WebSocket закрыт") && ReferenceEquals(grid.SelectedItem, live),
+            "closing on the capture thread updates the same selected row");
+
+        foreach (var row in samples.Where(item => item != live))
+        {
+            grid.ScrollIntoView(row, column);
+            Wait(() => FindStatus(row) != null);
+            Check(!Indicator(FindStatus(row)!).IsVisible, "HTTP and imported sockets without a known state have no indicator");
+        }
+    }
+    finally
+    {
+        resources["SecondaryFontSize"] = previousFont;
+        column.Width = previousWidth;
+        session.Remove(samples.Select(row => row.Id));
+        Call(owner, "RefreshJournal");
+    }
+}
+
+static void CheckJournalInspector(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    string longValue = "a=" + new string('x', 450);
+    string url = "https://a.test/inspect?value=" + new string('a', 450);
+    session.Import([new(new Packet { Url = url, Headers = [new("Host", "a.test")] },
+        new Packet { Status = 200, Text = "{}", Headers = [new("Set-Cookie", longValue), new("Set-Cookie", "b=2")] }, DateTimeOffset.Now, 42)]);
+    Call(owner, "RefreshJournal");
+    var grid = owner.FindControl<DataGrid>("Journal")!;
+    grid.SelectedItem = grid.ItemsSource.Cast<Exchange>().Single(x => x.Request.Url == url);
+    var tls = grid.Columns.OfType<DataGridTextColumn>().Single(column => Equals(column.Header, "TLS"));
+    Check(tls.Binding is BindingBase { Mode: BindingMode.OneWay }, "TLS cells only read the recorded encryption state");
+    var inspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var tabs = inspector.FindControl<TabControl>("Tabs")!;
+    Check(!tabs.Items.OfType<TabItem>().Any(item => Equals(item.Header, "Поиск")), "journal response omits query tab");
+    CheckInspectorFind(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Host");
+    CheckInspectorFind(owner, inspector, "Set-Cookie");
+    tabs.SelectedItem = inspector.FindControl<TabItem>("HeadersTab");
+    var rows = inspector.FindControl<ItemsControl>("HeaderRows")!;
+    Wait(() => rows.GetVisualDescendants().OfType<HeaderValue>().Count() == 2);
+    var values = rows.GetVisualDescendants().OfType<HeaderValue>().ToArray();
+    Check(values.Select(h => h.Text).SequenceEqual([longValue, "b=2"]),
+        "journal displays repeated headers in wire order");
+    values[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
+    Check(values[0].TextWrapping == Avalonia.Media.TextWrapping.Wrap, "long header value expands in place");
+    Check(owner.FindControl<UrlPreview>("ExchangeUrl")!.Text == url, "inspector keeps complete selectable URL");
+    tabs.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
+    var transform = inspector.FindControl<Button>("TransformButton")!;
+    var map = owner.FindControl<Button>("SelectedMapButton")!;
+    Wait(() => transform.IsEffectivelyVisible && transform.Bounds.Width > 0 && map.Bounds.Width > 0);
+    Check(map.Bounds.Size == new Size(22, 22) && transform.Bounds.Size == map.Bounds.Size
+        && transform.Content is IconGlyph { Kind: "JsonBraces" }, "inspector actions are compact and JSON uses braces");
+    var row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(r => Equals(r.DataContext, grid.SelectedItem));
+    var highlight = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
+    Check(grid.RowHeight == 24 && highlight.RadiusX == 6 && highlight.StrokeThickness == 1, "compact journal has rounded selected row");
+    grid.CurrentColumn = grid.Columns[1];
+    grid.Focus();
+    var activeCell = row.GetVisualDescendants().OfType<DataGridCell>().Single(cell => cell.Classes.Contains(":current"));
+    Check(activeCell.BorderThickness == new Thickness(0, 0, 0, 1)
+        && !activeCell.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "CurrencyVisual" or "FocusVisual"),
+        "current journal cell uses an underline without a white focus frame");
+    var history = new SocketHistory();
+    var incoming = new SocketMessage(DateTimeOffset.Now, "От сервера", "text", 2, "{}"u8.ToArray());
+    var ping = new SocketMessage(DateTimeOffset.Now, "От сервера", "ping", 8, [], "Доступны метаданные");
+    var outgoing = new SocketMessage(DateTimeOffset.Now, "К серверу", "text", 2, "{}"u8.ToArray());
+    var disconnect = new SocketMessage(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто");
+    history.Append(incoming);
+    history.Append(ping);
+    history.Append(disconnect);
+    inspector.Show(new Exchange { Request = new Packet { Url = "wss://a.test/feed" }, Response = new Packet { Status = 101 }, Socket = history });
+    var socket = inspector.FindControl<DataGrid>("SocketTable")!;
+    Wait(() => socket.SelectedItem is SocketMessage && socket.GetVisualDescendants().OfType<DataGridRow>().Any(r => r.IsSelected));
+    var socketRow = socket.GetVisualDescendants().OfType<DataGridRow>().Single(r => r.IsSelected);
+    var socketHighlight = socketRow.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
+    Check(socket.HeadersVisibility == DataGridHeadersVisibility.None && socket.Columns[0] is DataGridTemplateColumn
+        && socketRow.GetVisualDescendants().OfType<IconGlyph>().Any(icon => icon is { Kind: "ArrowDown", Width: 12, Height: 12 }),
+        "WebSocket events show a compact direction icon in the first column and no column headers");
+    Check(socket.RowHeight == grid.RowHeight
+        && Equals(socketRow.Foreground, row.Foreground) && Equals(socketRow.Background, row.Background)
+        && Equals(socketHighlight.Fill, highlight.Fill) && Equals(socketHighlight.Stroke, highlight.Stroke)
+        && socketHighlight.StrokeThickness == highlight.StrokeThickness && socketHighlight.RadiusX == highlight.RadiusX,
+        "WebSocket events share journal row sizing, colors and selection outline");
+    var direction = inspector.FindControl<ComboBox>("SocketDirectionFilter")!;
+    var firstTab = inspector.FindControl<TabItem>("HeadersTab")!;
+    var socketTab = inspector.FindControl<TabItem>("SocketTab")!;
+    Point Position(Control control) => control.TranslatePoint(default, inspector)!.Value;
+    double CenterY(Control control) => Position(control).Y + control.Bounds.Height / 2;
+    bool FilterFitsHeader() => direction.IsEffectivelyVisible && direction.Bounds.Width > 0
+        && Math.Abs(CenterY(direction) - CenterY(firstTab)) <= 2
+        && Position(direction).Y + direction.Bounds.Height <= Position(socket).Y
+        && Math.Abs(inspector.Bounds.Width - Position(direction).X - direction.Bounds.Width - 7) <= 1
+        && tabs.Items.OfType<TabItem>().Where(tab => tab.IsEffectivelyVisible)
+            .All(tab => Position(tab).X + tab.Bounds.Width <= Position(direction).X);
+    Wait(FilterFitsHeader);
+    inspector.MaxWidth = 420;
+    Wait(() => inspector.Bounds.Width <= 420 && FilterFitsHeader());
+    inspector.ClearValue(Control.MaxWidthProperty);
+    tabs.SelectedItem = firstTab;
+    Check(!direction.IsEffectivelyVisible, "WebSocket direction filter hides on other inspector tabs");
+    tabs.SelectedItem = socketTab;
+    Wait(FilterFitsHeader);
+    Console.WriteLine("PASS WebSocket direction filter aligns with the tabs at the right edge, including in a narrow inspector");
+    var socketEditor = (ToolTextEditor)inspector.FindControl<ContentControl>("SocketBodyHost")!.Content!;
+    socket.SelectedItem = ping;
+    direction.SelectedIndex = 1;
+    Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([incoming, ping]) && ReferenceEquals(socket.SelectedItem, ping),
+        "incoming WebSocket filter preserves a matching selection");
+    Check(ping.Sample.Contains("ping · 8 Б") && socketEditor.Text.Contains("служебных кадров"),
+        "metadata-only WebSocket events show the saved type, size and reason");
+    direction.SelectedIndex = 2;
+    Check(!socket.ItemsSource.Cast<SocketMessage>().Any() && socket.SelectedItem is null && socketEditor.Text.Length == 0,
+        "empty WebSocket filter clears the previous selection and preview");
+    history.Append(outgoing);
+    inspector.RefreshSocket();
+    Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([outgoing]) && Equals(socket.SelectedItem, outgoing),
+        "live WebSocket events respect the active filter");
+    direction.SelectedIndex = 0;
+    Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([incoming, ping, disconnect, outgoing]),
+        "resetting the WebSocket filter restores all events in order");
+    var capturedPong = new SocketMessage(DateTimeOffset.Now, "От сервера", "pong", 3, [0x00, 0xFF, 0x41]);
+    history.Append(capturedPong);
+    inspector.RefreshSocket();
+    socket.SelectedItem = capturedPong;
+    Check(capturedPong.Sample.Contains("pong · 3 Б") && socketEditor.Text == "00FF41",
+        "WebSocket inspector opens saved control frame bytes as hex");
+    var socketSearch = inspector.FindControl<TextBox>("SocketSearch")!;
+    var socketCount = inspector.FindControl<TextBlock>("SocketCount")!;
+    var closeSocketSearch = inspector.FindControl<Button>("CloseSocketSearchButton")!;
+    var socketSearchPanel = inspector.FindControl<Border>("SocketSearchPanel")!;
+    var findModifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+    void PressFind()
+    {
+        owner.KeyPress(Key.F, findModifier, PhysicalKey.F, "f");
+        owner.KeyRelease(Key.F, findModifier, PhysicalKey.F, "f");
+    }
+    void OpenFrameSearch()
+    {
+        Check(socket.Focus(), "WebSocket frame list accepts focus");
+        PressFind();
+        Wait(() => socketSearchPanel.IsEffectivelyVisible && socketSearch.IsFocused && closeSocketSearch.Bounds.Height > 0);
+    }
+    var searchBytes = System.Text.Encoding.UTF8.GetBytes(new string('x', 170) + "Сигнал");
+    var receivedMatch = new SocketMessage(DateTimeOffset.Now, "От сервера", "text", (ulong)searchBytes.Length, searchBytes);
+    history.Append(receivedMatch);
+    inspector.RefreshSocket();
+    Check(!socketSearchPanel.IsEffectivelyVisible, "WebSocket content search starts hidden");
+    owner.UpdateLayout();
+    inspector.MaxWidth = 300;
+    OpenFrameSearch();
+    owner.UpdateLayout();
+    CheckInspectorSearchSize(socketSearchPanel, socketSearch, "WebSocket list search");
+    double searchCenterShift = CenterY(socketSearch) - CenterY(closeSocketSearch);
+    Check(Position(socketSearchPanel).Y + socketSearchPanel.Bounds.Height <= Position(socket).Y && Math.Abs(searchCenterShift) <= 1,
+        "WebSocket search and its close button sit above the results in a narrow inspector");
+    owner.KeyTextInput("сигнал");
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch]));
+    Check(!receivedMatch.Sample.Contains("Сигнал") && socketCount.Text == "Найдено: 1" &&
+        Equals(socket.SelectedItem, receivedMatch) && socketEditor.Text.EndsWith("Сигнал"),
+        "WebSocket search matches full frame content case-insensitively and opens the result");
+    direction.SelectedIndex = 2;
+    Check(!socket.ItemsSource.Cast<SocketMessage>().Any() && socketCount.Text == "Найдено: 0" &&
+        socketEditor.Text.Length == 0, "WebSocket search combines with the direction filter");
+    var sentMatch = receivedMatch with { Direction = "К серверу" };
+    history.Append(sentMatch);
+    history.Append(outgoing);
+    inspector.RefreshSocket();
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([sentMatch]));
+    Check(socketCount.Text == "Найдено: 1", "new WebSocket frames are searched with the active filters");
+    owner.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([outgoing, sentMatch, outgoing]));
+    Check(!socketSearchPanel.IsEffectivelyVisible && socket.IsKeyboardFocusWithin && socketCount.Text == "Показано: 3",
+        "closing WebSocket search restores table focus and preserves the direction filter");
+    direction.SelectedIndex = 0;
+    OpenFrameSearch();
+    socketSearch.Text = "ff41";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([capturedPong]));
+    Check(socketEditor.Text == "00FF41", "WebSocket search includes hex payloads");
+    socketSearch.Text = "служебных кадров";
+    Wait(() => !socket.ItemsSource.Cast<SocketMessage>().Any());
+    Check(socketCount.Text == "Найдено: 0", "WebSocket content search excludes metadata-only reasons");
+    socketSearch.Text = "0fF";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([capturedPong]));
+    Check(socketCount.Text == "Найдено: 1", "hex search accepts mixed case and a match starting on the second nibble");
+    socketSearch.Text = "служебных кадров";
+    socketSearch.Text = "сигнал";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch, sentMatch]));
+    Check(socketCount.Text == "Найдено: 2", "changing queries quickly publishes only the latest WebSocket matches");
+    socket.SelectedItem = receivedMatch;
+    Check(socketEditor.TextArea.Focus(), "WebSocket frame content accepts focus");
+    PressFind();
+    var frameSearch = Field<AvaloniaEdit.Search.SearchPanel>(socketEditor, "search");
+    Wait(() => !frameSearch.IsClosed && frameSearch.GetVisualDescendants().OfType<TextBox>()
+        .Any(box => box.Name == "PART_searchTextBox" && box.IsFocused));
+    owner.KeyTextInput("Сигнал");
+    Wait(() => socketEditor.SelectedText == "Сигнал");
+    Check(socketSearchPanel.IsEffectivelyVisible && socketSearch.Text == "сигнал"
+        && socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch, sentMatch]),
+        "Ctrl+F in the selected WebSocket frame works while the list search is active");
+    owner.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Wait(() => frameSearch.IsClosed);
+    Check(socketSearchPanel.IsEffectivelyVisible && socketSearch.Text == "сигнал",
+        "Escape in the frame closes only the focused search");
+    OpenFrameSearch();
+    closeSocketSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !socketSearchPanel.IsEffectivelyVisible && socket.ItemsSource.Cast<SocketMessage>().Contains(receivedMatch));
+    var binaryPreview = new byte[32 * 1024];
+    binaryPreview[^1] = 0xff;
+    var binaryFrame = new SocketMessage(DateTimeOffset.Now, "От сервера", "binary", (ulong)binaryPreview.Length, binaryPreview);
+    history.Append(binaryFrame);
+    inspector.RefreshSocket();
+    socket.SelectedItem = binaryFrame;
+    Check(!socketEditor.WordWrap && socketEditor.Text == Convert.ToHexString(binaryPreview),
+        "large WebSocket frames preserve contiguous, searchable hex without wrapping");
+    inspector.ClearValue(Control.MaxWidthProperty);
+    var composer = new PacketInspector();
+    composer.Configure(true);
+    Check(composer.FindControl<TabItem>("QueryTab")!.IsVisible, "composer retains its query tab");
+    grid.SelectedItem = null;
+}
+
+static void CheckInspectorFind(MainWindow owner, PacketInspector inspector, string needle)
+{
+    var tabs = inspector.FindControl<TabControl>("Tabs")!;
+    var modifier = OperatingSystem.IsMacOS() ? Avalonia.Input.RawInputModifiers.Meta : Avalonia.Input.RawInputModifiers.Control;
+    foreach (string name in new[] { "HeadersTab", "RawTab" })
+    {
+        var tab = inspector.FindControl<TabItem>(name)!;
+        tabs.SelectedItem = tab;
+        Wait(() => tab.IsLoaded && tab.Bounds.Width > 0);
+        Check(tab.Focus(), $"{needle}: focus {name}");
+        owner.KeyPress(Avalonia.Input.Key.F, modifier, Avalonia.Input.PhysicalKey.F, "f");
+        owner.KeyRelease(Avalonia.Input.Key.F, modifier, Avalonia.Input.PhysicalKey.F, "f");
+        var host = inspector.FindControl<ContentControl>(name == "RawTab" ? "RawHost" : "HeaderSearchHost")!;
+        var editor = (ToolTextEditor)host.Content!;
+        Wait(() => editor.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsFocused));
+        owner.KeyTextInput(needle);
+        Wait(() => editor.SelectedText == needle);
+        Check(editor.IsReadOnly && editor.SelectionLength == needle.Length, $"{needle}: keyboard search selects a match in {name}");
+        owner.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+        owner.KeyRelease(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+        Wait(() => Field<AvaloniaEdit.Search.SearchPanel>(editor, "search").IsClosed);
+        if (name == "HeadersTab")
+            inspector.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "К таблице заголовков"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+}
+
+static void CheckRawInspectors(MainWindow owner)
+{
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    journal.SelectedItem = journal.ItemsSource.Cast<Exchange>().First();
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Signal", checkMatchContrast: true);
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Midnight");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Harbor");
+    CheckRawBackground(owner, owner.FindControl<PacketInspector>("ResponseInspector")!, "Paper");
+    journal.SelectedItem = null;
+}
+
+static void CheckInspectorSearchSize(Border frame, TextBox field, string caption)
+{
+    var inset = field.TranslatePoint(default, frame)!.Value;
+    double bottomInset = frame.Bounds.Height - inset.Y - field.Bounds.Height;
+    Check(frame.Bounds.Height == 30 && field.Bounds.Height == 22 && inset.X == 5 && inset.Y == 4 && bottomInset == 4,
+        $"{caption} has a 30-pixel frame, 22-pixel field and the existing insets");
+}
+
+static void CheckRawBackground(MainWindow owner, PacketInspector inspector, string theme, bool checkMatchContrast = false)
+{
+    var app = (App)Application.Current!;
+    app.ApplyTheme(theme);
+    inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("RawTab");
+    var rawFrame = inspector.FindControl<Border>("RawFrame")!;
+    var rawEditor = (ToolTextEditor)inspector.FindControl<ContentControl>("RawHost")!.Content!;
+    Wait(() => rawEditor.IsLoaded && rawEditor.Bounds.Width > 0);
+    owner.MouseMove(rawEditor.TranslatePoint(new Rect(rawEditor.Bounds.Size).Center, owner)!.Value);
+    Wait(() => rawEditor.IsPointerOver);
+    rawEditor.TextArea.Focus();
+    Check(rawFrame.IsKeyboardFocusWithin && Equals(rawEditor.Background, app.Resources["Surface"])
+        && Equals(rawFrame.BorderBrush, app.Resources["Focus"]), $"Raw keeps theme surface and focus border ({theme})");
+    CheckFieldSurface(owner.FindControl<TextBox>("UrlSearch")!);
+    inspector.FindControl<TabControl>("Tabs")!.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
+    var editor = (ToolTextEditor)inspector.FindControl<TabItem>("BodyTab")!.Content!;
+    Wait(() => editor.IsEffectivelyVisible && editor.TextArea.TextView.Bounds.Width > 0 && editor.TextArea.IsLoaded);
+    editor.LoadInspectorText($"{{\"theme\":\"{theme} {theme}\"}}", json: true);
+    editor.Focus();
+    editor.Find();
+    Wait(() => owner.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible));
+    var searchBox = owner.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible);
+    var searchPanel = Field<AvaloniaEdit.Search.SearchPanel>(editor, "search");
+    var searchFrame = searchPanel.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_Border");
+    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, searchPanel)!.Value.Y;
+    searchBox.Clear();
+    owner.UpdateLayout();
+    CheckInspectorSearchSize(searchFrame, searchBox, $"Search panel ({theme})");
+    var watermark = searchBox.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Text == "Найти" && b.IsEffectivelyVisible);
+    Check(Math.Abs(CenterY(searchBox) - CenterY(searchFrame)) <= 1
+        && Math.Abs(CenterY(watermark) - CenterY(searchFrame)) <= 1,
+        $"empty search field and hint are centered within the panel ({theme}, frame {CenterY(searchFrame)}, field {CenterY(searchBox)}, hint {CenterY(watermark)})");
+    searchBox.Text = theme;
+    CheckFieldSurface(searchBox);
+    var presenter = searchBox.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().Single();
+    var center = presenter.TranslatePoint(new Rect(presenter.Bounds.Size).Center, searchBox)!.Value.Y;
+    Check(Math.Abs(center - searchBox.Bounds.Height / 2) <= 1, $"typed inspector search text is vertically centered ({theme})");
+    var searchActions = searchPanel.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("inspectorSearchAction")).ToArray();
+    var searchIcons = searchActions.Select(b => b.Content).OfType<IconGlyph>().ToArray();
+    var status = searchPanel.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Name == "SearchStatus");
+    Wait(() => status.IsEffectivelyVisible && status.Bounds.Width > 0);
+    Check(searchActions.Length == 6 && searchActions.All(action => Math.Abs(CenterY(action) - CenterY(searchFrame)) <= 1
+        && action.VerticalContentAlignment == global::Avalonia.Layout.VerticalAlignment.Center)
+        && searchIcons.Length == 3 && searchIcons.All(icon => icon.Foreground is not null && Math.Abs(CenterY(icon) - CenterY(searchFrame)) <= 1)
+        && Math.Abs(CenterY(status) - CenterY(searchFrame)) <= 1,
+        $"inspector search controls, icons and status share the center of the panel ({theme})");
+    if (!checkMatchContrast)
+    {
+        searchPanel.Close();
+        return;
+    }
+
+    foreach (var palette in App.Themes)
+    {
+        app.ApplyTheme(palette.Key);
+        var marker = ((Avalonia.Media.ISolidColorBrush)editor.SearchResultsBrush).Color;
+        var foregrounds = new[] { "Ink", "SelectionInk", "JsonKey", "JsonString", "JsonNumber", "JsonLiteral", "JsonNull", "JsonPunctuation" };
+        Check(Equals(editor.SearchResultsBrush, app.Resources["InspectorSearchMatch"]) &&
+            foregrounds.All(key => Contrast(marker, ((Avalonia.Media.ISolidColorBrush)app.Resources[key]!).Color) >= 4.5),
+            $"inspector search match stays readable in {palette.Key}");
+    }
+    app.ApplyTheme(theme);
+    searchPanel.Close();
+
+    void CheckFieldSurface(TextBox field)
+    {
+        Wait(() => field.Bounds.Width > 0 && field.IsEffectivelyVisible);
+        var border = field.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+        var surface = ((Avalonia.Media.ISolidColorBrush)app.Resources[field.Name == "UrlSearch" ? "SearchField" : "Surface"]!).Color;
+        bool MatchesSurface() => border.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == surface;
+
+        owner.MouseMove(field.TranslatePoint(new Rect(field.Bounds.Size).Center, owner)!.Value);
+        Wait(() => field.IsPointerOver);
+        Check(MatchesSurface(), $"{field.Name} hover uses theme surface ({theme})");
+        owner.Activate();
+        Check(field.Focus(), $"{field.Name} receives keyboard focus ({theme})");
+        var journal = owner.FindControl<DataGrid>("Journal")!;
+        owner.MouseMove(journal.TranslatePoint(new Point(10, 10), owner)!.Value);
+        Wait(() => !field.IsPointerOver);
+        Check(field.IsFocused, $"{field.Name} retains keyboard focus ({theme})");
+        Check(MatchesSurface() && border.BorderThickness.Top > 0 && border.BorderBrush != null,
+            $"{field.Name} focus keeps theme surface and focus border ({theme})");
+    }
+}
+
+static void CheckSearchIndex()
+{
+    var rows = new[] { new ComparedLine(1, "no hits", 1, ""), new ComparedLine(2, new string('a', 8192), 2, "aa") };
+    var hits = DiffSearchResults.Find(rows, false, false, "aa", default);
+    Check(hits.Count == 4096 && Enumerable.Range(0, hits.Count).All(i => hits[i] == (1, 2 * i, 2)), "all offsets across sparse search anchors");
+    Check(DiffSearchResults.Find(rows, true, false, "aa", default).Count == 1, "search stays on its side");
+    try { DiffSearchResults.Find(rows, false, false, "a", new CancellationToken(true)); }
+    catch (OperationCanceledException) { Console.WriteLine("PASS canceled search"); return; }
+    throw new Exception("Search ignored cancellation");
+}
+
+static void CheckDurationEditor(MainWindow owner)
+{
+    (Window Dialog, DurationPaletteEditor Editor) Open()
+    {
+        Call(owner, "EditDurationSettings", null, new RoutedEventArgs());
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Цвета длительности");
+        return (dialog, dialog.GetVisualDescendants().OfType<DurationPaletteEditor>().Single());
+    }
+    static void Press(Window window, string label) =>
+        window.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var (dialog, editor) = Open();
+    var picker = editor.GetVisualDescendants().OfType<Button>().First(b => b.Flyout is Flyout);
+    var palette = (Flyout)picker.Flyout!;
+    palette.ShowAt(picker);
+    var blue = ((Panel)palette.Content!).Children.OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Синий");
+    blue.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var draft = editor.Read()!;
+    var sample = editor.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Classes.Contains("durationBadge"));
+    Check(draft.Intervals[0].Color == "#5488D4" && sample.Background is Avalonia.Media.ISolidColorBrush brush
+        && brush.Color == Avalonia.Media.Color.Parse("#5488D4"), "palette selection updates interval and journal preview");
+    var limit = editor.GetVisualDescendants().OfType<TextBox>().First(b => AutomationProperties.GetName(b) == "Верхняя граница, мс");
+    limit.Text = "0";
+    Press(dialog, "Сохранить");
+    Check(dialog.IsVisible && editor.Read() == null, "invalid duration threshold keeps the editor open");
+    limit.Text = "75";
+    Press(dialog, "Сохранить");
+    Wait(() => !dialog.IsVisible);
+    (dialog, editor) = Open();
+    Check(editor.Read()!.Intervals[0] == new JournalDurationPalette.Interval(75, "#5488D4"), "saved duration settings reopen");
+    Press(dialog, "+ Интервал");
+    Check(editor.Read()!.Intervals.Length == draft.Intervals.Length + 1, "new interval follows the last threshold");
+    Press(dialog, "По умолчанию");
+    Check(editor.Read()!.Intervals.SequenceEqual(JournalDurationPalette.Defaults.Intervals), "restore duration defaults in draft");
+    Press(dialog, "Отмена");
+    (dialog, editor) = Open();
+    Check(editor.Read()!.Intervals[0].BelowMs == 75, "cancel preserves saved duration settings");
+    Press(dialog, "Отмена");
+}
+
+static void CheckRuleEditors(MainWindow owner)
+{
+    const string url = "https://example.test/items";
+    var engine = Field<TraceSession>(owner, "session").Rules;
+    var initial = engine.Read();
+    var map = new MapRule { Name = "Items", Pattern = url, Enabled = false, Headers = [new("X-Example", "original")] };
+    engine.SaveMap(map, "original"u8.ToArray());
+    var script = new ScriptRule { Name = "Items", Pattern = url, Enabled = false, Format = ScriptRule.ProxymanFormat };
+    var breakpoint = new BreakpointRule { Name = "Items", Pattern = url, Enabled = false };
+    var set = engine.Read();
+    set.Scripts.Add(script);
+    set.Breakpoints.Add(breakpoint);
+    foreach (var tool in Enum.GetValues<RuleTool>()) ToolRuleList.SetToolEnabled(set, tool, false);
+    engine.Save(set);
+
+    static Button FindButton(Control control, string label) => control.GetVisualDescendants().OfType<Button>()
+        .Single(button => Equals(button.Content, label) || AutomationProperties.GetName(button) == label);
+    static void Press(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    static CheckBox EnabledRule(Control control) => control.GetVisualDescendants().OfType<CheckBox>()
+        .Single(check => Equals(check.Content, "Правило включено"));
+
+    Call(owner, "OpenMapEditor", map, null);
+    var mapEditor = Field<Control>(owner, "activeWorkspace");
+    var mapSave = FindButton(mapEditor, "Сохранить");
+    Wait(() => mapEditor.GetVisualDescendants().OfType<ToolTextEditor>().Any());
+    var body = mapEditor.GetVisualDescendants().OfType<ToolTextEditor>().Single();
+    Check(!mapSave.IsEnabled, "unchanged map cannot be saved");
+    body.Text = "changed";
+    Check(mapSave.IsEnabled, "changing a map body enables save");
+    body.Text = "original";
+    Check(!mapSave.IsEnabled, "restoring a map body disables save again");
+    mapEditor.GetVisualDescendants().OfType<TabControl>().Single().SelectedIndex = 1;
+    Wait(() => mapEditor.GetVisualDescendants().OfType<DataGrid>().Any());
+    var headers = mapEditor.GetVisualDescendants().OfType<DataGrid>().Single();
+    Wait(() => headers.GetVisualDescendants().OfType<DataGridRow>().Any(row => row.IsEffectivelyVisible));
+    headers.SelectedIndex = 0;
+    headers.CurrentColumn = headers.Columns[1];
+    headers.Focus();
+    Check(headers.BeginEdit(), "map header cell enters edit mode");
+    Wait(() => headers.GetVisualDescendants().OfType<TextBox>().Any());
+    var value = headers.GetVisualDescendants().OfType<TextBox>().Single();
+    value.Text = "changed";
+    Check(mapSave.IsEnabled, "typing in a map header enables save before leaving its cell");
+    headers.CancelEdit();
+    Check(!mapSave.IsEnabled, "cancelling the header edit disables save");
+    EnabledRule(mapEditor).IsChecked = true;
+    var mapWarning = FindButton(mapEditor, "Включить инструмент");
+    Check(mapWarning.IsEffectivelyVisible && !engine.Read().MapsEnabled, "enabling a map rule warns about the disabled tool");
+    Press(mapWarning);
+    Check(!mapWarning.IsEffectivelyVisible && engine.Read().MapsEnabled && !engine.Read().Maps.Single().Enabled,
+        "warning action enables the map tool without saving the draft");
+    Press(mapSave);
+    Check(!mapSave.IsEnabled && engine.Read().Maps.Single().Enabled, "saving a map resets the draft");
+    Call(owner, "CloseWorkspace", mapEditor);
+
+    Call(owner, "OpenScriptEditor", script, null);
+    var scriptEditor = Field<Control>(owner, "activeWorkspace");
+    var scriptSave = FindButton(scriptEditor, "Сохранить");
+    var runOnRequest = scriptEditor.GetVisualDescendants().OfType<CheckBox>().Single(check => Equals(check.Content, "Запрос"));
+    Check(!scriptSave.IsEnabled, "unchanged script cannot be saved");
+    runOnRequest.IsChecked = false;
+    Check(scriptSave.IsEnabled, "changing a script handler toggle enables save");
+    runOnRequest.IsChecked = true;
+    Check(!scriptSave.IsEnabled, "restoring a script handler toggle disables save");
+    Call(owner, "CloseWorkspace", scriptEditor);
+
+    Call(owner, "EditBreakpoint", breakpoint, null);
+    var dialog = owner.OwnedWindows.Single(window => window.Title == "Брейкпоинт");
+    var breakpointSave = FindButton(dialog, "Сохранить");
+    Check(!breakpointSave.IsEnabled, "unchanged breakpoint cannot be saved");
+    EnabledRule(dialog).IsChecked = true;
+    Check(breakpointSave.IsEnabled && FindButton(dialog, "Включить инструмент").IsEffectivelyVisible,
+        "enabling a breakpoint rule shows the warning and enables save");
+    Press(breakpointSave);
+    Wait(() => !dialog.IsVisible);
+
+    Call(owner, "OpenScripts", null, new RoutedEventArgs());
+    var scripts = Field<Control>(owner, "activeWorkspace");
+    Press(FindButton(scripts, "Вкл. / выкл."));
+    var scriptWarning = FindButton(scripts, "Включить инструмент");
+    Wait(() => scriptWarning.IsEffectivelyVisible);
+    Check(engine.Read().Scripts.Single().Enabled && !engine.Read().ScriptsEnabled, "enabling a rule from the list shows the warning");
+    Press(scriptWarning);
+    Check(!scriptWarning.IsEffectivelyVisible && engine.Read().ScriptsEnabled, "warning action enables the tool from its rule list");
+    Call(owner, "CloseWorkspace", scripts);
+    engine.Save(initial);
+}
+
+static T Field<T>(object target, string name) =>
+    (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
+
+static void Call(object target, string name, params object?[] args) =>
+    target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+        .Single(x => x.Name == name && x.GetParameters().Length == args.Length).Invoke(target, args);
+
+static void Wait(Func<bool> done)
+{
+    var watch = Stopwatch.StartNew();
+    while (!done() && watch.Elapsed < TimeSpan.FromSeconds(10))
+    {
+        using var slice = new CancellationTokenSource(TimeSpan.FromMilliseconds(15));
+        Dispatcher.UIThread.MainLoop(slice.Token);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+    }
+    if (!done()) throw new TimeoutException("Timed out waiting for the UI");
+}
+
+static void Check(bool success, string label)
+{
+    if (!success) throw new Exception(label);
+    Console.WriteLine("PASS " + label);
+}
+
+static double Contrast(Color first, Color second)
+{
+    static double Linear(byte channel)
+    {
+        double value = channel / 255.0;
+        return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+    }
+    static double Luminance(Color color) => 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+    double a = Luminance(first);
+    double b = Luminance(second);
+    return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+}

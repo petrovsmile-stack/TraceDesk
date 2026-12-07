@@ -1,11 +1,20 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
 
 public partial class MainWindow
 {
+    private void OpenDiagnosticsFolder(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        var path = AppDiagnostics.DirectoryPath;
+        if (!Directory.Exists(path)) throw new IOException("Папка логов недоступна. " + path);
+        Process.Start(new ProcessStartInfo(path!) { UseShellExecute = true })?.Dispose();
+    });
+
     private readonly string guideMarker;
 
     internal void ShowFirstRunGuide()
@@ -39,7 +48,7 @@ public partial class MainWindow
                 "Для тестового ответа выберите в меню строки «Инструменты → Создать локальную подмену». Задайте статус и тело, сохраните правило и повторите запрос.",
                 "Брейкпоинт приостанавливает подходящий запрос или ответ. Нажмите «На паузе» в нижней строке, проверьте обмен и нажмите «Продолжить». Нижние метки инструментов открывают списки их правил."]),
             ("Журнал на диске и сравнение", [
-                "Через «Файл → Экспорт HAR…» сохраните журнал на диск. Команда «Файл → Загрузить HAR…» открывает ранее сохранённые обмены.",
+                "Через «Файл → Экспорт всего журнала в HAR…» сохраните журнал на диск. Команда «Файл → Загрузить HAR…» открывает ранее сохранённые обмены.",
                 "Чтобы сравнить два обмена, выделите обе строки и в контекстном меню нажмите «Сравнить запросы». На вкладке сравнения выберите запрос или ответ, затем заголовки или тело."]),
             ("Оформление и настройки", [
                 "В меню «Вид» выберите тему, компоновку и видимые столбцы. Чтобы сузить столбец, перетащите правую границу его заголовка. Полное название видно при наведении.",

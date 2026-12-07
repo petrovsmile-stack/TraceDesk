@@ -93,27 +93,37 @@ public static class CaptureTools
 
     private static object Entry(Exchange row)
     {
+        var lease = row.RetainDetails();
         var req = row.Request;
         var res = row.Response;
         var uri = new Uri(req.Url);
         var query = uri.Query.TrimStart('?').Split('&',StringSplitOptions.RemoveEmptyEntries)
             .Select(part => part.Split('=',2)).Select(p => new { name = System.Net.WebUtility.UrlDecode(p[0]),
                 value = p.Length == 1 ? "" : System.Net.WebUtility.UrlDecode(p[1]) });
+        var requestBody = req.Body;
+        bool requestText = System.Text.Unicode.Utf8.IsValid(requestBody) &&
+            !requestBody.Contains((byte)0) && !req.Headers.Any(h => Eq(h.Name, "Content-Type") &&
+                h.Value.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase));
         var mime = ContentType(res);
         var text = mime.StartsWith("text/",StringComparison.OrdinalIgnoreCase) || mime.Contains("json",StringComparison.OrdinalIgnoreCase)
             || mime.Contains("xml",StringComparison.OrdinalIgnoreCase) || mime.Contains("javascript",StringComparison.OrdinalIgnoreCase);
-        return new {
+        text &= System.Text.Unicode.Utf8.IsValid(res.Body);
+        var result = new {
             startedDateTime = row.Started, time = row.DurationMs,
             request = new { method = req.Method, url = req.Url, httpVersion = req.HttpVersion, headers = Headers(req),
                 cookies = Cookies(req,false), queryString = query, headersSize = -1, bodySize = row.RequestBytes,
-                postData = req.Body.Length == 0 ? null : new { mimeType = ContentType(req), text = req.Text } },
+                postData = requestBody.Length == 0 ? null : new { mimeType = ContentType(req),
+                    text = requestText ? req.Text : Convert.ToBase64String(requestBody), _encoding = requestText ? null : "base64" } },
             response = new { status = res.Status, statusText = res.StatusText, httpVersion = res.HttpVersion, headers = Headers(res),
                 cookies = Cookies(res,true), content = new { size = row.ResponseBytes, mimeType = mime,
                     text = text ? res.Text : Convert.ToBase64String(res.Body), encoding = text ? null : "base64" },
                 redirectURL = res.Headers.FirstOrDefault(h => Eq(h.Name,"Location"))?.Value ?? "", headersSize = -1, bodySize = row.ResponseBytes },
             cache = new {}, timings = new { send = 0, wait = row.DurationMs, receive = 0 },
-            _traceDesk = new { row.Id, row.ParentId, row.IsTunnel, row.RequestTruncated, row.ResponseTruncated, row.Note, row.Comment }
+            _traceDesk = new { row.Id, row.ParentId, row.IsTunnel, row.RequestTruncated, row.ResponseTruncated,
+                res.ResponseHeadersSent, res.TransferError, row.Note, row.Comment, row.ResourceType }
         };
+        GC.KeepAlive(lease);
+        return result;
     }
     private static readonly JsonSerializerOptions HarOptions = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private static object Archive(IEnumerable<Exchange> rows) =>

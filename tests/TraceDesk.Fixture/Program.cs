@@ -2,20 +2,32 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using TraceDesk.Core;
 
+if (args.Contains("--benchmark-timings")) { await TimingBenchmark.Run(args.Contains("--forward-only"), args.Contains("--tls")); return; }
+if (args.Contains("--benchmark-http-keepalive")) { await TimingBenchmark.CheckKeepAliveLoad(); return; }
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
+if (args.Contains("--verify-websocket")) { await TransportChecks.CheckSocketCapture(); return; }
+if (args.Contains("--verify-https")) { await TransportChecks.RunAsync(); return; }
+if (args.Contains("--verify-phone-certificate")) { await SessionChecks.CheckPhoneCertificate(); return; }
+if (args.Contains("--verify-system-proxy")) { SystemProxyChecks.Run(); return; }
+if (args.Contains("--verify-mcp")) { await McpChecks.RunAsync(); return; }
 bool verify = args.Contains("--verify");
 if (verify)
 {
     await RulesChecks.RunAsync();
+    await McpChecks.RunAsync();
     await TransportChecks.RunAsync();
+    await SessionChecks.CheckPhoneCertificate();
+    SystemProxyChecks.Run();
     Console.WriteLine("PASS  HTTP/1.1, CONNECT, selected-host TLS, upstream trust and proxy recovery");
 }
 
-string dataDir = verify
+bool temporary = verify || !OperatingSystem.IsWindows();
+string dataDir = temporary
     ? Path.Combine(Path.GetTempPath(), "TraceDesk-fixture-" + Guid.NewGuid().ToString("N"))
     : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk-Fixture");
 Directory.CreateDirectory(dataDir);
 using var fixtureCa = new Certificates(Path.Combine(dataDir,"certs"));
+if (fixtureCa.RequiresPassphrase) fixtureCa.Unlock(TransportChecks.NewTestPassphrase());
 using var cert = fixtureCa.GetServerCertificate("localhost");
 string caPath = Path.Combine(dataDir, "fixture-root.cer");
 File.WriteAllBytes(caPath, fixtureCa.Root.Export(X509ContentType.Cert));
@@ -47,6 +59,26 @@ app.MapMethods("/echo", ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], async
     return Results.Json(new { method = c.Request.Method, query = c.Request.QueryString.Value,
         field = c.Request.Headers["X-Trace-Test"].ToString(), body = await reader.ReadToEndAsync() });
 });
+var allowRemainingBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+if (verify)
+    app.MapGet("/stream-check", async (HttpContext context) =>
+    {
+        context.Response.ContentLength = TraceSession.BodyLimit * 2;
+        await context.Response.Body.WriteAsync("stream"u8.ToArray());
+        await context.Response.Body.FlushAsync();
+        await allowRemainingBody.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
+        await context.Response.Body.WriteAsync(new byte[TraceSession.BodyLimit * 2 - 6]);
+    });
+var interruptBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+if (verify)
+    app.MapGet("/partial-stream", async (HttpContext context) =>
+    {
+        context.Response.ContentLength = 12;
+        await context.Response.Body.WriteAsync("part"u8.ToArray());
+        await context.Response.Body.FlushAsync();
+        await interruptBody.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
+        context.Abort();
+    });
 await app.StartAsync();
 Console.WriteLine("Fixture " + string.Join("  ",app.Urls));
 if (verify)
@@ -54,7 +86,7 @@ if (verify)
     try
     {
         await SessionChecks.CheckHostFilterAsync(app.Urls.Single(u => u.StartsWith("https://")), fixtureCa.Root, dataDir);
-        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir);
+        await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir, allowRemainingBody, interruptBody);
     }
     finally
     {
@@ -65,5 +97,6 @@ if (verify)
 else
 {
     Console.WriteLine("Тестовый сертификат для проверки HTTPS вручную: " + caPath);
-    await app.WaitForShutdownAsync();
+    try { await app.WaitForShutdownAsync(); }
+    finally { if (temporary) Directory.Delete(dataDir, true); }
 }

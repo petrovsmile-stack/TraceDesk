@@ -2,13 +2,24 @@ using System.Runtime.InteropServices;
 
 namespace TraceDesk.Core;
 
-// Windows 11 ships SQLite in winsqlite3.dll. All SQL is internal; values are bound parameters.
+// The journal uses the SQLite library provided by the operating system.
 internal sealed class JournalDatabase : IDisposable
 {
     private const string Library = "winsqlite3";
     private const int Row = 100, Done = 101;
     private nint handle;
     private static readonly nint Transient = -1;
+
+    static JournalDatabase()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        NativeLibrary.SetDllImportResolver(typeof(JournalDatabase).Assembly, (name, _, _) =>
+        {
+            if (name != Library) return 0;
+            string path = OperatingSystem.IsMacOS() ? "/usr/lib/libsqlite3.dylib" : "libsqlite3.so.0";
+            return NativeLibrary.Load(path);
+        });
+    }
 
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)]
     private static extern int sqlite3_open16([MarshalAs(UnmanagedType.LPWStr)] string path, out nint db);

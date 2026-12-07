@@ -94,12 +94,12 @@ public partial class MainWindow
         if(choose.ShowDialog(this)!=true)return;
         using var file=File.OpenRead(choose.FileName);
         if(file.Length>64*1024*1024)throw new IOException("Лимит файла HAR — 64 МиБ.");
-        ImportJournal(file);
+        ImportJournal(file, Path.GetFileName(choose.FileName));
     });
-    internal void ImportJournal(Stream file)
+    internal void ImportJournal(Stream file, string? fileName = null)
     {
         var items = JournalImport.ReadHar(file);
-        session.Import(items);
+        session.Import(items, fileName);
         RefreshEntries();
     }
     private void CaptureHosts(object s,RoutedEventArgs e)

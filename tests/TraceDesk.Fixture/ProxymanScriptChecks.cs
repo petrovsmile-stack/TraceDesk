@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using TraceDesk.Core;
 
 internal static class ProxymanScriptChecks
@@ -37,10 +38,15 @@ internal static class ProxymanScriptChecks
                 }
                 """
         };
-        engine.Save(new RuleSet { ScriptHosts = ["localhost"], Scripts = [rule] });
+        engine.Save(new RuleSet { Scripts = [rule] });
+        string rulesPath = Path.Combine(directory, "rules.json");
+        var oldProfile = JsonNode.Parse(File.ReadAllText(rulesPath))!.AsObject();
+        oldProfile["ScriptHosts"] = new JsonArray("localhost");
+        File.WriteAllText(rulesPath, oldProfile.ToJsonString());
         engine = new RuleEngine(directory);
-        var stored = engine.Read().Scripts.Single();
-        Check(stored.Format == rule.Format && stored.ProxymanCode == rule.ProxymanCode, "формат и код сохраняются");
+        var loadedRules = engine.Read();
+        var stored = loadedRules.Scripts.Single();
+        Check(stored.Format == rule.Format && stored.ProxymanCode == rule.ProxymanCode, "формат и код загружаются из старого профиля");
         var preview = await RuleEngine.PreviewScriptAsync(stored, request, response);
         Check(preview.Request.Text == "tag=one&tag=two&tag=three" && preview.Request.Url == url + "&limit=3",
             "форма и повторяющиеся параметры" + Environment.NewLine + string.Join(Environment.NewLine, preview.Log));
@@ -79,11 +85,43 @@ internal static class ProxymanScriptChecks
 
         stored.Pattern = "https://example.test/test";
         stored.MatchKind = "Exact";
-        engine.Save(new RuleSet { ScriptHosts = ["example.test"], Scripts = [stored] });
-        var notes = new List<string>();
-        await engine.ProcessAsync(new Packet { Url = stored.Pattern }, (_, _) => Task.FromResult(response), notes.Add, default);
-        Check(notes.Count == 0, "совместимый формат пропускает внешние адреса");
-        Console.WriteLine("PASS  Proxyman compatibility, offline preview and execution limits");
+        stored.Method = "GET";
+        stored.ProxymanCode = """
+            function onRequest(context, url, request) {
+                request.headers["X-Proxyman-Test"] = "edited";
+                return request;
+            }
+            function onResponse(context, url, request, response) {
+                response.statusCode = 202;
+                return response;
+            }
+            """;
+        engine.Save(loadedRules);
+        var savedProfile = JsonNode.Parse(File.ReadAllText(rulesPath))!.AsObject();
+        Check(!savedProfile.ContainsKey("ScriptHosts"), "сохранение правил удаляет устаревшее поле ScriptHosts");
+        var externalReply = await engine.ProcessAsync(new Packet { Method = "GET", Url = stored.Pattern }, (prepared, _) =>
+        {
+            Check(prepared.Url == stored.Pattern && prepared.Headers.Any(header =>
+                header.Name.Equals("X-Proxyman-Test", StringComparison.OrdinalIgnoreCase) && header.Value == "edited"),
+                "обработчик запроса выполняется для совпавшего внешнего URL");
+            return Task.FromResult(response);
+        }, _ => { }, default);
+        Check(externalReply.Status == 202, "обработчик ответа выполняется для совпавшего внешнего URL");
+
+        var unmatchedReply = await engine.ProcessAsync(new Packet { Method = "GET", Url = "https://example.test/other" }, (prepared, _) =>
+        {
+            Check(prepared.Headers.Count == 0, "обработчик запроса пропускает несовпавший URL того же хоста");
+            return Task.FromResult(response);
+        }, _ => { }, default);
+        Check(ReferenceEquals(unmatchedReply, response), "обработчик ответа пропускает несовпавший URL того же хоста");
+
+        var otherMethodReply = await engine.ProcessAsync(new Packet { Method = "POST", Url = stored.Pattern }, (prepared, _) =>
+        {
+            Check(prepared.Headers.Count == 0, "обработчик запроса пропускает несовпавший HTTP-метод");
+            return Task.FromResult(response);
+        }, _ => { }, default);
+        Check(ReferenceEquals(otherMethodReply, response), "обработчик ответа пропускает несовпавший HTTP-метод");
+        Console.WriteLine("PASS  Proxyman compatibility, matching external URLs, offline preview and execution limits");
     }
 
     private static void Check(bool success, string scenario)

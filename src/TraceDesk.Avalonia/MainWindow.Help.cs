@@ -1,0 +1,152 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using System.Reflection;
+using TraceDesk.Core;
+using static TraceDesk.Avalonia.ToolEditorUi;
+
+namespace TraceDesk.Avalonia;
+
+public sealed partial class MainWindow
+{
+    private static string AppVersion { get; } = typeof(MainWindow).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]
+        ?? typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+
+    private bool tourOpen;
+    private async void SendSampleRequest(object? sender, RoutedEventArgs e) => await RunCaptureAction(async () =>
+    {
+        if (!await StartCaptureWithHttps()) return;
+        ShowSentExchange(await session.SendAsync(new Packet { Url = TraceSession.SampleUrl }));
+    });
+    private (string Title, string Text)[] CaptureGuide =>
+    [
+        ("Как начать захват", (systemProxy is { } proxy
+            ? $"Нажмите «Начать захват». Для браузера с системным прокси выберите «Подключить прокси {proxy.PlatformName}». TraceDesk запустит захват и настроит системный прокси.\n\n"
+                + $"Для приложения со своим прокси выберите «Начать ручной захват» и укажите {Address} в приложении."
+            : $"Выберите «Начать захват → Начать ручной захват» и укажите {Address} в настройках прокси тестового приложения.")
+            + "\n\nЧтобы сменить порт, откройте «Настройки → Общие… → Порт прослушивания». Новый порт применяется при следующем запуске захвата."),
+        ("Как настроить HTTPS", "1. Откройте «Настройки → Сертификат HTTPS…». "
+            + (OperatingSystem.IsWindows()
+                ? "Нажмите «Установить доверие для текущего пользователя». Если клиент использует собственное хранилище, экспортируйте открытый сертификат .crt и доверьте его в клиенте."
+                : "Создайте или разблокируйте сертификат, экспортируйте открытый файл .crt и добавьте его в доверенные сертификаты тестового клиента.")
+            + (OperatingSystem.IsMacOS() ? " Чтобы при следующем захвате пароль подставлялся автоматически, выберите «Запомнить в Связке ключей macOS»." : "")
+            + "\n2. Откройте «Настройки → Список HTTPS-хостов…» и добавьте точное имя тестового хоста без схемы, порта и пути.\n"
+            + "3. Обновите страницу или переподключите клиент. В журнале станут доступны заголовки и тело HTTPS-обмена."),
+        ("Как проверить подключение браузера", "Обновите страницу в браузере и найдите в журнале новую запись с ожидаемым хостом и именем браузера. Команда «Создать тестовую запись» создаёт локальный обмен внутри TraceDesk."),
+    ];
+
+    private static readonly (string Title, string Text)[] JournalGuide =
+    [
+        ("Найдите запрос", "Введите часть URL или выберите хост слева. Для нескольких условий откройте «Фильтры» и сохраните набор."),
+        ("Откройте детали", "Выберите строку в журнале. В инспекторе доступны заголовки, тело, дерево JSON и Raw. Ctrl+F или ⌘F ищет по текущему тексту."),
+        ("Сравните или повторите", "Выделите две записи и нажмите D для сравнения. Клавиша R открывает редактор выбранного запроса."),
+        ("Проверьте правила", "Брейкпоинты, локальные подмены и скрипты находятся в меню «Инструменты». Начните с локального тестового обмена.")
+    ];
+
+    internal async void ShowAbout(object? sender, RoutedEventArgs e)
+    {
+        var name = Label("TraceDesk Avalonia");
+        name.FontSize = 18;
+        await Dialog("О программе", new StackPanel { Width = 300, Spacing = 8, Children =
+        {
+            name,
+            new SelectableTextBlock { Text = $"Версия {AppVersion}" }
+        }});
+    }
+
+    private async void OpenDiagnosticsFolder(object? sender, RoutedEventArgs e)
+    {
+        var path = AppDiagnostics.DirectoryPath;
+        try
+        {
+            if (path != null && Directory.Exists(path) && await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(path))) return;
+            Feedback.Text = "Папка логов недоступна. " + path;
+        }
+        catch (Exception ex)
+        {
+            Feedback.Text = "Не удалось открыть папку логов. " + ex.Message;
+        }
+    }
+
+    private async void ShowFullHelp(object? sender, RoutedEventArgs e)
+    {
+        var sections = new StackPanel { Width = 510, Spacing = 7, Margin = new Thickness(0, 0, 12, 0) };
+        var phone = ("Как установить сертификат на телефон", "1. В «Настройки → Общие… → Доступ по локальной сети» выберите IPv4 компьютера и запустите захват. Укажите адрес из нижней строки TraceDesk в настройках прокси Wi-Fi на телефоне.\n"
+            + "2. Откройте «Настройки → Сертификат HTTPS… → Установить на телефон…». Отсканируйте QR-код или откройте ссылку в браузере телефона.\n"
+            + "3. Android: скачайте .crt и установите как сертификат CA. iPhone: скачайте .mobileconfig в Safari, установите профиль и включите доверие в «Основные → Об этом устройстве → Доверие сертификатам».\n"
+            + "4. Добавьте тестовый хост в список HTTPS-хостов TraceDesk и повторите запрос на телефоне.");
+        var stop = ("Как остановить захват", "Нажмите «Остановить захват». Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы оставить ручной захват, отключите системный прокси через меню рядом с кнопкой.");
+        foreach (var (title, text) in CaptureGuide.Append(phone).Append(stop).Concat(JournalGuide))
+        {
+            sections.Children.Add(Label(title));
+            var detail = Note(text);
+            detail.Margin = new Thickness(0, 0, 0, 6);
+            sections.Children.Add(detail);
+        }
+        await Dialog("Справка TraceDesk", new ScrollViewer
+        {
+            Content = sections, MaxHeight = 510,
+            HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        });
+    }
+
+    private async void OpenTour(object? sender, RoutedEventArgs e)
+    {
+        if (tourOpen) return;
+        tourOpen = true;
+        try
+        {
+            var guide = CaptureGuide.Concat(JournalGuide).ToArray();
+            int step = 0;
+            var title = Label("");
+            title.FontSize = 17;
+            var text = Note();
+            var position = Note();
+            var previous = Button("Назад", () => { });
+            Window? tour = null;
+            var next = Button("Далее", () => { }, primary: true);
+            var skip = Button("Закрыть", () => tour?.Close());
+            var check = Button("Создать тестовую запись", async () =>
+            {
+                try
+                {
+                    if (!await StartCaptureWithHttps(tour)) return;
+                    UpdateCaptureStatus();
+                    ShowSentExchange(await session.SendAsync(new Packet { Url = TraceSession.SampleUrl }));
+                    tour?.Close();
+                }
+                catch (Exception ex) { Message(position, ex.Message, "Error"); }
+            });
+            var pane = new StackPanel { Width = 495, Margin = new Thickness(14), Spacing = 11, Children =
+                { position, title, text, Row(previous, next, check, skip) } };
+            tour = new Window
+            {
+                Title = "Знакомство с TraceDesk", CanResize = false, Content = pane,
+                SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            previous.Click += (_, _) => { step--; Refresh(); };
+            next.Click += (_, _) =>
+            {
+                if (step == guide.Length - 1) tour.Close();
+                else { step++; Refresh(); }
+            };
+            Refresh();
+            await tour.ShowDialog(this);
+            journalConfig = journalConfig with { TourSeen = true };
+            SaveJournalConfiguration();
+
+            void Refresh()
+            {
+                title.Text = guide[step].Title;
+                text.Text = guide[step].Text;
+                position.Text = $"{step + 1} из {guide.Length}";
+                previous.IsEnabled = step > 0;
+                next.Content = step == guide.Length - 1 ? "Готово" : "Далее";
+                check.IsVisible = step == guide.Length - 1;
+            }
+        }
+        finally { tourOpen = false; }
+    }
+}

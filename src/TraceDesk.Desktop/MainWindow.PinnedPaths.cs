@@ -77,7 +77,7 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    private bool MatchesHostSelection(Exchange entry) => selectedHosts.Count == 0 ||
-        selectedHosts.Contains(entry.Host) && (!selectedPaths.TryGetValue(entry.Host, out var path) ||
+    private static bool MatchesHostSelection(Exchange entry, HashSet<string> hosts, Dictionary<string, string> paths) => hosts.Count == 0 ||
+        hosts.Contains(entry.Host) && (!paths.TryGetValue(entry.Host, out var path) ||
         entry.Path == path || entry.Path.StartsWith(path + "/", StringComparison.Ordinal));
 }

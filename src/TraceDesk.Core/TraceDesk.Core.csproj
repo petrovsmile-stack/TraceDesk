@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="TraceDesk" />
+    <InternalsVisibleTo Include="TraceDesk.Avalonia" />
+    <InternalsVisibleTo Include="TraceDesk.AvaloniaChecks" />
+    <InternalsVisibleTo Include="TraceDesk.DesktopChecks" />
     <PackageReference Include="Jint" Version="4.18.1" />
     <PackageReference Include="JmesPath.Net" Version="1.1.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />

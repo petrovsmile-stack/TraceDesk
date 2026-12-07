@@ -162,6 +162,7 @@ public partial class MainWindow
         AddMenu(m,IconKind.Export, "Экспортировать запрос в HAR",()=>Export([x]));
         if(Uri.TryCreate(x.Request.Url,UriKind.Absolute,out var uri)&&uri.Scheme=="https")
             AddMenu(m,IconKind.Lock, "Включить просмотр HTTPS для хоста",()=>Run(()=>session.SetInspectHost(uri.Host,true)));
+        AddMenu(m, IconKind.Clear, "Удалить записи до этого запроса…", () => ShowJournalCleanup(x));
         AddMenu(m,IconKind.Clear, "Удалить из журнала",()=>RemoveJournalRows([x])).InputGestureText = deleteShortcut;
     }
 

@@ -1,4 +1,5 @@
 using System.Windows;
+using TraceDesk.Core;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
@@ -21,7 +22,17 @@ public partial class MainWindow
             stop.Cancel();
             stop.Dispose();
         };
-        _ = Task.Run(() => JournalMcp.Serve(Dispatch, token));
+        _ = Task.Run(RunServer);
+
+        async Task RunServer()
+        {
+            try { await JournalMcp.Serve(Dispatch, token); }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                AppDiagnostics.Error("Сбой сервера MCP", ex);
+                throw;
+            }
+        }
 
         Task<McpReply> Dispatch(McpRequest request, CancellationToken requestToken) =>
             request.Name?.StartsWith("journal_", StringComparison.Ordinal) == true

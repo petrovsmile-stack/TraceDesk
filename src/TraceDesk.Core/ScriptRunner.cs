@@ -64,13 +64,24 @@ internal static class ScriptRunner
         public string Body { get; set; } = "";
     }
 
+    internal static bool HandlesResponse(ScriptRule? rule) =>
+        rule != null && !string.IsNullOrWhiteSpace(CodeForStage(rule, "Response"));
+
+    private static string? CodeForStage(ScriptRule rule, string stage)
+    {
+        bool request = stage == "Request";
+        if (rule.Format != ScriptRule.ProxymanFormat) return request ? rule.RequestCode : rule.ResponseCode;
+        return (request ? rule.ProxymanRequest : rule.ProxymanResponse) ? rule.ProxymanCode : null;
+    }
+
     public static async Task<Packet> RunAsync(ScriptRule? rule, Packet original, string stage, Action<string> note,
         CancellationToken token, Action<string>? log = null, Packet? request = null)
     {
         if (rule is null) return original;
-        bool proxyman = rule.Format == ScriptRule.ProxymanFormat;
-        var code = proxyman ? rule.ProxymanCode : stage == "Request" ? rule.RequestCode : rule.ResponseCode;
+        var code = CodeForStage(rule, stage);
         if (string.IsNullOrWhiteSpace(code)) return original;
+        bool proxyman = rule.Format == ScriptRule.ProxymanFormat;
+        (request ?? original).Clock?.Switch(stage == "Request" ? TimingStage.RequestScript : TimingStage.ResponseScript);
         token.ThrowIfCancellationRequested();
         try
         {

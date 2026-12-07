@@ -210,8 +210,8 @@ internal static partial class Program
         Click(window.LayoutButton);
         CheckThat(Visible(window).SequenceEqual(selected), "поля сохранены при смене компоновки");
         Click(window.LayoutButton);
-        var reopened = new MainWindow(directory, settings) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
-        reopened.Show(); reopened.UpdateLayout();
+        var reopened = OpenSavedSettings(directory, "saved-columns", settings, "journal-columns.json");
+        reopened.UpdateLayout();
         try { CheckThat(Visible(reopened).SequenceEqual(selected), "поля и порядок после перезапуска"); }
         finally { reopened.Close(); await WaitUntil(() => !reopened.IsLoaded); }
         Open(window, dialog =>

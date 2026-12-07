@@ -7,27 +7,50 @@ public sealed record IncomingHttpRequest(string Head, byte[] Body, long Length, 
 
 public sealed class Packet
 {
+    internal TimingRecorder? Clock { get; set; }
     public string Method { get; set; } = "GET";
     public string Url { get; set; } = "";
     public string HttpVersion { get; set; } = "HTTP/1.1";
     public string StatusText { get; set; } = "";
     internal IncomingHttpRequest? Incoming { get; set; }
+    internal Func<Packet, Stream, long?, CancellationToken, Task>? DeliverStream { get; set; }
+    internal bool StreamAllowed { get; set; }
+    internal bool StreamedWithoutLength { get; set; }
+    public bool? ResponseHeadersSent { get; internal set; }
+    public string? TransferError { get; internal set; }
+    internal long? DeliveredBytes { get; set; }
     internal string? ClientApplication { get; set; }
     public int Status { get; set; }
     private List<Header>? headers;
     private byte[]? body;
-    internal Func<JournalPacketData>? LoadData { get; init; }
-    public List<Header> Headers { get => headers ?? LoadData?.Invoke().Headers ?? (headers = []); set => headers = value; }
-    public byte[] Body { get => body ?? LoadData?.Invoke().Body ?? []; set => body = value; }
+    internal Func<List<Header>>? LoadHeaders { get; init; }
+    internal int? CapturedBodyLength { get; init; }
+    internal int StoredLength => CapturedBodyLength ?? Body.Length;
+    internal Func<byte[]>? LoadBody { get; init; }
+    public List<Header> Headers { get => headers ?? LoadHeaders?.Invoke() ?? (headers = []); set => headers = value; }
+    public byte[] Body { get => body ?? LoadBody?.Invoke() ?? []; set => body = value; }
     public string Text { get => Encoding.UTF8.GetString(Body); set => Body = Encoding.UTF8.GetBytes(value); }
 
     public Packet Clone() => Copy(Body.Length);
 
     internal Packet Copy(int maxBody) => new()
     {
+        ResponseHeadersSent = ResponseHeadersSent, TransferError = TransferError,
+        StreamedWithoutLength = StreamedWithoutLength,
         Method = Method, Url = Url, Status = Status, HttpVersion = HttpVersion, StatusText = StatusText, Headers = [.. Headers],
         Body = Body.AsSpan(0, Math.Min(Body.Length, maxBody)).ToArray()
     };
+}
+
+internal readonly record struct JournalSource(string Name, bool IsFile = false)
+{
+    public static IEqualityComparer<JournalSource> Comparer { get; } = EqualityComparer<JournalSource>.Create(
+        (left, right) => left.IsFile == right.IsFile && NameComparer(left.IsFile).Equals(left.Name, right.Name),
+        source => HashCode.Combine(source.IsFile, NameComparer(source.IsFile).GetHashCode(source.Name)));
+
+    public string DisplayName => Name.Length == 0 ? "Источник неизвестен" : Name;
+
+    private static StringComparer NameComparer(bool isFile) => isFile ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 }
 
 public sealed class Exchange
@@ -50,6 +73,9 @@ public sealed class Exchange
     public string EndpointColor {get;set;} = "";
     public string Alias { get; set; } = "";
     public string? ClientApplication { get; init; }
+    public string? ImportedFileName { get; init; }
+    public string? SourceName => ImportedFileName ?? ClientApplication;
+    internal JournalSource Source => new(SourceName ?? "", ImportedFileName != null);
     public string Host => Address?.Host ?? "";
     public string Path => Address?.AbsolutePath ?? "";
     public string Query => Address?.Query.TrimStart('?') ?? "";
@@ -64,7 +90,7 @@ public sealed class Exchange
             var query = Query;
             if (query.Length > 0) return query;
             if (StoredBodyPreview != null) return StoredBodyPreview;
-            if (RequestBytes == 0 && Request.LoadData != null) return "";
+            if (RequestBytes == 0 && Request.LoadBody != null) return "";
             try { return PreviewBody(Request.Body); }
             catch (JournalEntryExpiredException) { return ""; }
         }
@@ -90,6 +116,7 @@ public sealed class Exchange
     public long? ParentId { get; init; }
     public DateTimeOffset Started { get; init; }
     public long DurationMs { get; init; }
+    public ExchangeTimings? Timings { get; init; }
     public long RequestBytes { get; init; }
     public long ResponseBytes { get; init; }
     public Packet Request { get; init; } = new();
@@ -99,8 +126,14 @@ public sealed class Exchange
     public object? RetainDetails() => LoadDetails?.Invoke();
     public IncomingHttpRequest? IncomingRequest { get => incoming ?? LoadIncoming?.Invoke(); init => incoming = value; }
     public Packet Response { get; init; } = new();
-    public bool RequestTruncated => RequestBytes > Request.Body.Length;
-    public bool ResponseTruncated => ResponseBytes > Response.Body.Length;
+    internal bool? ClientKeepAlive { get; init; }
+    internal bool? StoredImageResponse { get; init; }
+    internal JournalResourceType? StoredResourceType { get; init; }
+    internal bool IsWebSocket => Socket != null || Address?.Scheme is "ws" or "wss";
+    internal JournalResourceType ResourceType => IsTunnel || IsWebSocket
+        ? JournalResourceType.Other : StoredResourceType ?? JournalResource.Detect(Request, Response, Path);
+    public bool RequestTruncated => RequestBytes > Request.StoredLength;
+    public bool ResponseTruncated => ResponseBytes > Response.StoredLength;
     public bool IsTunnel { get; init; }
     public SocketHistory? Socket { get; init; }
     public string Note { get; init; } = "";

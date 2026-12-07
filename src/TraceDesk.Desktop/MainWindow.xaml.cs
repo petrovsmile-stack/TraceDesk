@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private readonly JournalEntries entries = [];
     private readonly Dictionary<long,Exchange> displayedRows = [];
     private readonly Dictionary<string,int> hostCounts = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string,int> applicationCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<JournalSource,int> applicationCounts = new(JournalSource.Comparer);
     private readonly ICollectionView view;
     private readonly DispatcherTimer journalSizeTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     private (long? Bytes, int Limit)? displayedJournalSize;
@@ -265,7 +265,6 @@ public partial class MainWindow : Window
         try { await Guard(() => stopping); }
         finally { stopping = null; UpdateCapture(); }
     }
-    private void ClearJournal(object s,RoutedEventArgs e)=>Run(()=>{session.Clear();RefreshEntries();UpdateJournalSize();});
     private void MinimizeClicked(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void MaximizeClicked(object sender, RoutedEventArgs e)
     {
@@ -333,7 +332,7 @@ public partial class MainWindow : Window
             if (!displayedRows.Remove(id,out var old)) continue;
             TrackPinnedPath(old,-1);
             TrackCount(hostCounts,old.Host,-1);
-            TrackCount(applicationCounts,old.ClientApplication ?? "",-1);
+            TrackCount(applicationCounts,old.Source,-1);
             if (bulkRemoval==null) entries.Remove(old);
         }
         var batch=new List<Exchange>();
@@ -343,7 +342,7 @@ public partial class MainWindow : Window
             item.EndpointColor = endpointColors.GetValueOrDefault(item.EndpointKey, "");
             batch.Add(item);
             TrackCount(hostCounts,item.Host,1);
-            TrackCount(applicationCounts,item.ClientApplication ?? "",1);
+            TrackCount(applicationCounts,item.Source,1);
             TrackPinnedPath(item, 1);
             if (follow && Filter(item)) newest = item;
         }
@@ -361,17 +360,21 @@ public partial class MainWindow : Window
         UpdateJournalView();
         if (initialized) UpdateConnectionUi();
     }
-    private static void TrackCount(Dictionary<string,int> counts,string key,int delta)
+    private static void TrackCount<TKey>(Dictionary<TKey,int> counts,TKey key,int delta) where TKey : notnull
     {
         int count=counts.GetValueOrDefault(key)+delta;
         if (count==0) counts.Remove(key); else counts[key]=count;
     }
-    private bool Filter(object obj)
+    private bool Filter(object obj) => obj is Exchange entry && MatchesJournalView(entry, appliedUrlSearch, selectedHosts,
+        selectedPaths, selectedApplications, methodPaused ? null : journalMethod, statusPaused ? 0 : journalStatusClass, filterGroups);
+
+    private static bool MatchesJournalView(Exchange entry, string search, HashSet<string> hosts, Dictionary<string, string> paths,
+        HashSet<JournalSource> applications, string? method, int status, FilterGroup[] groups)
     {
-        try { return obj is Exchange x && x.UrlContains(appliedUrlSearch)
-            && MatchesHostSelection(x)
-            && (selectedApplications.Count == 0 || selectedApplications.Contains(x.ClientApplication ?? ""))
-            && MatchJournalFilters(x); }
+        try { return entry.UrlContains(search)
+            && MatchesHostSelection(entry, hosts, paths)
+            && (applications.Count == 0 || applications.Contains(entry.Source))
+            && MatchJournalFilters(entry, method, status, groups); }
         catch (JournalEntryExpiredException) { return false; }
     }
     private void UrlSearchChanged(object sender, TextChangedEventArgs e)
@@ -406,7 +409,11 @@ public partial class MainWindow : Window
     private void UpdateJournalSize()
     {
         long? bytes;
-        try { bytes=new FileInfo(session.JournalPath).Length; }
+        try
+        {
+            var wal = new FileInfo(session.JournalPath + "-wal");
+            bytes = new FileInfo(session.JournalPath).Length + (wal.Exists ? wal.Length : 0);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { bytes=null; }
         int limit=session.JournalLimits.Megabytes;
         if (displayedJournalSize==(bytes,limit)) return;
@@ -617,7 +624,7 @@ public partial class MainWindow : Window
         reqHeaders.Text=x==null?"":HeaderText(x.Request);resHeaders.Text=x==null?"":HeaderText(x.Response);
         reqQuery.Text=x!=null && Uri.TryCreate(x.Request.Url,UriKind.Absolute,out var u)?string.Join(Environment.NewLine,ParseQuery(u).Select(pair=>$"{pair.Key} = {pair.Value}")):"";
         reqBody.Text=x==null?"":Body(x.Request,x.RequestTruncated,x.IsTunnel);
-        bool image = x != null && !x.IsTunnel && x.Socket == null && IsImageResponse(x);
+        bool image = x != null && !x.IsTunnel && x.Socket == null && HttpInspectorData.IsImageResponse(x);
         resBody.Text=x==null?"":image?"Изображение доступно на вкладке «Изображение».":Body(x.Response,x.ResponseTruncated,x.IsTunnel);
         SelectSocket(x?.Socket);
         SelectImage(image ? x : null);

@@ -26,8 +26,10 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private long sequence;
     private CancellationTokenSource? lifetime;
     private TcpListener? listener;
+    private TcpListener? networkListener;
     private Task? accepting;
     public int Port { get; private set; }
+    public IPAddress? NetworkAddress { get; private set; }
 
     public ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
         Func<Packet, CancellationToken, Task<Packet>> handle, Action<string, int, long> tunnelFinished)
@@ -37,6 +39,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, string?, Action<long>> beginTunnel)
         : this(certificates, inspectHost, handle, beginTunnel, new SocketsHttpHandler
         {
+            ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
             AutomaticDecompression = DecompressionMethods.All,
             ConnectTimeout = TimeSpan.FromSeconds(20), PooledConnectionLifetime = TimeSpan.FromMinutes(5)
@@ -54,15 +57,42 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         upstream = new HttpClient(upstreamHandler) { Timeout = TimeSpan.FromMinutes(3) };
     }
 
-    public void Start(int port)
+    public void Start(int port) => Start(port, null);
+
+    public void Start(int port, IPAddress? networkAddress)
     {
         if (listener is not null) throw new InvalidOperationException("Захват уже запущен.");
+        if (networkAddress != null && (networkAddress.AddressFamily != AddressFamily.InterNetwork ||
+            IPAddress.IsLoopback(networkAddress) || networkAddress.GetAddressBytes()[0] is 0 or >= 224))
+            throw new ArgumentException("Укажите IPv4 сетевого интерфейса.", nameof(networkAddress));
+
         var socket = new TcpListener(IPAddress.Loopback, port);
-        socket.Start();
+        TcpListener? networkSocket = null;
+        int boundPort;
+        try
+        {
+            socket.Start();
+            boundPort = ((IPEndPoint)socket.LocalEndpoint).Port;
+            if (networkAddress != null)
+            {
+                networkSocket = new TcpListener(networkAddress, boundPort);
+                networkSocket.Start();
+            }
+        }
+        catch (Exception ex)
+        {
+            networkSocket?.Stop();
+            socket.Stop();
+            AppDiagnostics.Error("Не удалось запустить прокси", ex);
+            throw;
+        }
         listener = socket;
-        Port = ((IPEndPoint)socket.LocalEndpoint).Port;
+        networkListener = networkSocket;
+        Port = boundPort;
+        NetworkAddress = networkAddress;
         lifetime = new CancellationTokenSource();
-        accepting = Accept(socket, lifetime.Token);
+        var localAccepting = Accept(socket, lifetime.Token);
+        accepting = networkSocket == null ? localAccepting : Task.WhenAll(localAccepting, Accept(networkSocket, lifetime.Token));
     }
 
     public async Task StopAsync()
@@ -70,10 +100,13 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         if (listener is null) return;
         lifetime!.Cancel();
         listener.Stop();
+        networkListener?.Stop();
         await accepting!.ConfigureAwait(false);
         await Task.WhenAll(clients.Values).ConfigureAwait(false);
         lifetime.Dispose();
         listener = null;
+        networkListener = null;
+        NetworkAddress = null;
         Port = 0;
     }
 
@@ -92,6 +125,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             }
         }
         catch (Exception) when (stop.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppDiagnostics.Error("Ошибка приёма соединений прокси", ex);
+            throw;
+        }
     }
 
     private async Task Serve(TcpClient client, CancellationToken stop)
@@ -104,7 +142,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             {
                 using var network = client.GetStream();
                 var wire = new TransportWire(network);
-                await ServeMessage(client, wire, null, null, stop).ConfigureAwait(false);
+                // Requests on this socket are processed sequentially, including requests inside CONNECT.
+                Task<string?>? owner = null;
+                Func<CancellationToken, Task<string?>> resolveApplication = ct =>
+                    owner ??= ClientApplication.Resolve(client.Client, ct);
+                while (await ServeMessage(client, wire, null, resolveApplication, stop).ConfigureAwait(false)) { }
             }
             catch (Exception) { /* Client sockets can close at any point, including during TLS negotiation. */ }
             finally { lock (tunnelGate) tunnels.Remove(client); }
@@ -132,7 +174,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         foreach (var client in stale) client.Dispose();
     }
 
-    private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer, string? application, CancellationToken token)
+    private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer,
+        Func<CancellationToken, Task<string?>> resolveApplication, CancellationToken token)
     {
         bool committed = false;
         try
@@ -141,7 +184,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             readDeadline.CancelAfter(TimeSpan.FromSeconds(30));
             string requestLine;
             try { requestLine = await wire.Line(readDeadline.Token); }
-            catch (OperationCanceledException) when (tlsPeer is not null && readDeadline.IsCancellationRequested)
+            catch (OperationCanceledException) when (readDeadline.IsCancellationRequested)
             {
                 return false;
             }
@@ -150,7 +193,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 throw new InvalidDataException("Требуется запрос HTTP/1.1.");
             var originalHead = new StringBuilder(requestLine).Append("\r\n");
             var headers = await wire.Headers(readDeadline.Token, originalHead);
-            if (tlsPeer == null) application = WindowsClientApplication.Resolve(client.Client);
+            var application = await resolveApplication(readDeadline.Token).ConfigureAwait(false);
             if (words[0] == "CONNECT")
             {
                 if (tlsPeer is not null) throw new InvalidDataException("Вложенный CONNECT недопустим.");
@@ -171,7 +214,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                         EnabledSslProtocols = SslProtocols.None
                     }, readDeadline.Token);
                     var tlsWire = new TransportWire(secured);
-                    while (await ServeMessage(client, tlsWire, peer, application, token)) { }
+                    while (await ServeMessage(client, tlsWire, peer, resolveApplication, token).ConfigureAwait(false)) { }
                     return false;
                 }
                 using var remote = new TcpClient();
@@ -197,12 +240,24 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             readDeadline.CancelAfter(TimeSpan.FromMinutes(5));
             var body = await wire.ReadBody(headers, readDeadline.Token);
             var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = application };
-            bool keepAlive = tlsPeer is not null && words[2] == "HTTP/1.1" &&
-                !TransportWire.Values(headers, "Connection").Any(value => value.Split(',')
-                    .Any(option => option.Trim().Equals("close", StringComparison.OrdinalIgnoreCase)));
+            bool keepAlive = words[2] == "HTTP/1.1" && !headers.Any(header =>
+                (header.Name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+                 (tlsPeer == null && header.Name.Equals("Proxy-Connection", StringComparison.OrdinalIgnoreCase))) &&
+                header.Value.Split(',').Any(option => option.Trim().Equals("close", StringComparison.OrdinalIgnoreCase)));
             request.Incoming = new IncomingHttpRequest(originalHead.ToString(), body, body.LongLength,
                 TransportWire.Values(headers, "Content-Type").FirstOrDefault() ?? "", keepAlive);
+            bool completedStream = false;
+            request.DeliverStream = async (reply, source, length, ct) =>
+            {
+                if (ResponseHasBody(request.Method, reply.Status) && length > TransportWire.BodyLimit)
+                    throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
+                foreach (var header in reply.Headers) TransportWire.ValidateHeader(header);
+                committed = true;
+                await DeliverResponseBody(wire, source, reply, request.Method, length, keepAlive, ct);
+                completedStream = reply.TransferError == null;
+            };
             var response = await handle(request, token);
+            if (committed) return completedStream && keepAlive;
             committed = true;
             await SendResponse(wire, response, request.Method, token, keepAlive);
             return keepAlive;
@@ -270,7 +325,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     private void RejectListener(Uri uri)
     {
-        if (uri.IsLoopback && uri.Port == Port && Port != 0) throw new InvalidDataException("Адрес указывает на сам прокси.");
+        if (Port != 0 && uri.Port == Port && (uri.IsLoopback || uri.Host == NetworkAddress?.ToString()))
+            throw new InvalidDataException("Адрес указывает на сам прокси.");
     }
 
     public async Task<Packet> ForwardAsync(Packet request, CancellationToken token)
@@ -309,12 +365,17 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         if (outbound.Content is not null) outbound.Content.Headers.ContentLength = request.Body.LongLength;
 
         HttpResponseMessage received;
+        var clock = request.Clock;
+        clock?.Switch(TimingStage.Headers);
+        clock?.Diagnostics?.SetActive(clock);
         try
         {
             received = await upstream.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         }
         finally
         {
+            clock?.Diagnostics?.SetActive(null);
+            clock?.Switch(TimingStage.Proxy);
             // HttpClient may add negotiated Accept-Encoding; capture after its handlers run.
             var sent = Flatten(outbound.Headers.NonValidated).ToList();
             if (outbound.Content is not null) sent.AddRange(Flatten(outbound.Content.Headers.NonValidated));
@@ -322,7 +383,15 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         }
         using var response = received;
         var normalized = Flatten(response.Headers.NonValidated).Concat(Flatten(response.Content.Headers.NonValidated)).ToList();
+        clock?.Switch(TimingStage.Body);
         using var content = await response.Content.ReadAsStreamAsync(token);
+        var packet = new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
+            StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized) };
+        if (request.StreamAllowed && request.DeliverStream != null)
+        {
+            await request.DeliverStream(packet, content, response.Content.Headers.ContentLength, token).ConfigureAwait(false);
+            return packet;
+        }
         using var data = new MemoryStream();
         var buffer = new byte[32768];
         int n;
@@ -331,8 +400,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             if (data.Length + n > TransportWire.BodyLimit) throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
             data.Write(buffer, 0, n);
         }
-        return new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
-            StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized), Body = data.ToArray() };
+        packet.Body = data.ToArray();
+        return packet;
     }
 
     private static IEnumerable<Header> Flatten(System.Net.Http.Headers.HttpHeadersNonValidated headers) =>
@@ -340,7 +409,47 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     public static bool ResponseHasBody(string method, int status) => method != "HEAD" && status is not (204 or 205 or 304);
 
-    public static string ClientResponseHead(Packet response, string method, long bodyLength, bool keepAlive = false)
+    private static async Task DeliverResponseBody(Stream destination, Stream content, Packet response, string method,
+        long? length, bool keepAlive, CancellationToken token)
+    {
+        bool chunked = length == null && keepAlive && ResponseHasBody(method, response.Status);
+        var head = ClientResponseHead(response, method, length, keepAlive);
+        await destination.WriteAsync(Encoding.Latin1.GetBytes(head), token);
+        response.ResponseHeadersSent = true;
+        response.StreamedWithoutLength = length == null;
+        long delivered = 0;
+        using var preview = new MemoryStream();
+        try
+        {
+            if (ResponseHasBody(method, response.Status))
+            {
+                var buffer = new byte[32768];
+                int count;
+                while ((count = await content.ReadAsync(buffer, token)) != 0)
+                {
+                    if (delivered + count > TransportWire.BodyLimit || delivered + count > length)
+                        throw new IOException("Превышен допустимый размер ответа.");
+                    if (chunked) await destination.WriteAsync(Encoding.ASCII.GetBytes($"{count:X}\r\n"), token);
+                    await destination.WriteAsync(buffer.AsMemory(0, count), token);
+                    delivered += count;
+                    int retain = (int)Math.Min(count, TraceSession.BodyLimit - preview.Length);
+                    preview.Write(buffer, 0, retain);
+                    if (chunked) await destination.WriteAsync("\r\n"u8.ToArray(), token);
+                }
+                if (length.HasValue && delivered != length) throw new EndOfStreamException();
+                if (chunked) await destination.WriteAsync("0\r\n\r\n"u8.ToArray(), token);
+            }
+            await destination.FlushAsync(token);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            response.TransferError = ex.Message;
+        }
+        response.DeliveredBytes = delivered;
+        response.Body = preview.ToArray();
+    }
+
+    public static string ClientResponseHead(Packet response, string method, long? bodyLength, bool keepAlive = false)
     {
         int status = response.Status;
         var text = new StringBuilder($"HTTP/1.1 {status} {(HttpStatusCode)status}\r\n");
@@ -350,7 +459,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         {
             if (!h.Name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) text.Append(h.Name).Append(": ").Append(h.Value).Append("\r\n");
         }
-        if (!noBody || status == 205)
+        if (!noBody && bodyLength == null)
+        {
+            if (keepAlive) text.Append("Transfer-Encoding: chunked\r\n");
+        }
+        else if (!noBody || status == 205)
             text.Append("Content-Length: ").Append(noBody ? 0 : bodyLength).Append("\r\n");
         else if (method == "HEAD" || status == 304)
         {

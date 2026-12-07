@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using TraceDesk.Core;
@@ -45,22 +47,25 @@ internal static class TransportChecks
         try
         {
             JournalFeatureChecks.Run();
-            CheckSocketJsonPreview();
+            await CheckSocketCapture();
             WindowsRecovery(directory);
             await TlsAndTunnels(directory);
         }
         finally
         {
-            // Only the two authorities and the recovery file created by this test may exist here.
+            // Clean up the profiles and recovery file owned by this test.
             foreach (var name in new[] { "client", "origin" })
             {
                 var child = Path.Combine(directory, name);
                 if (Directory.Exists(child))
                 {
                     File.Delete(Path.Combine(child, "authority.dpapi"));
+                    File.Delete(Path.Combine(child, "authority-encrypted.json"));
                     Directory.Delete(child);
                 }
             }
+            var liveJournal = Path.Combine(directory, "live-websocket-journal");
+            if (Directory.Exists(liveJournal)) Directory.Delete(liveJournal, recursive: true);
             File.Delete(Path.Combine(directory, "proxy-recovery.json"));
             Directory.Delete(directory);
         }
@@ -71,16 +76,101 @@ internal static class TransportChecks
         const string source = """[{"То поле":[1.2300e+10,null,false],"T\u006fKeN":{"nested":["secret"]},"tokenCount":42,"TOKEN":123,"TOKEN":[]}]""";
         const string expected = """[{"То поле":[1.2300e+10,null,false],"T\u006fKeN":"[скрыто]","tokenCount":42,"TOKEN":"[скрыто]","TOKEN":"[скрыто]"}]""";
         var input = Encoding.UTF8.GetBytes(source);
-        foreach (bool allowPlainText in new[] { false, true })
+        var preview = SocketJsonPreview.ForText(input, (ulong)input.Length, out _);
+        Check(Encoding.UTF8.GetString(preview) == expected, "only Token values are replaced, including duplicate and escaped keys");
+        Check(SocketJsonPreview.ForText(input, (ulong)input.Length + 1, out _).Length == 0,
+            "truncated JSON has no raw fallback");
+        var invalid = """{"Token":"secret","""u8.ToArray();
+        Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, out _).Length == 0,
+            "malformed JSON has no raw fallback");
+    }
+
+    internal static async Task CheckSocketCapture()
+    {
+        CheckSocketJsonPreview();
+        byte[] binary = Enumerable.Range(0, SocketJsonPreview.Limit + 5).Select(i => (byte)i).ToArray();
+        byte[] ping = [0x00, 0xFF, 0x01];
+        byte[] close = [0x03, 0xE8];
+        var directory = Directory.CreateTempSubdirectory("tracedesk-websocket-");
+        try
         {
-            var preview = SocketJsonPreview.ForText(input, (ulong)input.Length, allowPlainText, out _);
-            Check(Encoding.UTF8.GetString(preview) == expected, "only Token values are replaced, including duplicate and escaped keys");
-            Check(SocketJsonPreview.ForText(input, (ulong)input.Length + 1, allowPlainText, out _).Length == 0,
-                "truncated JSON has no raw fallback");
-            var invalid = """{"Token":"secret","""u8.ToArray();
-            Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, allowPlainText, out _).Length == 0,
-                "malformed JSON has no raw fallback");
+            const string wireUrl = "wss://events.example.test/socket";
+            const string burstUrl = "wss://events.example.test/burst";
+            const int burstCount = 140;
+            await using (var session = new TraceSession(directory.FullName))
+            {
+                var record = session.RecordSocket(new Packet { Url = wireUrl }, new Packet { Status = 101 }, 0);
+                Check(session.Snapshot().Single().Socket?.ConnectionState == SocketConnectionState.Open,
+                    "a captured WebSocket starts open");
+                foreach (var (direction, masked) in new[] { ("К серверу", true), ("От сервера", false) })
+                {
+                    using var input = new MemoryStream();
+                    using var forwarded = new MemoryStream();
+                    WriteFrame(0x81, "hello"u8, input, masked);
+                    WriteFrame(0x02, binary.AsSpan(0, 3), input, masked);
+                    WriteFrame(0x89, ping, input, masked);
+                    WriteFrame(0x80, binary.AsSpan(3), input, masked);
+                    WriteFrame(0x8A, ping, input, masked);
+                    WriteFrame(0x88, close, input, masked);
+                    input.Position = 0;
+                    await ProxyTransport.RelayWebSocketFrames(input, forwarded, direction, record, CancellationToken.None);
+                    Check(forwarded.ToArray().SequenceEqual(input.ToArray()), "capturing payloads preserves the wire bytes");
+                }
+                var burst = session.RecordSocket(new Packet { Url = burstUrl }, new Packet { Status = 101 }, 0);
+                for (int i = 0; i < burstCount; i++)
+                {
+                    var body = new byte[SocketJsonPreview.Limit];
+                    body[0] = (byte)i;
+                    await burst(new(DateTimeOffset.Now, "От сервера", "binary", (ulong)body.Length, body));
+                }
+                await burst(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто"));
+                var socket = session.Snapshot().Single(row => row.Request.Url == burstUrl).Socket!;
+                Check(socket.ConnectionState == SocketConnectionState.Closed, "the relay disconnect marks the WebSocket closed");
+                Check(socket.ReadDelta(-1)!.Value.Total == burstCount + 1, "snapshot flushes queued WebSocket events");
+            }
+            await using var reopened = new TraceSession(directory.FullName);
+            var stored = reopened.Snapshot();
+            Check(stored.All(row => row.Socket?.ConnectionState == SocketConnectionState.Closed),
+                "reopened journal shows previous live WebSockets as closed");
+            var events = stored.Single(row => row.Request.Url == wireUrl).Socket!.ReadSince(-1)!.Value.Messages;
+            foreach (string direction in new[] { "К серверу", "От сервера" })
+            {
+                var saved = events.Where(message => message.Direction == direction).ToArray();
+                Check(saved.Select(message => message.Kind).SequenceEqual(["text", "ping", "binary", "pong", "close"]),
+                    "control frames are stored separately from fragmented messages");
+                Check(saved[0].Content == "hello" && saved[1].Content == "00FF01" && saved[3].Content == "00FF01"
+                    && saved[4].Content == "03E8", "text and control frame content can be opened after restarting");
+                Check(saved[2].Size == (ulong)binary.Length && saved[2].Detail == "Первые 32 КиБ"
+                    && saved[2].Preview.SequenceEqual(binary.Take(SocketJsonPreview.Limit)),
+                    "fragmented binary content keeps its original size and the first 32 KiB");
+            }
+            var retained = stored.Single(row => row.Request.Url == burstUrl).Socket!.ReadDelta(-1)!.Value;
+            Check(retained.Total == burstCount + 1 && retained.Dropped == burstCount - 127 && retained.Messages[^1].Kind == "disconnect" &&
+                retained.Messages[..^1].Select(message => message.Preview[0]).SequenceEqual(Enumerable.Range(burstCount - 127, 127).Select(i => (byte)i)),
+                "batched events retain the byte limit, order and disconnect after reopening");
+            Console.WriteLine("PASS WSS payloads: masked and unmasked frames, fragmentation, byte limit and journal reopen");
         }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static void WriteFrame(byte flagsAndOpcode, ReadOnlySpan<byte> payload, Stream wire, bool masked)
+    {
+        wire.WriteByte(flagsAndOpcode);
+        int lengthCode = payload.Length <= 125 ? payload.Length : 126;
+        wire.WriteByte((byte)(lengthCode | (masked ? 128 : 0)));
+        if (lengthCode == 126)
+        {
+            wire.WriteByte((byte)(payload.Length >> 8));
+            wire.WriteByte((byte)payload.Length);
+        }
+        if (!masked)
+        {
+            wire.Write(payload);
+            return;
+        }
+        ReadOnlySpan<byte> mask = [0x12, 0x34, 0x56, 0x78];
+        wire.Write(mask);
+        for (int i = 0; i < payload.Length; i++) wire.WriteByte((byte)(payload[i] ^ mask[i % 4]));
     }
 
     private sealed class Settings(ProxyProfile value) : IUserProxySettings
@@ -112,7 +202,11 @@ internal static class TransportChecks
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = timeout.Token;
         using var originCA = new Certificates(Path.Combine(directory, "origin"));
-        using var clientCA = new Certificates(Path.Combine(directory, "client"));
+        if (originCA.RequiresPassphrase) originCA.Unlock(NewTestPassphrase());
+        string clientDirectory = Path.Combine(directory, "client");
+        string passphrase = NewTestPassphrase();
+        using var clientCA = CheckPortableAuthority(clientDirectory, passphrase);
+        await CheckNetworkListener(clientCA, token);
         await CheckDelayedBody(clientCA, false);
         await CheckDelayedBody(clientCA, true);
         Console.WriteLine("PASS HTTP response body deadline and caller cancellation");
@@ -141,6 +235,7 @@ internal static class TransportChecks
             },
             SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = Trust(originCA.Root) }
         };
+        using var diagnostics = new ConnectionDiagnostics();
         ProxyTransport? proxy = null;
         using var clientProcess = System.Diagnostics.Process.GetCurrentProcess();
         void CheckSource(string? name) => Check(!OperatingSystem.IsWindows() || name == clientProcess.ProcessName, "local client process");
@@ -148,35 +243,45 @@ internal static class TransportChecks
         {
             proxy = new ProxyTransport(clientCA, _ => inspect, async (packet, ct) =>
             {
-                Interlocked.Increment(ref captured);
                 CheckSource(packet.ClientApplication);
-                if (packet.Url == "http://fixture.test/chunk") return new Packet { Status = 200, Body = packet.Body };
-                return await proxy!.ForwardAsync(packet, ct);
+                if (packet.Url == "http://fixture.test/chunk")
+                {
+                    var reply = new Packet { Status = 200 };
+                    using var content = new MemoryStream(packet.Body);
+                    await packet.DeliverStream!(reply, content, null, ct);
+                    return reply;
+                }
+                if (packet.Url == "http://other.test/chunk") return new Packet { Status = 200, Body = packet.Body };
+                Interlocked.Increment(ref captured);
+                packet.Clock = new(diagnostics);
+                var result = await proxy!.ForwardAsync(packet, ct);
+                Check(packet.Clock.Finish().Connection is { TlsUs: > 0, TcpUs: not null },
+                    "TLS and TCP timings of the local test origin");
+                return result;
             }, (host, port, application) => _ =>
             {
                 CheckSource(application);
                 tunneled.TrySetResult((host, port));
             }, upstream);
             proxy.Start(0);
-            using (var plain = new TcpClient())
-            {
-                await plain.ConnectAsync(IPAddress.Loopback, proxy.Port, token);
-                var stream = plain.GetStream();
-                await stream.WriteAsync("POST http://fixture.test/chunk HTTP/1.1\r\nHost: fixture.test\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"u8.ToArray(), token);
-                var plainReply = await new StreamReader(stream).ReadToEndAsync(token);
-                Check(plainReply.Contains("200 OK") && plainReply.EndsWith("abc"), "chunked HTTP body");
-            }
+            await CheckPlainConnections(proxy.Port, token);
             var inspected = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, reuseConnection: true);
-            Check(inspected.EndsWith("local-origin") && captured == 3, "two inspected HTTPS requests reach the origin through the same tunnel");
+            Check(inspected.EndsWith("local-origin") && captured == 2, "two inspected HTTPS requests reach the origin through the same tunnel");
             Console.WriteLine("PASS inspected HTTPS reuses one TLS connection and honors Connection: close");
             var seen=new System.Collections.Concurrent.ConcurrentQueue<string>();
             int opened = 0;
-            proxy.SocketOpened += (request, response, _) =>
+            await using var liveJournal = new TraceSession(Path.Combine(directory, "live-websocket-journal"));
+            proxy.SocketOpened += (request, response, elapsed) =>
             {
                 Interlocked.Increment(ref opened);
                 CheckSource(request.ClientApplication);
                 Check(request.Url.StartsWith("wss://") && request.Method == "GET" && response.Status == 101, "WSS connection metadata");
-                return message => seen.Enqueue(message.Direction + " " + message.Kind + " " + message.Content);
+                var record = liveJournal.RecordSocket(request, response, elapsed);
+                return async message =>
+                {
+                    await record(message);
+                    seen.Enqueue(message.Direction + " " + message.Kind + " " + message.Content);
+                };
             };
             var echoed=await ViaConnect(proxy.Port,originPort,clientCA.Root,token,true);
             while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
@@ -188,11 +293,11 @@ internal static class TransportChecks
                 string path = allowsPreview ? "/preview" : "/socket";
                 var reply = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, true, PreviewHost, path);
                 while (!seen.Any(x => x.Contains("disconnect"))) await Task.Delay(10, token);
-                Check(reply == "ok" && seen.Contains("К серверу text ok") == allowsPreview &&
-                    seen.Contains("От сервера text ok") == allowsPreview, "external WSS preview scoped to each origin handshake");
+                Check(reply == "ok" && seen.Contains("К серверу text ok") && seen.Contains("От сервера text ok"),
+                    "external WSS text is recorded with or without the preview response header");
                 Check(seen.Count(x => x.Contains(" text ")) == 2, "both external WSS directions recorded");
             }
-            Console.WriteLine("PASS external WSS: live outgoing and fragmented incoming messages, per-connection opt-in");
+            Console.WriteLine("PASS external WSS: live outgoing and fragmented incoming messages");
             seen.Clear();
             const string json = """{"type":"custom-event","names":["ABC@XYZ","demo"],"v":0.12345678901234567890,"payload":{"Token":"fixture-only"}}""";
             Check(await ViaConnect(proxy.Port, originPort, clientCA.Root, token, true, PreviewHost, "/socket", json) == json,
@@ -205,10 +310,14 @@ internal static class TransportChecks
                     "external JSON without a response header retains original values except Token");
             }
             Check(!seen.Any(x => x.Contains("fixture-only")), "original private string is absent from the journal");
+            var liveSockets = liveJournal.Snapshot();
+            Check(liveSockets.Length == opened && liveSockets.All(row => row.Socket?.ReadSince(-1) is { } history &&
+                history.Messages.Count(message => message.Kind == "text") == 2 && history.Messages[^1].Kind == "disconnect"),
+                "the live relay drains both directions and the disconnect into the journal");
             Console.WriteLine("PASS proxy WSS: both live JSON directions on an external hostname without a preview header");
             inspect = false;
             var opaque = await ViaConnect(proxy.Port, originPort, originCA.Root, token);
-            Check(opaque.EndsWith("local-origin") && captured == 3, "opaque CONNECT keeps origin identity and body private");
+            Check(opaque.EndsWith("local-origin") && captured == 2, "opaque CONNECT keeps origin identity and body private");
             var tunnel = await tunneled.Task.WaitAsync(token);
             Check(tunnel.Host == "localhost" && tunnel.Port == originPort, "opaque tunnel metadata");
 
@@ -226,6 +335,100 @@ internal static class TransportChecks
             timeout.Cancel();
             origin.Stop();
             try { await originTask; } catch (Exception) when (token.IsCancellationRequested) { }
+        }
+    }
+
+    private static async Task CheckNetworkListener(Certificates certificates, CancellationToken token)
+    {
+        var address = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
+            .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
+            .Select(item => item.Address)
+            .FirstOrDefault(candidate => candidate.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(candidate));
+        if (address == null)
+        {
+            Console.WriteLine("SKIP network proxy listener: no non-loopback IPv4 address");
+            return;
+        }
+
+        using var occupied = new TcpListener(address, 0) { ExclusiveAddressUse = true };
+        occupied.Start();
+        int port = ((IPEndPoint)occupied.LocalEndpoint).Port;
+        await using var proxy = new ProxyTransport(certificates, _ => false,
+            (_, _) => Task.FromResult(new Packet { Status = 200 }), (_, _, _) => { });
+        try
+        {
+            proxy.Start(port, address);
+            throw new Exception("A proxy started on an occupied network endpoint");
+        }
+        catch (SocketException) { }
+        Check(proxy.Port == 0 && proxy.NetworkAddress == null, "failed network bind leaves capture stopped");
+        occupied.Stop();
+        proxy.Start(port, address);
+        Check(proxy.Port == port && Equals(proxy.NetworkAddress, address), "configured network endpoint");
+        await CheckRequest(IPAddress.Loopback, "http://example.test/items", "200");
+        await CheckRequest(address, "http://example.test/items", "200");
+        await CheckRequest(address, $"http://{address}:{port}/", "400");
+        await proxy.StopAsync();
+        proxy.Start(port);
+        Check(proxy.NetworkAddress == null, "restart in local-only mode");
+        await CheckRequest(IPAddress.Loopback, "http://example.test/items", "200");
+        Console.WriteLine("PASS network and loopback proxy listeners, startup rollback and local-only restart");
+
+        async Task CheckRequest(IPAddress endpoint, string target, string status)
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(endpoint, port, token);
+            using var stream = client.GetStream();
+            var request = $"GET {target} HTTP/1.1\r\nHost: {new Uri(target).Authority}\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(request), token);
+            using var reader = new StreamReader(stream);
+            Check((await reader.ReadLineAsync(token))?.StartsWith($"HTTP/1.1 {status} ", StringComparison.Ordinal) == true,
+                $"proxy reply from {endpoint}: expected HTTP {status}");
+            await reader.ReadToEndAsync(token);
+        }
+    }
+
+    internal static string NewTestPassphrase() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    private static Certificates CheckPortableAuthority(string directory, string passphrase)
+    {
+        string publicCertificate;
+        using (var original = new Certificates(directory, requiresPassphrase: true))
+        {
+            Check(!original.IsReady && !original.HasStoredAuthority, "new portable authority starts locked");
+            original.Unlock(passphrase);
+            Check(original.IsReady && original.HasStoredAuthority, "portable authority is encrypted on disk");
+            string thumbprint;
+            using (var first = original.GetServerCertificate("fixture.test")) thumbprint = first.Thumbprint;
+            using var cached = original.GetServerCertificate("FIXTURE.test");
+            using var other = original.GetServerCertificate("another.test");
+            Check(cached.HasPrivateKey && cached.Thumbprint == thumbprint && other.Thumbprint != thumbprint,
+                "same host reuses its signing key and disposed caller handles are independent");
+            publicCertificate = original.ExportPublicCertificate();
+            using var exported = X509Certificate2.CreateFromPem(publicCertificate);
+            Check(!exported.HasPrivateKey && exported.Thumbprint == original.Root.Thumbprint, "export only the public CA");
+        }
+
+        var reopened = new Certificates(directory, requiresPassphrase: true);
+        try
+        {
+            try
+            {
+                reopened.Unlock("wrong-" + passphrase);
+                throw new Exception("Wrong certificate password was accepted");
+            }
+            catch (CryptographicException) { }
+            Check(!reopened.IsReady, "wrong passphrase leaves the authority locked");
+            reopened.Unlock(passphrase);
+            Check(reopened.ExportPublicCertificate() == publicCertificate, "same authority after restart");
+            Console.WriteLine("PASS HTTPS: encrypted key, wrong passphrase rejected, only public certificate exported.");
+            return reopened;
+        }
+        catch
+        {
+            reopened.Dispose();
+            throw;
         }
     }
 
@@ -267,7 +470,7 @@ internal static class TransportChecks
         }
     }
 
-    private static X509ChainPolicy Trust(X509Certificate2 root)
+    internal static X509ChainPolicy Trust(X509Certificate2 root)
     {
         var policy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
         policy.CustomTrustStore.Add(root);
@@ -323,6 +526,33 @@ internal static class TransportChecks
         var lastHeaders = await responseWire.Headers(token);
         Check(TransportWire.Values(lastHeaders, "Connection").SequenceEqual(["close"]), "explicit close is honored");
         return await new StreamReader(responseWire, leaveOpen: true).ReadToEndAsync(token);
+    }
+
+    private static async Task CheckPlainConnections(int port, CancellationToken token)
+    {
+        const string first = "POST http://fixture.test/chunk HTTP/1.1\r\nHost: fixture.test\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+        foreach (var (version, close) in new[] { ("1.1", "Connection: keep-alive, CLOSE\r\n"),
+                     ("1.1", "Proxy-Connection: close\r\n"), ("1.0", "") })
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port, token);
+            var wire = new TransportWire(client.GetStream());
+            var last = $"POST http://other.test/chunk HTTP/{version}\r\nHost: other.test\r\n{close}Content-Length: 3\r\n\r\nxyz";
+            await wire.WriteAsync(Encoding.ASCII.GetBytes(first + last), token);
+            foreach (string expected in new[] { "abc", "xyz" })
+            {
+                Check((await wire.Line(token)).Contains("200 OK"), "HTTP response on shared socket");
+                var headers = await wire.Headers(token);
+                Check(TransportWire.Values(headers, "Connection").Contains("close") == (expected == "xyz"),
+                    "only the final response closes the client connection");
+                if (expected == "abc")
+                    Check(TransportWire.Values(headers, "Transfer-Encoding").SequenceEqual(["chunked"]),
+                        "stream of unknown length has chunk framing on a persistent connection");
+                Check(Encoding.ASCII.GetString(await wire.ReadBody(headers, token)) == expected, "HTTP body framing");
+            }
+            Check(await wire.ReadAsync(new byte[1], token) == 0, "client socket closes after final response");
+        }
+        Console.WriteLine("PASS plain HTTP reuses a socket across origins and honors close and HTTP/1.0");
     }
 
     private static void Check(bool ok, string feature)

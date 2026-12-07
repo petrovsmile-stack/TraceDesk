@@ -37,6 +37,13 @@ internal static partial class Program
                     try { await CheckUrlSearch(testData.FullName, new TestProxySettings()); }
                     finally { testData.Delete(true); }
                 }
+                else if (args is ["--imported-file-sources"])
+                {
+                    var testData = Directory.CreateTempSubdirectory("tracedesk-imported-file-sources-");
+                    try { await CheckImportedFileSources(testData.FullName, new TestProxySettings()); }
+                    finally { testData.Delete(true); }
+                }
+                else if (args is ["--journal-cleanup"]) await CheckJournalCleanup();
                 else if (args is ["--workspace-tabs"])
                 {
                     var testData = Directory.CreateTempSubdirectory("tracedesk-workspace-tabs-");
@@ -64,6 +71,17 @@ internal static partial class Program
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start(); return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static MainWindow OpenSavedSettings(string source, string profileName, IUserProxySettings settings, string settingsFile)
+    {
+        // The source window still owns its journal. The new window only needs the saved settings.
+        string profile = Directory.CreateDirectory(Path.Combine(source, profileName)).FullName;
+        File.Copy(Path.Combine(source, settingsFile), Path.Combine(profile, settingsFile));
+
+        var window = new MainWindow(profile, settings) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        window.Show();
+        return window;
     }
 
     private static async Task Check(App app, string? images, bool comparisonOnly, bool mapOnly)
@@ -146,6 +164,7 @@ internal static partial class Program
             await CheckScriptPreview(window);
             await CheckPinnedPaths(Path.Combine(data, "pinned-paths"), settings);
             await CheckApplicationSources(Path.Combine(data, "applications"), settings);
+            await CheckImportedFileSources(Path.Combine(data, "imported-files"), settings);
             await CheckBreakpointQueue(Path.Combine(data, "breakpoint-queue"), serverPort);
             await CheckMcp(serverPort);
             CheckJsonColors(window, data);
@@ -355,6 +374,49 @@ internal static partial class Program
 
     private static async Task CheckDiskJournalUi(string profile, TestProxySettings settings)
     {
+        string journalPath = Path.Combine(profile, "journal.sqlite");
+        var culture = System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+
+        (long Database, long Wal)? ReadJournalLengths()
+        {
+            try
+            {
+                long database = new FileInfo(journalPath).Length;
+                var wal = new FileInfo(journalPath + "-wal");
+                return (database, wal.Exists ? wal.Length : 0);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
+
+        async Task<long> CheckJournalSize(MainWindow window, int limit, string stage)
+        {
+            long verifiedBytes = 0;
+            string expected = "размер файлов пока недоступен";
+            try
+            {
+                await WaitUntil(() =>
+                {
+                    if (ReadJournalLengths() is not { } lengths) return false;
+                    var label = window.JournalSizeLabel;
+                    string displayed = label.Text;
+                    string? details = label.ToolTip as string;
+                    if (ReadJournalLengths() != lengths) return false;
+
+                    long bytes = lengths.Database + lengths.Wal;
+                    expected = $"{(bytes / 1_000_000m).ToString("N2", culture)} / {limit.ToString("N0", culture)} МБ";
+                    var expectedDetails = $"Журнал на диске: {bytes.ToString("N0", culture)} байт.";
+                    if (displayed != expected || details?.StartsWith(expectedDetails, StringComparison.Ordinal) != true) return false;
+                    verifiedBytes = bytes;
+                    return true;
+                });
+            }
+            catch (TimeoutException ex)
+            {
+                throw new Exception($"{stage}. Ожидалось «{expected}», отображается «{window.JournalSizeLabel.Text}». {window.JournalSizeLabel.ToolTip}", ex);
+            }
+            return verifiedBytes;
+        }
+
         await using (var seed=new TraceSession(profile,settings))
         {
             seed.Import(Enumerable.Range(1,6).Select(i => new JournalImport.Entry(
@@ -379,13 +441,7 @@ internal static partial class Program
                         "групповое удаление сохраняет остальные запросы");
                 }
                 CheckThat(window.Journal.Items.Count==(pass==0?3:2),"восстановление журнала при открытии окна");
-                string SizeText(int limit)
-                {
-                    var culture=System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
-                    var bytes=new FileInfo(Path.Combine(profile,"journal.sqlite")).Length;
-                    return (bytes/1_000_000m).ToString("N2",culture)+" / "+limit.ToString("N0",culture)+" МБ";
-                }
-                CheckThat(window.JournalSizeLabel.Text==SizeText(pass==0?1000:5),"размер и лимит файла при открытии");
+                await CheckJournalSize(window, pass == 0 ? 1000 : 5, "Размер и лимит журнала при открытии");
                 InModal("Общие настройки",()=>InvokeMenu(window.GeneralSettingsItem),dialog=>
                 {
                     var count=Children<TextBox>(dialog).Single(t=>t.Name=="JournalRequestLimit");
@@ -402,18 +458,22 @@ internal static partial class Program
                 });
                 var rows=window.Journal.Items.Cast<Exchange>().OrderBy(r=>r.Id).ToArray();
                 CheckThat(rows.Length==2 && rows[0].Id==2 && rows[1].Response.Body.SequenceEqual(new byte[]{3}),"применение лимита и просмотр тела");
-                CheckThat(window.JournalSizeLabel.Text==SizeText(5),"обновление лимита на панели");
+                long beforeImport = await CheckJournalSize(window, 5, "Размер журнала после применения лимита");
                 if (pass==1)
                 {
-                    var before=window.JournalSizeLabel.Text;
-                    var entry=new { request=new { url="https://example.test/large" },response=new { status=200,content=new { text=new string('x',160000) } } };
+                    const string importedUrl = "https://example.test/large";
+                    var entry=new { request=new { url=importedUrl },response=new { status=200,content=new { text=new string('x',160000) } } };
                     using var har=new MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { log=new { entries=new[]{entry} } }));
                     window.ImportJournal(har);
+                    await WaitUntil(() => window.Journal.Items.Count == 2 &&
+                        window.Journal.Items.Cast<Exchange>().Any(row => row.Request.Url == importedUrl));
                     window.Search.Text="hidden-by-test-filter";
-                    await WaitUntil(()=>window.Journal.Items.Count==0 && window.JournalSizeLabel.Text==SizeText(5));
-                    CheckThat(before!=window.JournalSizeLabel.Text,"размер всей базы при пустом результате фильтра");
+                    await WaitUntil(() => window.Journal.Items.Count == 0 && window.CountLabel.Text == "Показано 0 из 2");
+                    long filteredSize = await CheckJournalSize(window, 5, "Размер всего журнала при пустом результате фильтра");
+                    CheckThat(filteredSize > beforeImport, "размер всей базы учитывает импорт, скрытый фильтром");
                     Click(window.ClearJournalButton);
-                    CheckThat(window.JournalSizeLabel.Text==SizeText(5),"размер базы после очистки журнала");
+                    await WaitUntil(() => window.CountLabel.Text == "Записей: 0" && window.Journal.Items.Count == 0);
+                    await CheckJournalSize(window, 5, "Размер базы после очистки журнала");
                 }
             }
             finally { window.Close(); await WaitUntil(()=>!window.IsLoaded); }
@@ -727,7 +787,7 @@ internal static partial class Program
         var copyEditor = new DiffText();
         copyEditor.SetRows([new(1, "old", 1, "new"), new(null, null, 2, "inserted"),
             new(null, null, null, null) { FoldStart = 2, FoldCount = 3 }, new(5, "", 6, ""),
-            new(6, "tail", 7, "tail")], new Dictionary<ComparedLine, JsonTextView.TokenSpan[]>());
+            new(6, "tail", 7, "tail")], new Dictionary<ComparedLine, ComparisonSyntax.Token[]>());
         copyEditor.Select(1, copyEditor.Document.TextLength - 3);
         CheckThat(copyEditor.SelectedComparedText() == string.Join(Environment.NewLine, "ld", "", "ta"),
             "при копировании зазоры и подписи свёртки пропускаются, исходные пустые строки остаются");
@@ -957,7 +1017,6 @@ internal static partial class Program
         cfg.Breakpoints.Add(new() { Stage = "Both", Host = "api.example.test", Path = "/items/12" });
         cfg.BreakpointsEnabled = false;
         cfg.Scripts.Add(new() { Pattern = url, ResponseCode = "message.body = 'script';" });
-        cfg.ScriptHosts.Add("api.example.test");
         cfg.ScriptsEnabled = false;
         engine.Save(cfg);
         var parent = Directory.CreateDirectory(Path.Combine(directory, "elsewhere"));

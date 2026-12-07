@@ -38,7 +38,10 @@ internal sealed class ResourceLocation
             Next = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
-        { Warning = $"Используется папка {Active}. {ex.Message}"; }
+        {
+            AppDiagnostics.Error("Не удалось открыть папку ресурсов TraceDesk", ex);
+            Warning = $"Используется папка {Active}. {ex.Message}";
+        }
     }
 
     private bool IsHome(string path) => string.Equals(path, home, StringComparison.OrdinalIgnoreCase);

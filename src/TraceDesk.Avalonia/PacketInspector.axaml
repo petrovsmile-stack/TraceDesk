@@ -1,0 +1,117 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:TraceDesk.Avalonia"
+             xmlns:core="using:TraceDesk.Core"
+             x:Class="TraceDesk.Avalonia.PacketInspector">
+  <Panel>
+    <TabControl x:Name="Tabs" Classes.socketFilterVisible="{Binding #SocketTab.IsSelected}">
+      <TabControl.ItemsPanel>
+        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+      </TabControl.ItemsPanel>
+      <TabItem x:Name="HeadersTab" Header="Заголовки">
+        <Panel>
+          <ScrollViewer x:Name="HeaderScroll" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="HeaderRows" Margin="9,4">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="core:Header">
+                  <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource JournalDivider}" Padding="3,4">
+                    <Grid ColumnDefinitions="1*,2*" ColumnSpacing="10">
+                      <DockPanel VerticalAlignment="Center">
+                        <local:IconGlyph Kind="Lock" Width="11" Height="11" Margin="0,0,4,0" Foreground="{DynamicResource JournalText}"
+                                         IsVisible="{Binding Name, Converter={x:Static local:HeaderValue.SensitiveName}}" />
+                        <SelectableTextBlock Text="{Binding Name}" Foreground="{DynamicResource JournalText}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                      </DockPanel>
+                      <local:HeaderValue Grid.Column="1" Text="{Binding Value}" FontFamily="{DynamicResource CodeFont}"
+                                         Foreground="{DynamicResource Ink}" ToolTip.Tip="{Binding Value}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <DockPanel x:Name="HeaderSearchView" IsVisible="False" Background="{DynamicResource Surface}">
+            <Button DockPanel.Dock="Bottom" HorizontalAlignment="Left" Classes="tool" Content="К таблице заголовков" Click="CloseHeaderSearch" />
+            <ContentControl x:Name="HeaderSearchHost" />
+          </DockPanel>
+        </Panel>
+      </TabItem>
+      <TabItem x:Name="ParametersTab" Header="Параметры">
+        <TextBox x:Name="Parameters" Classes="packet" />
+      </TabItem>
+      <TabItem x:Name="BodyTab" Header="Тело" />
+      <TabItem x:Name="TreeTab" Header="Дерево">
+        <DockPanel Background="{DynamicResource Surface}">
+          <CheckBox x:Name="TreeWrap" DockPanel.Dock="Top" HorizontalAlignment="Right" Margin="9,2"
+                    FontSize="{DynamicResource SecondaryFontSize}" Content="Перенос строк" />
+          <Panel>
+            <TreeView x:Name="BodyTree" Classes="denseTree" Classes.wrapLines="{Binding #TreeWrap.IsChecked, TargetNullValue=False}"
+                      Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+            <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
+          </Panel>
+        </DockPanel>
+      </TabItem>
+      <TabItem x:Name="QueryTab" Header="Поиск" IsVisible="False" />
+      <TabItem x:Name="SocketTab" Header="WebSocket" IsVisible="False">
+        <Grid RowDefinitions="Auto,Auto,2*,4,*" Background="{DynamicResource Surface}">
+          <TextBlock x:Name="SocketCount" Classes="muted" Margin="7,2" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+          <Border x:Name="SocketSearchPanel" Grid.Row="1" Classes="inspectorSearchFrame" IsVisible="False" Margin="7,0,7,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2">
+              <TextBox x:Name="SocketSearch" Classes="input inspectorSearchField"
+                       Watermark="Поиск по содержимому" AutomationProperties.Name="Поиск по содержимому кадров WebSocket" />
+              <Button x:Name="CloseSocketSearchButton" Grid.Column="1" Classes="inspectorSearchAction"
+                      ToolTip.Tip="Закрыть поиск по кадрам" AutomationProperties.Name="Закрыть поиск по кадрам">
+                <local:IconGlyph Kind="Close" Width="12" Height="12" />
+              </Button>
+            </Grid>
+          </Border>
+          <DataGrid x:Name="SocketTable" Classes="compactJournal" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="False"
+                    CanUserSortColumns="False" CanUserReorderColumns="False" SelectionMode="Single" HeadersVisibility="None"
+                    AutomationProperties.Name="События WebSocket" />
+          <GridSplitter Grid.Row="3" Background="{DynamicResource Line}" HorizontalAlignment="Stretch"
+                        ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" />
+          <Grid Grid.Row="4" RowDefinitions="Auto,*">
+            <TextBlock x:Name="SocketDetail" Classes="muted" Margin="9,5,9,0" TextWrapping="Wrap" IsVisible="False" />
+            <ContentControl x:Name="SocketBodyHost" Grid.Row="1" />
+          </Grid>
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="RawTab" Header="Raw">
+        <Grid RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
+          <TextBlock x:Name="RawNote" Classes="muted" TextWrapping="Wrap" Margin="9,5,9,0" IsVisible="False" />
+          <Border x:Name="RawFrame" Grid.Row="1" Classes="rawFrame" BorderThickness="1" Background="{DynamicResource Surface}">
+            <ContentControl x:Name="RawHost" />
+          </Border>
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="ImageTab" Header="Изображение" IsVisible="False">
+        <Grid RowDefinitions="*,Auto" Background="{DynamicResource Surface}">
+          <Image x:Name="PreviewImage" Stretch="Uniform" StretchDirection="DownOnly"
+                 AutomationProperties.Name="Изображение из ответа" />
+          <TextBlock x:Name="ImageInfo" Grid.Row="1" Classes="muted" TextWrapping="Wrap" Margin="8" />
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="TimingTab" Header="Тайминги" IsVisible="False">
+        <ScrollViewer><StackPanel x:Name="TimingRows" Margin="10,8" Spacing="5" /></ScrollViewer>
+      </TabItem>
+    </TabControl>
+    <TextBlock x:Name="Caption" Foreground="{DynamicResource JournalText}" FontSize="{DynamicResource SecondaryFontSize}"
+               Margin="7,6,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
+    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"
+                HorizontalAlignment="Right" VerticalAlignment="Top">
+      <Button x:Name="TransformButton" Classes="inspectorAction"
+              ToolTip.Tip="Преобразовать JSON" AutomationProperties.Name="Преобразовать JSON"
+              Click="OpenTransform" IsVisible="False">
+        <local:IconGlyph Kind="JsonBraces" Width="14" Height="14" />
+      </Button>
+      <TextBlock x:Name="LegacyCaption" Text="{Binding #Caption.Text}" Classes="muted" FontSize="{DynamicResource SecondaryFontSize}" Margin="0,5,0,0" IsVisible="False" IsHitTestVisible="False" />
+      <ComboBox x:Name="SocketDirectionFilter" Width="112" Height="22" MinHeight="22" Padding="6,0"
+                VerticalAlignment="Center" SelectedIndex="0" IsVisible="{Binding #SocketTab.IsSelected}"
+                AutomationProperties.Name="Направление событий WebSocket">
+        <ComboBoxItem Content="Все события" />
+        <ComboBoxItem Content="Входящие" Tag="От сервера" />
+        <ComboBoxItem Content="Исходящие" Tag="К серверу" />
+      </ComboBox>
+    </StackPanel>
+  </Panel>
+</UserControl>

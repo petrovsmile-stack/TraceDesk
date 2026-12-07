@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
 
@@ -14,7 +15,7 @@ public partial class ExchangeComparison
     private PaneSearch leftSearch = null!, rightSearch = null!;
     private bool searchRight;
     private bool syncingEditors;
-    private Dictionary<ComparedLine, JsonTextView.TokenSpan[]> leftSyntax = [], rightSyntax = [];
+    private Dictionary<ComparedLine, ComparisonSyntax.Token[]> leftSyntax = [], rightSyntax = [];
     private IReadOnlyList<ComparisonFold> contextFolds = [];
     private Dictionary<int, string> leftFoldPaths = [], rightFoldPaths = [];
 

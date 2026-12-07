@@ -1,4 +1,5 @@
 using System.Windows;
+using TraceDesk.Core;
 
 namespace TraceDesk.Desktop;
 
@@ -33,6 +34,7 @@ public partial class App : Application
         try { window = new MainWindow(); }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
+            AppDiagnostics.Error("Не удалось открыть профиль TraceDesk", ex);
             MessageBox.Show("Не удалось открыть профиль TraceDesk. " + ex.Message, "TraceDesk", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;
@@ -41,9 +43,19 @@ public partial class App : Application
         window.StartMcpJournal();
         window.Show();
         window.ShowFirstRunGuide();
+        AppDiagnostics.Ready();
     }
 
-    private async Task RunMcp(){try{await JournalMcp.RunStdio();}finally{Shutdown();}}
+    private async Task RunMcp()
+    {
+        try { await JournalMcp.RunStdio(); }
+        catch (Exception ex)
+        {
+            AppDiagnostics.Error("Сбой клиента MCP", ex);
+            throw;
+        }
+        finally { Shutdown(); }
+    }
     protected override void OnExit(ExitEventArgs e)
     {
         instance?.ReleaseMutex();
