@@ -1,21 +1,59 @@
 <#
 .SYNOPSIS
-Builds and installs the self-contained TraceDesk Avalonia Windows x64 bundle.
+Builds and installs the self-contained TraceDesk Windows x64 bundle.
 .DESCRIPTION
 Requires PowerShell, Python 3.11+ and the .NET 10 SDK. By default the bundle
-is installed in artifacts\TraceDesk-Avalonia-win-x64 relative to this script.
+is installed in artifacts\TraceDesk-win-x64 relative to this script.
 An existing bundle is kept as a backup beside the new one.
+.PARAMETER StopRunningTraceDesk
+Closes the TraceDesk window gracefully and stops its MCP helper before
+replacing the bundle. Applies only to processes running from the destination.
 #>
 [CmdletBinding()]
 param(
     [string]$ArtifactsDirectory = (Join-Path $PSScriptRoot 'artifacts'),
     [string]$Dotnet,
     [string]$Python = 'python',
-    [string[]]$Source
+    [string[]]$Source,
+    [switch]$StopRunningTraceDesk
 )
 
 $ErrorActionPreference = 'Stop'
-$name = 'TraceDesk-Avalonia-win-x64'
+
+function Stop-TraceDeskInBundle([string]$Directory) {
+    $applications = @((Join-Path $Directory 'TraceDesk.exe'), (Join-Path $Directory 'TraceDesk.Avalonia.exe'))
+    $mcpArgument = '(?:^|\s)(?:"--mcp"|--mcp)(?=\s|$)'
+    $instances = Get-CimInstance Win32_Process -Filter "Name = 'TraceDesk.exe' OR Name = 'TraceDesk.Avalonia.exe'" |
+        Where-Object { $_.ExecutablePath -in $applications } |
+        Sort-Object { $_.CommandLine -cmatch $mcpArgument }
+
+    foreach ($instance in $instances) {
+        $process = Get-Process -Id $instance.ProcessId -ErrorAction SilentlyContinue
+        if (!$process) { continue }
+        try {
+            # Recheck the process before touching it in case the original PID has been reused.
+            if ($process.HasExited -or $process.Path -ne $instance.ExecutablePath -or
+                [Math]::Abs(($process.StartTime - $instance.CreationDate).TotalMilliseconds) -ge 1) { continue }
+
+            if (!$process.CloseMainWindow()) {
+                if ($process.HasExited) { continue }
+                if ($instance.CommandLine -cnotmatch $mcpArgument) {
+                    throw "TraceDesk (PID $($instance.ProcessId)) has no window to close. Close that instance and retry."
+                }
+                $process.Kill()
+            }
+            if (!$process.WaitForExit(20000)) {
+                throw "TraceDesk (PID $($instance.ProcessId)) did not exit. Close that instance and retry."
+            }
+        }
+        finally {
+            $process.Dispose()
+        }
+    }
+}
+
+$name = 'TraceDesk-win-x64'
+$archiveBundleName = 'TraceDesk-Avalonia-win-x64'
 $tools = Join-Path $PSScriptRoot '.tools'
 $localDotnet = Join-Path $tools 'dotnet\dotnet.exe'
 $localFeed = Join-Path $tools 'feed'
@@ -72,20 +110,35 @@ try {
     $archives = @(Get-ChildItem -LiteralPath $publishStage -File -Filter 'TraceDesk-Avalonia-*-win-x64.zip')
     if ($archives.Count -ne 1) { throw 'Expected one Windows x64 archive from the publisher.' }
     Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extractStage
-    $bundle = Get-Item -LiteralPath (Join-Path $extractStage $name)
+    $bundlePath = Join-Path $extractStage $archiveBundleName
+    $bundle = Get-Item -LiteralPath $bundlePath
     if (!$bundle.PSIsContainer -or ($bundle.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-            $bundle.FullName -ne (Join-Path $extractStage $name)) {
+            $bundle.FullName -ne $bundlePath) {
         throw 'The extracted application directory is invalid.'
     }
-    $executableName = 'TraceDesk.Avalonia.exe'
-    foreach ($file in @($executableName, 'TraceDesk.Avalonia.dll', 'coreclr.dll', 'jq.exe', 'licenses\THIRD-PARTY-NOTICES.txt')) {
+    $appHostName = 'TraceDesk.Avalonia.exe'
+    foreach ($file in @($appHostName, 'TraceDesk.Avalonia.dll', 'coreclr.dll', 'jq.exe', 'licenses\THIRD-PARTY-NOTICES.txt')) {
         if (!(Test-Path -LiteralPath (Join-Path $bundle.FullName $file) -PathType Leaf)) {
             throw "Missing application file: $file"
         }
     }
+    $executableName = 'TraceDesk.exe'
+    Rename-Item -LiteralPath (Join-Path $bundle.FullName $appHostName) -NewName $executableName
     $hash = (Get-FileHash -LiteralPath (Join-Path $bundle.FullName $executableName)).Hash
     $executable = Join-Path $target $executableName
-    if ($previous) { [IO.Directory]::Move($target, $backup) }
+    if ($previous) {
+        if ($StopRunningTraceDesk) { Stop-TraceDeskInBundle $target }
+        try {
+            [IO.Directory]::Move($target, $backup)
+        }
+        catch [IO.IOException] {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if (!$StopRunningTraceDesk -and $code -in 32, 33) {
+                throw "The build directory is in use. Rerun with -StopRunningTraceDesk to close the TraceDesk processes in $target."
+            }
+            throw
+        }
+    }
     $installed = $false
     try {
         [IO.Directory]::Move($bundle.FullName, $target)

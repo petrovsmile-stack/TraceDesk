@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $dotnetExe = (Get-Command $Dotnet).Source
-    $publishDir = Join-Path $PSScriptRoot 'artifacts\TraceDesk-win-x64'
+    $publishDir = Join-Path $PSScriptRoot 'artifacts\TraceDesk-WPF-win-x64'
     if (-not (Test-Path -LiteralPath '.tools\jq.exe')) {
         New-Item -ItemType Directory -Force .tools | Out-Null
         Invoke-WebRequest 'https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-windows-amd64.exe' -OutFile '.tools\jq.exe'
