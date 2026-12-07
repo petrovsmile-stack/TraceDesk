@@ -91,6 +91,12 @@ try
         CheckJournalSelectionActions(owner);
         return;
     }
+    if (args is ["--verify-comparison"])
+    {
+        CheckComparison(owner);
+        CheckComparisonScroll(owner);
+        return;
+    }
     if (args is ["--verify-journal-cleanup"])
     {
         JournalCleanupChecks.Run(owner, Field<TraceSession>(owner, "session"), Wait);
@@ -208,6 +214,7 @@ try
     CheckDurationEditor(owner);
     CheckJournalSelectionActions(owner);
     CheckComparison(owner);
+    CheckComparisonScroll(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
     CheckJournalFilterAppearance(owner);
@@ -1629,6 +1636,92 @@ static void CheckJournalSelectionActions(MainWindow owner)
     actions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => !bar.IsVisible && !journal.ItemsSource.Cast<Exchange>().Any(row => row.Host == host));
     Check(!session.Snapshot().Any(row => row.Host == host), "the delete button removes the selected journal entries");
+}
+
+static void CheckComparisonScroll(MainWindow owner)
+{
+    var resources = Application.Current!.Resources;
+    var originalWrap = resources["ToolWordWrap"];
+    var originalOptions = owner.ComparisonOptions;
+    resources["ToolWordWrap"] = true;
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 980, Height = 460, Content = compare };
+    const string longValue = "a long value that wraps in a narrow pane ";
+    string Body(string version) => string.Join('\n', Enumerable.Range(0, 420).Select(i =>
+        $"row {i:D3} " + (i is 10 or 50 or 160 ? version : "") +
+        (i is >= 120 and < 325 ? string.Concat(Enumerable.Repeat(longValue, 32)) : "")));
+    window.Show();
+    try
+    {
+        compare.AddEntries(new[] { "before", "after" }.Select((version, index) => new Exchange
+        {
+            Id = index + 1,
+            Request = new Packet { Url = "https://example.test/items" },
+            Response = new Packet { Status = 200, Text = Body(version) }
+        }));
+        void SetMode(string name)
+        {
+            var mode = compare.FindControl<RadioButton>(name)!;
+            mode.IsChecked = true;
+            mode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        SetMode("FullText");
+        var editor = compare.FindControl<DiffText>("RightEditor")!;
+        var left = compare.FindControl<DiffText>("LeftEditor")!;
+        var view = editor.TextArea.TextView;
+        var bar = compare.FindControl<Avalonia.Controls.Primitives.ScrollBar>("ComparisonScrollBar")!;
+        var overview = compare.FindControl<DiffOverview>("Overview")!;
+        var position = compare.FindControl<TextBlock>("DifferencePosition")!;
+        Wait(() => bar.IsEffectivelyVisible && view.VisualLinesValid &&
+            bar.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Thumb>().Any(t => t.Bounds.Height > 0));
+        var thumb = bar.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Thumb>().Single();
+        double initialHeight = thumb.Bounds.Height;
+        var start = thumb.TranslatePoint(new Rect(thumb.Bounds.Size).Center, window)!.Value;
+        window.MouseMove(start);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        var destination = start + new Vector(0, bar.Bounds.Height * .42);
+        window.MouseMove(destination, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(destination, MouseButton.Left, RawInputModifiers.None);
+        Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => line.TextLines.Count > 10));
+        double expectedValue = (destination.Y - start.Y) / (bar.Bounds.Height - initialHeight);
+        Check(Math.Abs(thumb.Bounds.Height - initialHeight) <= 1 && Math.Abs(bar.Value - expectedValue) < .04,
+            "dragging into lazily formatted wrapped rows keeps the comparison thumb size and position stable");
+        Wait(() => left.TextArea.TextView.VisualLinesValid);
+        Check(left.TextArea.TextView.VisualLines[0].FirstDocumentLine.LineNumber ==
+            view.VisualLines[0].FirstDocumentLine.LineNumber, "the comparison scrollbar scrolls both panes");
+        bar.Value = 1;
+        Wait(() => view.VisualLinesValid && view.VisualLines[^1].LastDocumentLine.LineNumber == editor.Document.LineCount);
+        bar.Value = 0;
+        Wait(() => view.VerticalOffset == 0);
+
+        void SelectMarker(string row, int ordinal)
+        {
+            var change = editor.Document.Lines.Single(line => editor.Document.GetText(line).StartsWith(row, StringComparison.Ordinal));
+            double y = (overview.Bounds.Height - 2) * (change.LineNumber - 1) / (editor.Document.LineCount - 1);
+            var point = overview.TranslatePoint(new Point(overview.Bounds.Width / 2, y + 1), window)!.Value;
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            Check(position.Text == $"Изменение {ordinal} из 3", "the overview marker navigates to the matching displayed row");
+        }
+
+        SelectMarker("row 050", 2);
+        SetMode("WithContext");
+        Wait(() => editor.Document.LineCount < 60 && view.VisualLinesValid);
+        SelectMarker("row 010", 1);
+        SelectMarker("row 050", 2);
+        SetMode("ChangesOnly");
+        Wait(() => editor.Document.LineCount == 3 && view.VisualLinesValid);
+        SelectMarker("row 010", 1);
+        SelectMarker("row 050", 2);
+    }
+    finally
+    {
+        window.Close();
+        compare.Stop();
+        resources["ToolWordWrap"] = originalWrap;
+        owner.ComparisonOptions = originalOptions;
+    }
 }
 
 static void CheckComparison(MainWindow owner)

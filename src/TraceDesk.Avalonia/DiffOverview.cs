@@ -9,6 +9,8 @@ namespace TraceDesk.Avalonia;
 public sealed class DiffOverview : Control
 {
     private int[] changes = [];
+    private int[] changePositions = [];
+    private int visibleCount;
     private IReadOnlyList<ComparedLine> lines = [];
     private int active = -1;
 
@@ -27,6 +29,15 @@ public sealed class DiffOverview : Control
     }
 
     internal int Active => active;
+
+    internal void UpdatePositions(IReadOnlyList<ComparedLine> visible)
+    {
+        visibleCount = visible.Count;
+        changePositions = new int[changes.Length];
+        for (int row = 0, change = 0; row < visible.Count; row++)
+            if (visible[row].Changed) changePositions[change++] = row;
+        InvalidateVisual();
+    }
 
     internal void MoveChange(int delta, int? visibleAnchor = null)
     {
@@ -58,9 +69,10 @@ public sealed class DiffOverview : Control
         var added = DiffText.BrushFor("SocketOutgoing");
         double half = (Bounds.Width - 4) / 2;
         int previousLeft = -1, previousRight = -1;
-        foreach (int i in changes)
+        for (int change = 0; change < changes.Length; change++)
         {
-            int y = (int)Math.Round(Position(i));
+            int i = changes[change];
+            int y = (int)Math.Round(Position(change));
             if (lines[i].LeftText != null && y != previousLeft)
             {
                 drawing.DrawRectangle(removed, null, new Rect(1, y, half, 2));
@@ -72,22 +84,22 @@ public sealed class DiffOverview : Control
                 previousRight = y;
             }
         }
-        if (active >= 0)
-            drawing.DrawRectangle(DiffText.BrushFor("Accent"), null, new Rect(0, Position(active), Bounds.Width, 2));
+        if (ActiveOrdinal is > 0 and var ordinal)
+            drawing.DrawRectangle(DiffText.BrushFor("Accent"), null, new Rect(0, Position(ordinal - 1), Bounds.Width, 2));
     }
 
-    private double Position(int index) => (Bounds.Height - 2) * index / Math.Max(1, lines.Count - 1);
+    private double Position(int change) => (Bounds.Height - 2) * changePositions[change] / Math.Max(1, visibleCount - 1);
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || changes.Length == 0 || Bounds.Height < 3) return;
-        int target = (int)Math.Round(e.GetPosition(this).Y / (Bounds.Height - 2) * (lines.Count - 1));
-        int i = Array.BinarySearch(changes, target);
+        int target = (int)Math.Round(e.GetPosition(this).Y / (Bounds.Height - 2) * (visibleCount - 1));
+        int i = Array.BinarySearch(changePositions, target);
         if (i < 0)
         {
             i = Math.Min(~i, changes.Length - 1);
-            if (i > 0 && target - changes[i - 1] < changes[i] - target) i--;
+            if (i > 0 && target - changePositions[i - 1] < changePositions[i] - target) i--;
         }
         Focus();
         Select(changes[i]);

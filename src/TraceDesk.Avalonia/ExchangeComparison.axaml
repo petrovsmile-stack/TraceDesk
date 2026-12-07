@@ -142,7 +142,7 @@
               AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)" />
       </StackPanel>
     </WrapPanel>
-    <Grid Grid.Row="1" ColumnDefinitions="*,1,*,18" Background="{DynamicResource SurfaceAlt}">
+    <Grid Grid.Row="1" ColumnDefinitions="*,1,*,8,18" Background="{DynamicResource SurfaceAlt}">
       <StackPanel x:Name="LeftPane">
         <DockPanel Margin="6,2">
           <Button x:Name="LeftSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
@@ -165,12 +165,14 @@
         </DockPanel>
       </StackPanel>
     </Grid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,1,*,18">
+    <Grid Grid.Row="2" ColumnDefinitions="*,1,*,8,18">
       <local:DiffText x:Name="LeftEditor" AutomationProperties.Name="Текст слева" VerticalScrollBarVisibility="Hidden" />
       <Border Grid.Column="1" Background="{DynamicResource Line}" />
       <local:DiffText x:Name="RightEditor" Grid.Column="2" RightSide="True" AutomationProperties.Name="Текст справа"
-                      VerticalScrollBarVisibility="Visible" />
-      <local:DiffOverview x:Name="Overview" Grid.Column="3" Margin="3,0,0,0" Cursor="Hand" Focusable="True"
+                      VerticalScrollBarVisibility="Hidden" />
+      <ScrollBar x:Name="ComparisonScrollBar" Grid.Column="3" Orientation="Vertical" Maximum="1"
+                 IsVisible="False" AutomationProperties.Name="Прокрутка сравнения" />
+      <local:DiffOverview x:Name="Overview" Grid.Column="4" Margin="3,0,0,0" Cursor="Hand" Focusable="True"
                           AutomationProperties.Name="Карта изменений" ToolTip.Tip="Нажмите на отметку, чтобы перейти к отличию." />
     </Grid>
     </Grid>
