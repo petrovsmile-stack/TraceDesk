@@ -638,14 +638,14 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var wsBounds = wsTag.Bounds;
     var wsCenterY = Position(wsTag).Y + wsBounds.Height / 2;
     var searchCenterY = Position(searchBox).Y + searchBox.Bounds.Height / 2;
-    Check(wsBounds.Height == 28 && wsBounds.Height < searchBox.Bounds.Height &&
-        wsTag.CornerRadius == new CornerRadius(14) && Math.Abs(wsCenterY - searchCenterY) <= 1,
+    Check(wsBounds.Height == 24 && wsBounds.Height < searchBox.Bounds.Height &&
+        wsTag.CornerRadius == new CornerRadius(12) && Math.Abs(wsCenterY - searchCenterY) <= 1,
         $"a single WS filter is rounded and centered beside the search field (heights {wsBounds.Height} and {searchBox.Bounds.Height}, centers {wsCenterY} and {searchCenterY})");
     wsEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => RowCount() == before);
     var pausedWsTag = FilterAction("Возобновить «WS»").FindAncestorOfType<Border>()!;
     owner.UpdateLayout();
-    Check(pausedWsTag.Bounds == wsBounds && pausedWsTag.CornerRadius == new CornerRadius(14),
+    Check(pausedWsTag.Bounds == wsBounds && pausedWsTag.CornerRadius == new CornerRadius(12),
         "pausing the WS filter preserves its size and position");
     RemoveButton("WS").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => !strip.IsVisible);
