@@ -1,9 +1,12 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using CalendarIcon = Avalonia.Controls.Shapes.Path;
 using Avalonia.VisualTree;
 using TraceDesk.Avalonia;
 using TraceDesk.Core;
@@ -19,6 +22,7 @@ internal static class JournalCleanupChecks
             new(new Packet { Url = "https://example.test/" + path, Method = "GET" }, new Packet { Status = 200 }, started, 0);
         session.AddReproductionStep(step);
         session.Import([Entry("keep/anchor", cutoff), Entry("keep/old", cutoff.AddSeconds(-1)), Entry("skip/old", cutoff.AddSeconds(-2))]);
+        session.Annotate(session.Snapshot().Single(row => row.Path == "/keep/old"), true, "", "");
         var journal = owner.FindControl<DataGrid>("Journal")!;
         var search = owner.FindControl<TextBox>("UrlSearch")!;
         search.Text = "/keep/";
@@ -33,7 +37,7 @@ internal static class JournalCleanupChecks
         if (!dialog.GetVisualDescendants().OfType<RadioButton>().Any(button =>
             Equals(button.Content, "Записи старше выделенной") && button.IsChecked == true) || journal.SelectedItem != anchor)
             throw new Exception("The split button must open a modal with the selected journal row still selected");
-        CheckCompactOptions(dialog, wait);
+        CheckScopeAndThemes(dialog, wait);
         CheckDateTimeSelection(dialog, openedAt, localCutoff, wait);
         var delete = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Удалить"));
         wait(() => delete.IsEnabled);
@@ -42,6 +46,8 @@ internal static class JournalCleanupChecks
         wait(() => owner.OwnedWindows.All(window => window != dialog) && Rows().Length == 2);
         if (session.Snapshot().Length != 3 || session.Snapshot().Any(row => row.Path == "/keep/old") || search.Text != "/keep/")
             throw new Exception("The confirmed preview must leave filtered, new and boundary entries in place");
+
+        CheckEmptyPreviewAndCancel(owner, session, wait);
 
         var clear = owner.FindControl<Button>("ClearJournalButton")!;
         clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -64,18 +70,32 @@ internal static class JournalCleanupChecks
             day + clock < openedAt.AddSeconds(-1) || day + clock > DateTime.Now ||
             time.ClockIdentifier != "24HourClock" || !time.UseSeconds)
             throw new Exception("The date and time fields start at the current local time with second precision");
-        if (!date.GetVisualDescendants().OfType<TextBox>().Single(part => part.Name == "PART_TextBox").IsReadOnly)
+        var dateInput = date.GetVisualDescendants().OfType<TextBox>().Single(part => part.Name == "PART_TextBox");
+        if (!dateInput.IsReadOnly)
             throw new Exception("The date is selected through the calendar");
+        var dateBackground = date.GetVisualDescendants().OfType<Border>().Single(part => part.Name == "Background");
+        var textBackground = date.GetVisualDescendants().OfType<Border>().Single(part => part.Name == "PART_BorderElement");
+        if (new[] { dateBackground, textBackground }.Any(border =>
+                border.BorderThickness != default || border.Background is not ISolidColorBrush { Color.A: 0 }))
+            throw new Exception("The date picker uses only the shared visible frame");
 
         var calendarButton = date.GetVisualDescendants().OfType<Button>().Single(part => part.Name == "PART_Button");
-        calendarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (AutomationProperties.GetName(calendarButton) != "Открыть календарь" ||
+            !calendarButton.GetVisualDescendants().OfType<CalendarIcon>().Any(icon => icon is { Data: not null, Bounds.Width: 16, Stroke: not null }) ||
+            !dateInput.Focus(NavigationMethod.Tab))
+            throw new Exception("The calendar uses a recognizable named icon and a keyboard-focusable input");
+        PressKey(dialog, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);
         wait(() => date.IsDropDownOpen);
         date.SelectedDate = cutoff.Date;
         date.IsDropDownOpen = false;
 
         var timeButton = time.GetVisualDescendants().OfType<Button>().Single(part => part.Name == "PART_FlyoutButton");
         var timePopup = time.GetVisualDescendants().OfType<Popup>().Single();
-        timeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!timeButton.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == clock.ToString(@"hh\:mm\:ss")) ||
+            !timeButton.GetVisualDescendants().OfType<IconGlyph>().Any(icon => icon is { Kind: "Clock", Bounds.Width: 16 }) ||
+            !timeButton.Focus(NavigationMethod.Tab))
+            throw new Exception("The time field displays one hours, minutes and seconds value and takes keyboard focus");
+        PressKey(dialog, Key.Space, PhysicalKey.Space);
         wait(() => timePopup.IsOpen);
         timePopup.IsOpen = false;
         time.SelectedTime = cutoff.TimeOfDay;
@@ -85,20 +105,51 @@ internal static class JournalCleanupChecks
         wait(() => Preview(1));
         time.SelectedTime = cutoff.AddSeconds(1).TimeOfDay;
         wait(() => Preview(2));
+        CheckPickerLayout(dialog, date, time);
         Choice("Записи старше выделенной").IsChecked = true;
         wait(() => Preview(1));
         Console.WriteLine("PASS cleanup calendar and time picker, current local default and strict cutoff to the second");
     }
 
-    private static void CheckCompactOptions(Window dialog, Action<Func<bool>> wait)
+    private static void CheckPickerLayout(Window dialog, CalendarDatePicker date, TimePicker time)
+    {
+        var app = (App)Application.Current!;
+        var layout = (LayoutTransformControl)dialog.Content!;
+        var originalTransform = layout.LayoutTransform;
+        var dateFrame = date.FindAncestorOfType<Border>()!;
+        var timeFrame = time.FindAncestorOfType<Border>()!;
+        if (dateFrame.CornerRadius != new CornerRadius(5) || timeFrame.CornerRadius != dateFrame.CornerRadius ||
+            dateFrame.Bounds.Height != 34 || timeFrame.Bounds.Height != dateFrame.Bounds.Height ||
+            !Equals(dateFrame.Background, timeFrame.Background))
+            throw new Exception("Visible date and time frames use the same height, rounding and fill");
+        try
+        {
+            app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+            layout.LayoutTransform = new ScaleTransform(1.5, 1.5);
+            dialog.UpdateLayout();
+            var belowDate = date.TranslatePoint(new Point(0, date.Bounds.Height), dialog)!.Value.Y;
+            var timeStart = time.TranslatePoint(default, dialog)!.Value.Y;
+            if (dateFrame.Bounds.Height != timeFrame.Bounds.Height || dateFrame.Bounds.Height <= 34 ||
+                timeStart <= belowDate || new Control[] { date, time }.Any(field =>
+                    field.TranslatePoint(new Point(field.Bounds.Width, 0), dialog)!.Value.X > dialog.ClientSize.Width))
+                throw new Exception("The date and time fields wrap at 150% and fit the dialog at font size 20");
+        }
+        finally
+        {
+            layout.LayoutTransform = originalTransform;
+            app.ApplyAppearance(new());
+            dialog.UpdateLayout();
+        }
+    }
+
+    private static void CheckScopeAndThemes(Window dialog, Action<Func<bool>> wait)
     {
         var choices = dialog.GetVisualDescendants().OfType<RadioButton>().ToArray();
         RadioButton Choice(string label) => choices.Single(choice => Equals(choice.Content, label));
-        Border Box(RadioButton choice) => choice.GetVisualDescendants().OfType<Border>().Single(part => part.Name == "Box");
-        bool Tick(RadioButton choice) => choice.GetVisualDescendants().OfType<IconGlyph>().Single(part => part.Name == "Tick").IsVisible;
-
         var filtered = Choice("По текущим фильтрам");
         var whole = Choice("Весь журнал");
+        var delete = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить"));
+        var previewScope = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Name == "CleanupPreviewScope");
         var app = (App)Application.Current!;
         string originalTheme = app.CurrentThemeKey;
         try
@@ -107,25 +158,68 @@ internal static class JournalCleanupChecks
             {
                 app.ApplyTheme(theme);
                 dialog.UpdateLayout();
-                wait(() => Equals(Box(filtered).Background, app.Resources["Accent"]));
-                if (choices.Any(choice => Box(choice).Bounds.Size != new Size(15, 15) ||
-                    Box(choice).CornerRadius != new CornerRadius(3) || Tick(choice) != (choice.IsChecked == true)))
-                    throw new Exception($"Cleanup choices must use compact square indicators and visible ticks in {theme}");
+                wait(() => delete.IsEnabled && Equals(delete.Foreground, app.Resources["Error"]));
+                if (choices.Any(choice => !choice.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>()
+                        .Any(indicator => indicator.Name == "OuterEllipse" && indicator.Bounds.Width > 0)))
+                    throw new Exception($"Cleanup choices must use round radio indicators in {theme}");
             }
 
             void ChooseWithKeyboard(RadioButton option)
             {
                 if (!option.Focus(NavigationMethod.Tab)) throw new Exception("Cleanup option could not receive focus");
-                dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-                dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                PressKey(dialog, Key.Space, PhysicalKey.Space);
             }
 
             ChooseWithKeyboard(whole);
             if (whole.IsChecked != true || filtered.IsChecked == true)
                 throw new Exception("Only one cleanup scope can be selected");
+            wait(() => HasText(dialog, "Будет удалено: 2") && previewScope.Text == "Весь журнал");
             ChooseWithKeyboard(filtered);
+            wait(() => HasText(dialog, "Будет удалено: 1") && HasText(dialog, "В том числе закреплённых: 1") &&
+                previewScope.Text == "По текущим фильтрам");
+            ChooseWithKeyboard(Choice("Все записи"));
+            wait(() => HasText(dialog, "Будет удалено: 2"));
+            ChooseWithKeyboard(Choice("Записи старше выделенной"));
+            wait(() => HasText(dialog, "Будет удалено: 1"));
         }
         finally { app.ApplyTheme(originalTheme); }
-        Console.WriteLine("PASS compact cleanup indicators in Paper, Midnight and Harbor, keyboard selection and exclusivity");
+        Console.WriteLine("PASS cleanup radio indicators and delete accent in Paper, Midnight and Harbor, keyboard scope and pinned preview");
+    }
+
+    private static void CheckEmptyPreviewAndCancel(MainWindow owner, TraceSession session, Action<Func<bool>> wait)
+    {
+        var restriction = "Хост: " + new string('л', 280);
+        var dialog = new JournalCleanupWindow(session, null, _ => false, "Записи текущего шага", restriction);
+        _ = dialog.ShowDialog<int?>(owner);
+        var cancel = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Отмена"));
+        var delete = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить"));
+        wait(() => cancel.IsFocused && HasText(dialog, "Нет записей для удаления"));
+        var scope = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == restriction);
+        if (delete.IsEnabled || delete.IsDefault || scope.MaxLines > 3 || !Equals(ToolTip.GetTip(scope), restriction))
+            throw new Exception("An empty preview disables deletion and a long scope remains readable in its tooltip");
+        PressKey(dialog, Key.Escape, PhysicalKey.Escape);
+        wait(() => !dialog.IsVisible);
+        if (session.Snapshot().Length != 3) throw new Exception("Escape must not delete any journal records");
+
+        const string failure = "Проверка ошибки предпросмотра.";
+        var failingDialog = new JournalCleanupWindow(session, null, _ => throw new InvalidOperationException(failure),
+            "По текущим фильтрам", "Проверочный фильтр");
+        _ = failingDialog.ShowDialog<int?>(owner);
+        failingDialog.GetVisualDescendants().OfType<RadioButton>().Single(b => Equals(b.Content, "Все записи")).IsChecked = true;
+        wait(() => HasText(failingDialog, "Не удалось подсчитать записи.") && HasText(failingDialog, failure));
+        if (failingDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить")).IsEnabled)
+            throw new Exception("A failed cleanup preview must leave deletion disabled");
+        PressKey(failingDialog, Key.Escape, PhysicalKey.Escape);
+        wait(() => !failingDialog.IsVisible);
+        Console.WriteLine("PASS empty preview, long scope tooltip, safe initial focus and Escape");
+    }
+
+    private static bool HasText(Window dialog, string text) => dialog.GetVisualDescendants().OfType<TextBlock>()
+        .Any(block => block.Text == text && block.IsEffectivelyVisible);
+
+    private static void PressKey(Window dialog, Key key, PhysicalKey physicalKey, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        dialog.KeyPress(key, modifiers, physicalKey, key == Key.Space ? " " : null);
+        if (dialog.IsVisible) dialog.KeyRelease(key, modifiers, physicalKey, key == Key.Space ? " " : null);
     }
 }

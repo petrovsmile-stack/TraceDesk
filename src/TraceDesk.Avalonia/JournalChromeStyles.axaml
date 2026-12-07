@@ -124,6 +124,24 @@
   <Style Selector="Button.tool.command:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
   </Style>
+  <Style Selector="Window.journalCleanup Button.cleanupDelete:not(:disabled)">
+    <Setter Property="Foreground" Value="{DynamicResource Error}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Error}" />
+  </Style>
+  <Style Selector="Window.journalCleanup Border.cleanupPickerField">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+  </Style>
+  <Style Selector="Window.journalCleanup Border.cleanupPickerField:focus-within">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="Window.journalCleanup Button.cleanupDelete:pointerover:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter,
+                   Window.journalCleanup Button.cleanupDelete:pressed:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource Error}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Error}" />
+  </Style>
   <Style Selector="Button.tool.command.active">
     <Setter Property="Background" Value="{DynamicResource Selection}" />
     <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
