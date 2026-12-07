@@ -44,11 +44,17 @@ public sealed partial class MainWindow
         protected override void Toggle() => SetCurrentValue(IsCheckedProperty, IsChecked != true);
     }
 
+    private static ContextMenu PausedFilterMenu(Action resume, Action remove) => new()
+    {
+        Items = { Command("Возобновить", resume, "Eye"), Command("Убрать условие", remove, "Close") }
+    };
+
     private static ToggleButton FilterChip(string label, string ink, string hint)
     {
         var text = Label(label);
         var chip = new QuickFilterChip { Content = text, Classes = { "quickFilter" } };
         IDisposable? foreground = null;
+        ContextMenu? pausedMenu = null;
         void UpdateState()
         {
             bool paused = chip.IsChecked == null;
@@ -56,6 +62,8 @@ public sealed partial class MainWindow
             text.TextDecorations = paused ? TextDecorations.Strikethrough : null;
             AutomationProperties.SetName(chip, paused ? $"{label} · на паузе" : label);
             ToolTip.SetTip(chip, paused ? $"{hint} · на паузе. Нажмите, чтобы возобновить." : hint);
+            chip.ContextMenu = paused ? pausedMenu ??= PausedFilterMenu(
+                () => chip.IsChecked = true, () => chip.IsChecked = false) : null;
             foreground?.Dispose();
             foreground = ChangeChipInk();
         }
@@ -110,7 +118,6 @@ public sealed partial class MainWindow
         var globalJoin = JoinSegment(groupAll, groupAny);
         globalJoin.Classes.Add("groupConnector");
         var groupSwitch = Row(FilterHeading("Группы:"), globalJoin);
-        var pausedActions = new WrapPanel { ItemSpacing = 6, LineSpacing = 4 };
         var cards = new List<FilterGroupCard>();
         var labelsIcon = new IconGlyph { Kind = "EyeOff", Width = 14, Height = 14 };
         var labelsText = Label("Метки выкл");
@@ -149,6 +156,7 @@ public sealed partial class MainWindow
                 .. statuses.Where(s => s.Value.IsChecked == null).Select(s => FilterStatuses[s.Key]),
                 .. resources.Where(r => r.Value.IsChecked == null).Select(r => FilterResourceTypes[r.Key].Caption)]);
 
+        ContextMenu? methodPausedMenu = null;
         void SetMethod(int index, bool paused = false)
         {
             var wasLoading = loading;
@@ -159,52 +167,17 @@ public sealed partial class MainWindow
             method.SelectedIndex = paused ? FilterMethods.Length : index;
             AutomationProperties.SetName(method, paused ? $"Метод запроса · {FilterMethods[index]} на паузе" : "Метод запроса");
             ToolTip.SetTip(method, paused ? "Выберите метод ещё раз, чтобы возобновить условие." : null);
+            method.ContextMenu = paused ? methodPausedMenu ??= PausedFilterMenu(
+                () => { SetMethod(pausedMethod); Changed(); }, () => { SetMethod(0); Changed(); }) : null;
             loading = wasLoading;
         }
 
-        void RefreshPausedActions()
-        {
-            pausedActions.Children.Clear();
-            if (pausedMethod != 0)
-            {
-                int index = pausedMethod;
-                Add($"Метод {FilterMethods[index]}", method, () => { SetMethod(index); Changed(); },
-                    () => { SetMethod(0); Changed(); });
-            }
-            foreach (var (protocol, chip) in protocols.Where(pair => pair.Value.IsChecked == null))
-                Add($"Протокол {protocol}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
-            foreach (var (status, chip) in statuses.Where(pair => pair.Value.IsChecked == null))
-                Add($"Статус {FilterStatuses[status]}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
-            foreach (var (type, chip) in resources.Where(pair => pair.Value.IsChecked == null))
-                Add($"Тип ресурса {FilterResourceTypes[type].Caption}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
-            pausedActions.IsVisible = pausedActions.Children.Count > 0;
-
-            void Add(string caption, Control target, Action resume, Action remove)
-            {
-                var button = Button($"{caption} · на паузе…", null);
-                button.Classes.Add("filterLink");
-                AutomationProperties.SetName(button, $"Действия: {caption} на паузе");
-                button.Flyout = new MenuFlyout { Items =
-                {
-                    Command("Возобновить", () => Act(resume), "Eye"),
-                    Command("Убрать условие", () => Act(remove), "Close")
-                }};
-                pausedActions.Children.Add(button);
-
-                void Act(Action update)
-                {
-                    update();
-                    target.Focus(NavigationMethod.Tab);
-                }
-            }
-        }
         void Changed()
         {
             if (loading || closed) return;
             string description = DescribeFilter(Read());
             expression.Text = description.Length == 0 ? "Любой метод, протокол, статус и тип ресурса." : description;
             ToolTip.SetTip(expression, expression.Text);
-            RefreshPausedActions();
             refreshPreset?.Invoke();
             _ = Preview(deferred: true);
         }
@@ -373,7 +346,7 @@ public sealed partial class MainWindow
         var preview = new StackPanel { Spacing = 7, Children = { Footer(expression, check), meter, resultHint } };
         var body = new StackPanel { Spacing = 12, Margin = new Thickness(18, 14), Children =
         {
-            FilterSection("Быстрые фильтры", "Play", new StackPanel { Spacing = 5, Children = { basic, pausedActions } }, resetQuick),
+            FilterSection("Быстрые фильтры", "Play", basic, resetQuick),
             conditions,
             presets,
             FilterSection("Предпросмотр результата", "Eye", preview)

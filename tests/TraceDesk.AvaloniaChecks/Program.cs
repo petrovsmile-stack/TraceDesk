@@ -781,12 +781,16 @@ static void CheckJournalFilterEditor(MainWindow owner)
     }
     void PausedAction(Window editor, string condition, string action)
     {
-        var button = editor.GetVisualDescendants().OfType<Button>()
-            .Single(b => AutomationProperties.GetName(b) == $"Действия: {condition} на паузе");
-        var menu = (MenuFlyout)button.Flyout!;
-        menu.ShowAt(button);
+        var chip = Chip(editor, condition + " · на паузе");
+        var menu = chip.ContextMenu!;
+        Wait(() => chip.IsEffectivelyVisible && chip.Bounds.Width > 0);
+        var point = chip.TranslatePoint(new Rect(chip.Bounds.Size).Center, editor)!.Value;
+        editor.MouseMove(point);
+        editor.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        editor.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        Wait(() => menu.IsOpen);
         menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, action)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        menu.Hide();
+        menu.Close();
     }
     ChoosePreset("API");
     Wait(() => RowCount() == 2 && presetName.IsEffectivelyVisible && presetName.Text == "Набор: API");
@@ -807,7 +811,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     Wait(() => HasText(dialog, "Будет показано 5 из"));
-    PausedAction(dialog, "Протокол HTTPS", "Возобновить");
+    PausedAction(dialog, "HTTPS", "Возобновить");
     Wait(() => HasText(dialog, "Будет показано 2 из"));
     Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.Id).SequenceEqual(pausedRows),
         "resuming draft conditions updates the preview and leaves the applied journal alone");
@@ -817,7 +821,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
         Equals(dialog.GetVisualDescendants().OfType<ComboBox>().Single(control =>
             AutomationProperties.GetName(control) == "Метод запроса · POST на паузе").SelectedItem, "POST · на паузе"),
         "cancel leaves all three originally paused conditions intact");
-    PausedAction(dialog, "Протокол HTTPS", "Убрать условие");
+    PausedAction(dialog, "HTTPS", "Убрать условие");
     Check(Chip(dialog, "HTTPS").IsChecked == false, "removing the paused protocol disengages it without activating it");
     Press(dialog, "Применить к журналу");
     Wait(() => !dialog.IsVisible && Field<string[]>(owner, "selectedProtocols").Length == 0);
@@ -909,6 +913,9 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog = Open();
     Check(Chip(dialog, "Fetch/XHR · на паузе").IsChecked == null && Chip(dialog, "Img").IsChecked == true,
         "the filter editor restores applied and paused resource types");
+    Check(!dialog.GetVisualDescendants().OfType<Button>().Any(button =>
+            button.Content is string caption && caption.EndsWith(" · на паузе…", StringComparison.Ordinal)),
+        "paused quick filters have no separate action links");
     Press(dialog, "Сбросить быстрые");
     Check(new[] { "Fetch/XHR", "JS", "Img" }.All(label => Chip(dialog, label).IsChecked == false),
         "reset clears the resource type chips");
