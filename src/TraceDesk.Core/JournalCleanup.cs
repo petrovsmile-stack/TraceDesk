@@ -27,9 +27,19 @@ public sealed record JournalCleanupPreview(long[] Ids, int PinnedCount)
         string[] formats = ["dd.MM.yyyy HH:mm", "dd.MM.yyyy HH:mm:ss"];
         if (!DateTime.TryParseExact(value, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
             return false;
+        return TryCreateLocalCutoff(local, out cutoff);
+    }
+
+    internal static bool TryCreateLocalCutoff(DateTime local, out DateTimeOffset cutoff)
+    {
+        cutoff = default;
+        local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
         var zone = TimeZoneInfo.Local;
         if (zone.IsInvalidTime(local) || zone.IsAmbiguousTime(local)) return false;
-        cutoff = new(local, zone.GetUtcOffset(local));
+        var offset = zone.GetUtcOffset(local);
+        long utcTicks = local.Ticks - offset.Ticks;
+        if (utcTicks < DateTime.MinValue.Ticks || utcTicks > DateTime.MaxValue.Ticks) return false;
+        cutoff = new(local, offset);
         return true;
     }
 }

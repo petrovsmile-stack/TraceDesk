@@ -18,7 +18,17 @@ internal sealed class JournalCleanupWindow : Window
     private readonly RadioButton beforeAnchor = Option("Записи старше выделенной", "CleanupMode");
     private readonly RadioButton current = Option("По текущим фильтрам", "CleanupScope");
     private readonly RadioButton whole = Option("Весь журнал", "CleanupScope");
-    private readonly TextBox date = Input("", "Дата (ДД.ММ.ГГГГ)"), time = Input("", "Время (ЧЧ:ММ:СС)");
+    private readonly CalendarDatePicker date = new()
+    {
+        Watermark = "Выберите дату", SelectedDateFormat = CalendarDatePickerFormat.Custom,
+        CustomDateFormatString = "dd.MM.yyyy", FirstDayOfWeek = DayOfWeek.Monday,
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
+    private readonly TimePicker time = new()
+    {
+        ClockIdentifier = "24HourClock", UseSeconds = true,
+        HorizontalAlignment = HorizontalAlignment.Stretch
+    };
     private readonly StackPanel dateFields;
     private readonly TextBlock anchorInfo, summary = Note(), pinned = Note(), error = Note(), scopeInfo;
     private readonly Button cancel = Button("Отмена", null), delete = Button("Удалить", null, primary: true);
@@ -40,8 +50,13 @@ internal sealed class JournalCleanupWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        date.Watermark = "ДД.ММ.ГГГГ";
-        time.Watermark = "ЧЧ:ММ:СС";
+        date.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<TextBox>("PART_TextBox") is { } input) input.IsReadOnly = true;
+        };
+        var now = DateTime.Now;
+        date.SelectedDate = now.Date;
+        time.SelectedTime = new TimeSpan(now.Hour, now.Minute, now.Second);
         dateFields = new StackPanel { Spacing = 5, Children = { Field("Дата", date), Field("Время", time) } };
         anchorInfo = Note(anchor == null ? "" : $"№{anchor.Id} · {anchor.Request.Method} {anchor.Path}\n{anchor.Started.ToLocalTime():dd.MM.yyyy HH:mm:ss.fff}");
         scopeInfo = Note(restrictions);
@@ -74,9 +89,9 @@ internal sealed class JournalCleanupWindow : Window
         Content = root;
 
         foreach (var option in new[] { all, before, beforeAnchor, current, whole })
-            option.IsCheckedChanged += async (_, _) => { if (option.IsChecked == true) await Refresh(); };
-        date.TextChanged += async (_, _) => await Refresh();
-        time.TextChanged += async (_, _) => await Refresh();
+            option.IsCheckedChanged += async (_, _) => await Refresh();
+        date.SelectedDateChanged += async (_, _) => await Refresh();
+        time.SelectedTimeChanged += async (_, _) => await Refresh();
         Opened += async (_, _) => { cancel.Focus(); await Refresh(); };
         cancel.Click += (_, _) => Close();
         delete.Click += async (_, _) => await Delete();
@@ -97,12 +112,17 @@ internal sealed class JournalCleanupWindow : Window
         DateTimeOffset? cutoff = anchorInfo.IsVisible ? anchor?.Started : null;
         if (dateFields.IsVisible)
         {
-            if (!JournalCleanupPreview.TryParseLocalCutoff(date.Text, time.Text, out var manual))
+            if (date.SelectedDate is not { } day || time.SelectedTime is not { } clock)
+            {
+                summary.Text = "Выберите дату и время.";
+                return;
+            }
+            if (!JournalCleanupPreview.TryCreateLocalCutoff(day.Date + clock, out var selected))
             {
                 summary.Text = "Укажите однозначные локальные дату и время.";
                 return;
             }
-            cutoff = manual;
+            cutoff = selected;
         }
         using var operation = new CancellationTokenSource();
         loading = operation;

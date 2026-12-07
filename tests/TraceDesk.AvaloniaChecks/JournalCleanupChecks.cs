@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -11,7 +12,8 @@ internal static class JournalCleanupChecks
 {
     internal static void Run(MainWindow owner, TraceSession session, Action<Func<bool>> wait)
     {
-        var cutoff = DateTimeOffset.Now.AddMinutes(-1);
+        var localCutoff = DateTime.Today.AddHours(12).AddMinutes(34).AddSeconds(27);
+        var cutoff = new DateTimeOffset(localCutoff, TimeZoneInfo.Local.GetUtcOffset(localCutoff));
         var step = new ReproductionStep("Шаг", cutoff.AddMinutes(-2), cutoff.AddMinutes(2), null);
         JournalImport.Entry Entry(string path, DateTimeOffset started) =>
             new(new Packet { Url = "https://example.test/" + path, Method = "GET" }, new Packet { Status = 200 }, started, 0);
@@ -25,12 +27,14 @@ internal static class JournalCleanupChecks
         var anchor = Rows().Single(row => row.Path == "/keep/anchor");
         journal.SelectedItem = anchor;
         var options = owner.FindControl<Button>("JournalCleanupOptionsButton")!;
+        var openedAt = DateTime.Now;
         options.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var dialog = owner.OwnedWindows.Single(window => window.Title == "Выборочная очистка");
         if (!dialog.GetVisualDescendants().OfType<RadioButton>().Any(button =>
             Equals(button.Content, "Записи старше выделенной") && button.IsChecked == true) || journal.SelectedItem != anchor)
             throw new Exception("The split button must open a modal with the selected journal row still selected");
         CheckCompactOptions(dialog, wait);
+        CheckDateTimeSelection(dialog, openedAt, localCutoff, wait);
         var delete = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Удалить"));
         wait(() => delete.IsEnabled);
         session.Import([Entry("keep/late", cutoff.AddSeconds(-3))]);
@@ -45,6 +49,45 @@ internal static class JournalCleanupChecks
         if (session.Snapshot().Length != 0 || !session.ReadReproductionSteps().SequenceEqual([step]) || owner.OwnedWindows.Count != 0)
             throw new Exception("The icon must immediately clear all records while retaining reproduction steps");
         Console.WriteLine("PASS Avalonia split cleanup icon and modal, filtered selection and fixed preview");
+    }
+
+    private static void CheckDateTimeSelection(Window dialog, DateTime openedAt, DateTime cutoff, Action<Func<bool>> wait)
+    {
+        RadioButton Choice(string caption) => dialog.GetVisualDescendants().OfType<RadioButton>()
+            .Single(option => Equals(option.Content, caption));
+        Choice("Записи старше даты и времени").IsChecked = true;
+        var date = dialog.GetVisualDescendants().OfType<CalendarDatePicker>().Single();
+        var time = dialog.GetVisualDescendants().OfType<TimePicker>().Single();
+        var delete = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Удалить"));
+        wait(() => date.IsEffectivelyVisible && time.IsEffectivelyVisible);
+        if (date.SelectedDate is not { } day || time.SelectedTime is not { } clock ||
+            day + clock < openedAt.AddSeconds(-1) || day + clock > DateTime.Now ||
+            time.ClockIdentifier != "24HourClock" || !time.UseSeconds)
+            throw new Exception("The date and time fields start at the current local time with second precision");
+        if (!date.GetVisualDescendants().OfType<TextBox>().Single(part => part.Name == "PART_TextBox").IsReadOnly)
+            throw new Exception("The date is selected through the calendar");
+
+        var calendarButton = date.GetVisualDescendants().OfType<Button>().Single(part => part.Name == "PART_Button");
+        calendarButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        wait(() => date.IsDropDownOpen);
+        date.SelectedDate = cutoff.Date;
+        date.IsDropDownOpen = false;
+
+        var timeButton = time.GetVisualDescendants().OfType<Button>().Single(part => part.Name == "PART_FlyoutButton");
+        var timePopup = time.GetVisualDescendants().OfType<Popup>().Single();
+        timeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        wait(() => timePopup.IsOpen);
+        timePopup.IsOpen = false;
+        time.SelectedTime = cutoff.TimeOfDay;
+
+        bool Preview(int count) => delete.IsEnabled && dialog.GetVisualDescendants().OfType<TextBlock>()
+            .Any(text => text.Text == $"Будет удалено: {count}");
+        wait(() => Preview(1));
+        time.SelectedTime = cutoff.AddSeconds(1).TimeOfDay;
+        wait(() => Preview(2));
+        Choice("Записи старше выделенной").IsChecked = true;
+        wait(() => Preview(1));
+        Console.WriteLine("PASS cleanup calendar and time picker, current local default and strict cutoff to the second");
     }
 
     private static void CheckCompactOptions(Window dialog, Action<Func<bool>> wait)
