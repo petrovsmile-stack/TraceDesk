@@ -186,9 +186,8 @@ def build(args, rid, stage):
     manifest = json.loads((published / f"{PROJECT}.deps.json").read_text(encoding="utf-8-sig"))
     version, = (component.split("/", 1)[1] for component, details in manifest["libraries"].items()
                 if details["type"] == "project" and component.startswith(f"{PROJECT}/"))
-    name = f"TraceDesk-Avalonia-{rid}"
     if rid == "win-x64":
-        bundle = stage / name
+        bundle = stage / f"TraceDesk-{rid}"
         published.rename(bundle)
         add_windows_jq(bundle, stage)
         executable = bundle / f"{PROJECT}.exe"

@@ -53,7 +53,6 @@ function Stop-TraceDeskInBundle([string]$Directory) {
 }
 
 $name = 'TraceDesk-win-x64'
-$archiveBundleName = 'TraceDesk-Avalonia-win-x64'
 $tools = Join-Path $PSScriptRoot '.tools'
 $localDotnet = Join-Path $tools 'dotnet\dotnet.exe'
 $localFeed = Join-Path $tools 'feed'
@@ -110,7 +109,7 @@ try {
     $archives = @(Get-ChildItem -LiteralPath $publishStage -File -Filter 'TraceDesk-*-win-x64.zip')
     if ($archives.Count -ne 1) { throw 'Expected one Windows x64 archive from the publisher.' }
     Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extractStage
-    $bundlePath = Join-Path $extractStage $archiveBundleName
+    $bundlePath = Join-Path $extractStage $name
     $bundle = Get-Item -LiteralPath $bundlePath
     if (!$bundle.PSIsContainer -or ($bundle.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $bundle.FullName -ne $bundlePath) {
