@@ -45,7 +45,8 @@ public sealed partial class PacketInspector
     private bool IsTabAvailable(TabItem tab) =>
         tab == SocketTab ? socketHistory is not null :
         tab == ImageTab ? imageExchange is not null :
-        tab == TimingTab || tab == QueryTab ? response : true;
+        tab == TimingTab || tab == QueryTab ? response :
+        previewExchange?.IsWebSocket != true || tab != BodyTab && tab != TreeTab && tab != ParametersTab;
 
     private bool IsImageBodyTab(TabItem tab) => imageExchange is not null && (tab == BodyTab || tab == TreeTab);
 

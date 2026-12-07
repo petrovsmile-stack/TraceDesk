@@ -85,24 +85,22 @@ public sealed partial class PacketInspector
 
     private void UpdatePreviews(Exchange? exchange)
     {
+        bool webSocketChanged = (previewExchange?.IsWebSocket == true) != (exchange?.IsWebSocket == true);
         previewExchange = exchange;
         rawPending = true;
         if (raw.Document.TextLength > 0) raw.LoadInspectorText("");
         RawNote.Text = "";
         RawNote.IsVisible = false;
-        if (response)
-        {
-            var history = exchange?.Socket;
-            bool socketChanged = SelectSocket(history);
-            var image = exchange is { IsTunnel: false } && history is null &&
-                HttpInspectorData.IsImageResponse(exchange) ? exchange : null;
-            bool imageChanged = SelectImage(image);
-            if (socketChanged || imageChanged)
-                RefreshTabVisibility(socketChanged && history is not null ? SocketTab :
-                    imageChanged && image is not null && Tabs.SelectedItem == BodyTab ? ImageTab : null);
-            RefreshSocket();
-            RenderImage();
-        }
+        var history = response ? exchange?.Socket : null;
+        bool socketChanged = SelectSocket(history);
+        var image = response && exchange is { IsTunnel: false, IsWebSocket: false } &&
+            HttpInspectorData.IsImageResponse(exchange) ? exchange : null;
+        bool imageChanged = SelectImage(image);
+        if (webSocketChanged || socketChanged || imageChanged)
+            RefreshTabVisibility(socketChanged && history is not null ? SocketTab :
+                imageChanged && image is not null && Tabs.SelectedItem == BodyTab ? ImageTab : null);
+        RefreshSocket();
+        RenderImage();
         RefreshRaw();
     }
 

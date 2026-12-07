@@ -142,18 +142,20 @@ public sealed partial class PacketInspector : UserControl
 
     internal void Show(Exchange? exchange)
     {
+        var packet = response ? exchange?.Response : exchange?.Request;
+        bool webSocket = exchange?.IsWebSocket == true;
         apiBodySchema = null;
         jsonBody = null;
         bodyIssue = null;
         BodyTree.Items.Clear();
         TreeStatus.Text = "";
         treeNeedsRefresh = true;
-        bodyPending = exchange != null;
-        jsonContentType = exchange != null && HttpInspectorData.ContentType(response ? exchange.Response : exchange.Request)
+        bodyPending = packet != null && !webSocket;
+        jsonContentType = packet is not null && !webSocket && HttpInspectorData.ContentType(packet)
             .Contains("json", StringComparison.OrdinalIgnoreCase);
         UpdatePreviews(exchange);
         RefreshTimings();
-        var fields = exchange == null ? null : (response ? exchange.Response : exchange.Request).Headers;
+        var fields = packet?.Headers;
         if (journalLayout)
         {
             CloseHeaderSearch(null, new RoutedEventArgs());
@@ -166,7 +168,7 @@ public sealed partial class PacketInspector : UserControl
             ResetJsonQueries(exchange);
         }
         UpdateHeading();
-        if (exchange is null)
+        if (packet is null)
         {
             body.LoadInspectorText("");
             Parameters.Text = "";
@@ -174,8 +176,7 @@ public sealed partial class PacketInspector : UserControl
             return;
         }
 
-        var packet = response ? exchange.Response : exchange.Request;
-        if (!response && Uri.TryCreate(packet.Url, UriKind.Absolute, out var url))
+        if (!response && !webSocket && Uri.TryCreate(packet.Url, UriKind.Absolute, out var url))
             Parameters.Text = string.Join(newline, url.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(pair => pair.Split('=', 2))
                 .Select(parts => $"{WebUtility.UrlDecode(parts[0])} = {WebUtility.UrlDecode(parts.ElementAtOrDefault(1) ?? "")}"));

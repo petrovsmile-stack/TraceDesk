@@ -1761,7 +1761,9 @@ static void CheckInspectorTabs(MainWindow owner)
             Text = $$$"""[{"AssetType":1,"MarketValue":280.12,"Currency":"RUR","Optional":null,"LongValue":"{{{longValue}}}","Nested":{"Value":"{{{longValue}}}"}}]""" }, now, 0),
         new(new Packet { Url = $"https://{host}/cached.png" }, new Packet { Status = 304 }, now, 0),
         new(new Packet { Url = $"https://{host}/image.png" },
-            new Packet { Status = 200, Headers = [new("Content-Type", "image/png")], Body = png.ToArray() }, now, 0)
+            new Packet { Status = 200, Headers = [new("Content-Type", "image/png")], Body = png.ToArray() }, now, 0),
+        new(new Packet { Url = $"wss://{host}/socket?channel=quotes" }, new Packet { Status = 101 }, now, 0, new SocketHistory()),
+        new(new Packet { Url = $"wss://{host}/socket-no-frames" }, new Packet { Status = 101 }, now, 0)
     ]);
     Call(owner, "RefreshJournal");
     var journal = owner.FindControl<DataGrid>("Journal")!;
@@ -1781,7 +1783,7 @@ static void CheckInspectorTabs(MainWindow owner)
     static Border TabBackground(TabItem tab) => (Border)TabHighlight(tab).GetVisualParent()!;
 
     void Select(string path) => journal.SelectedItem = rows.Single(row => row.Path == path);
-    void Toggle(TabItem source, string caption, bool visible)
+    ContextMenu OpenTabMenu(TabItem source)
     {
         Wait(() => source.IsEffectivelyVisible && source.Bounds.Width > 0);
         owner.UpdateLayout();
@@ -1792,6 +1794,12 @@ static void CheckInspectorTabs(MainWindow owner)
         owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
         owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
         Wait(() => menu.IsOpen);
+        return menu;
+    }
+
+    void Toggle(TabItem source, string caption, bool visible)
+    {
+        var menu = OpenTabMenu(source);
         var option = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, caption));
         Check(option.IsChecked == visible && option.IsEnabled, $"the tab menu shows the visibility of {caption}");
         option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -1850,6 +1858,32 @@ static void CheckInspectorTabs(MainWindow owner)
     CheckPacketTreeContrast(owner, response);
     CheckPacketTreeWrap(owner, response);
     app.ApplyTheme("Paper");
+
+    var requestTabs = request.FindControl<TabControl>("Tabs")!;
+    var parameters = request.FindControl<TabItem>("ParametersTab")!;
+    var requestBody = request.FindControl<TabItem>("BodyTab")!;
+    var socket = response.FindControl<TabItem>("SocketTab")!;
+    requestTabs.SelectedItem = parameters;
+    Select("/socket");
+    Check(!parameters.IsVisible && !requestBody.IsVisible && !requestTree.IsVisible &&
+        !body.IsVisible && !tree.IsVisible && socket.IsVisible && responseTabs.SelectedItem == socket &&
+        requestTabs.SelectedItem is TabItem { IsVisible: true } && requestRaw.IsVisible && responseRaw.IsVisible,
+        "WebSocket requests and responses hide payload tabs and keep Raw and the frame inspector");
+    var requestMenu = OpenTabMenu(requestHeaders);
+    var requestOptions = requestMenu.ItemsView.OfType<MenuItem>().Select(item => item.Header).ToArray();
+    Check(requestOptions.Contains("Raw") && !requestOptions.Any(header => header is "Параметры" or "Тело" or "Дерево"),
+        "the WebSocket tab menu omits unavailable payload tabs");
+    requestMenu.Close();
+
+    Select("/socket-no-frames");
+    Check(!parameters.IsVisible && !requestBody.IsVisible && !tree.IsVisible && !socket.IsVisible &&
+        responseTabs.SelectedItem is TabItem { IsVisible: true },
+        "a WebSocket record without captured frames still hides the payload tabs");
+    Select("/json");
+    Check(parameters.IsVisible && requestBody.IsVisible && requestTree.IsVisible &&
+        body.IsVisible && tree.IsVisible && !socket.IsVisible,
+        "switching back to HTTP restores its request and response tabs");
+
     session.Remove(rows.Select(row => row.Id).ToArray());
     Call(owner, "RefreshJournal");
 }
