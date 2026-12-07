@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -8,6 +9,7 @@ namespace TraceDesk.Core;
 /// <summary>A per-user debug CA, protected by DPAPI on Windows or an encrypted private key on Unix.</summary>
 public sealed class Certificates : IDisposable
 {
+    private const int NteBadKeyState = unchecked((int)0x8009000B);
     private readonly string path;
     private readonly object gate = new();
     private X509Certificate2? authority;
@@ -154,7 +156,7 @@ public sealed class Certificates : IDisposable
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr pointer);
 
-    private static byte[] Protect(byte[] data, bool encrypt)
+    private byte[] Protect(byte[] data, bool encrypt)
     {
         var pinned = GCHandle.Alloc(data, GCHandleType.Pinned);
         try
@@ -162,7 +164,20 @@ public sealed class Certificates : IDisposable
             var input = new Blob { Size = data.Length, Data = pinned.AddrOfPinnedObject() };
             Blob result;
             var ok = encrypt ? CryptProtectData(ref input, null, 0, 0, 0, 1, out result) : CryptUnprotectData(ref input, 0, 0, 0, 0, 1, out result);
-            if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            if (!ok)
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (!encrypt && error == NteBadKeyState)
+                {
+                    throw new Win32Exception(error,
+                        "Windows не смогла открыть закрытый ключ HTTPS-сертификата TraceDesk. "
+                        + "Такое бывает, если файл ключа перенесли с другого компьютера или из другого профиля Windows.\n\n"
+                        + $"Закройте TraceDesk и переименуйте файл, например в «authority.dpapi.bak».\n{Path.GetFullPath(path)}\n\n"
+                        + "Запустите TraceDesk снова и установите доверие к сертификату для текущего пользователя. "
+                        + "TraceDesk создаст новый сертификат.");
+                }
+                throw new Win32Exception(error);
+            }
             try
             {
                 var bytes = new byte[result.Size];
