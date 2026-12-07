@@ -13,11 +13,11 @@ internal sealed class JournalCleanupWindow : Window
     private readonly Exchange? anchor;
     private readonly Func<Exchange, bool>? matches;
     private readonly StackPanel form = new() { Spacing = 9 };
-    private readonly RadioButton all = new() { Content = "Все записи", GroupName = "CleanupMode" };
-    private readonly RadioButton before = new() { Content = "Записи старше даты и времени", GroupName = "CleanupMode" };
-    private readonly RadioButton beforeAnchor = new() { Content = "Записи старше выделенной", GroupName = "CleanupMode" };
-    private readonly RadioButton current = new() { GroupName = "CleanupScope" };
-    private readonly RadioButton whole = new() { Content = "Весь журнал", GroupName = "CleanupScope" };
+    private readonly RadioButton all = Option("Все записи", "CleanupMode");
+    private readonly RadioButton before = Option("Записи старше даты и времени", "CleanupMode");
+    private readonly RadioButton beforeAnchor = Option("Записи старше выделенной", "CleanupMode");
+    private readonly RadioButton current = Option("По текущим фильтрам", "CleanupScope");
+    private readonly RadioButton whole = Option("Весь журнал", "CleanupScope");
     private readonly TextBox date = Input("", "Дата (ДД.ММ.ГГГГ)"), time = Input("", "Время (ЧЧ:ММ:СС)");
     private readonly StackPanel dateFields;
     private readonly TextBlock anchorInfo, summary = Note(), pinned = Note(), error = Note(), scopeInfo;
@@ -25,6 +25,9 @@ internal sealed class JournalCleanupWindow : Window
     private CancellationTokenSource? loading;
     private JournalCleanupPreview? preview;
     private bool deleting, closed;
+
+    private static RadioButton Option(string label, string group) =>
+        new() { Content = label, GroupName = group, Classes = { "compactCheck" } };
 
     internal JournalCleanupWindow(TraceSession session, Exchange? anchor, Func<Exchange, bool>? matches, string scope, string restrictions)
     {

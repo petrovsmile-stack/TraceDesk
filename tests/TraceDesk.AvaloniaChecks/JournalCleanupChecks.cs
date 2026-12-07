@@ -1,4 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using TraceDesk.Avalonia;
@@ -27,6 +30,7 @@ internal static class JournalCleanupChecks
         if (!dialog.GetVisualDescendants().OfType<RadioButton>().Any(button =>
             Equals(button.Content, "Записи старше выделенной") && button.IsChecked == true) || journal.SelectedItem != anchor)
             throw new Exception("The split button must open a modal with the selected journal row still selected");
+        CheckCompactOptions(dialog, wait);
         var delete = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Удалить"));
         wait(() => delete.IsEnabled);
         session.Import([Entry("keep/late", cutoff.AddSeconds(-3))]);
@@ -41,5 +45,44 @@ internal static class JournalCleanupChecks
         if (session.Snapshot().Length != 0 || !session.ReadReproductionSteps().SequenceEqual([step]) || owner.OwnedWindows.Count != 0)
             throw new Exception("The icon must immediately clear all records while retaining reproduction steps");
         Console.WriteLine("PASS Avalonia split cleanup icon and modal, filtered selection and fixed preview");
+    }
+
+    private static void CheckCompactOptions(Window dialog, Action<Func<bool>> wait)
+    {
+        var choices = dialog.GetVisualDescendants().OfType<RadioButton>().ToArray();
+        RadioButton Choice(string label) => choices.Single(choice => Equals(choice.Content, label));
+        Border Box(RadioButton choice) => choice.GetVisualDescendants().OfType<Border>().Single(part => part.Name == "Box");
+        bool Tick(RadioButton choice) => choice.GetVisualDescendants().OfType<IconGlyph>().Single(part => part.Name == "Tick").IsVisible;
+
+        var filtered = Choice("По текущим фильтрам");
+        var whole = Choice("Весь журнал");
+        var app = (App)Application.Current!;
+        string originalTheme = app.CurrentThemeKey;
+        try
+        {
+            foreach (string theme in new[] { "Paper", "Midnight", "Harbor" })
+            {
+                app.ApplyTheme(theme);
+                dialog.UpdateLayout();
+                wait(() => Equals(Box(filtered).Background, app.Resources["Accent"]));
+                if (choices.Any(choice => Box(choice).Bounds.Size != new Size(15, 15) ||
+                    Box(choice).CornerRadius != new CornerRadius(3) || Tick(choice) != (choice.IsChecked == true)))
+                    throw new Exception($"Cleanup choices must use compact square indicators and visible ticks in {theme}");
+            }
+
+            void ChooseWithKeyboard(RadioButton option)
+            {
+                if (!option.Focus(NavigationMethod.Tab)) throw new Exception("Cleanup option could not receive focus");
+                dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+                dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+            }
+
+            ChooseWithKeyboard(whole);
+            if (whole.IsChecked != true || filtered.IsChecked == true)
+                throw new Exception("Only one cleanup scope can be selected");
+            ChooseWithKeyboard(filtered);
+        }
+        finally { app.ApplyTheme(originalTheme); }
+        Console.WriteLine("PASS compact cleanup indicators in Paper, Midnight and Harbor, keyboard selection and exclusivity");
     }
 }

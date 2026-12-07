@@ -141,13 +141,13 @@
                    ComboBoxItem:disabled /template/ local|IconGlyph#SelectionCheck">
     <Setter Property="Opacity" Value="0.45" />
   </Style>
-  <Style Selector="CheckBox:not(.sourceChoice)">
+  <Style Selector="CheckBox:not(.sourceChoice), RadioButton.compactCheck">
     <Setter Property="MinHeight" Value="22" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="Padding" Value="0,2" />
     <Setter Property="Foreground" Value="{DynamicResource Ink}" />
     <Setter Property="Template">
-      <ControlTemplate>
+      <ControlTemplate TargetType="ToggleButton">
         <Border Background="Transparent" Padding="{TemplateBinding Padding}">
           <DockPanel VerticalAlignment="Center">
             <Border DockPanel.Dock="Left" x:Name="Box" Width="15" Height="15" VerticalAlignment="Center"
@@ -170,14 +170,19 @@
       </ControlTemplate>
     </Setter>
   </Style>
-  <Style Selector="CheckBox:not(.sourceChoice):checked /template/ Border#Box, CheckBox:not(.sourceChoice):indeterminate /template/ Border#Box">
+  <Style Selector="CheckBox:not(.sourceChoice):checked /template/ Border#Box,
+                   CheckBox:not(.sourceChoice):indeterminate /template/ Border#Box,
+                   RadioButton.compactCheck:checked /template/ Border#Box">
     <Setter Property="Background" Value="{DynamicResource Accent}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
-  <Style Selector="CheckBox:not(.sourceChoice):pointerover /template/ Border#Box, CheckBox:not(.sourceChoice):focus-visible /template/ Border#Box">
+  <Style Selector="CheckBox:not(.sourceChoice):pointerover /template/ Border#Box,
+                   CheckBox:not(.sourceChoice):focus-visible /template/ Border#Box,
+                   RadioButton.compactCheck:pointerover /template/ Border#Box,
+                   RadioButton.compactCheck:focus-visible /template/ Border#Box">
     <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
   </Style>
-  <Style Selector="CheckBox:not(.sourceChoice):disabled">
+  <Style Selector="CheckBox:not(.sourceChoice):disabled, RadioButton.compactCheck:disabled">
     <Setter Property="Opacity" Value="0.5" />
   </Style>
   <Style Selector="TreeView.denseTree TreeViewItem">
