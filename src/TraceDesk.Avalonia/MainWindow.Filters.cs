@@ -19,6 +19,12 @@ public sealed partial class MainWindow
     private static readonly string[] FilterOperators = ["содержит", "не содержит", "равно", "не равно"];
     private static readonly string[] FilterMethods = ["Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS"];
     private static readonly string[] FilterStatuses = ["Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx"];
+    private static readonly Dictionary<JournalResourceType, (string Caption, string Hint)> FilterResourceTypes = new()
+    {
+        [JournalResourceType.FetchXhr] = ("Fetch/XHR", "Запросы fetch и XMLHttpRequest"),
+        [JournalResourceType.JavaScript] = ("JS", "Скрипты JavaScript"),
+        [JournalResourceType.Image] = ("Img", "Изображения")
+    };
     private static readonly TextDecorationCollection pausedFilterStrikethrough =
     [
         new TextDecoration
@@ -70,19 +76,23 @@ public sealed partial class MainWindow
         }
     }
     private sealed record JournalFilterSet(int Method, int Status, FilterGroup[] Groups, string[]? Protocols = null,
-        int[]? StatusClasses = null, bool MatchAnyGroup = false, string[]? DisabledQuickFilters = null)
+        int[]? StatusClasses = null, bool MatchAnyGroup = false, string[]? DisabledQuickFilters = null,
+        JournalResourceType[]? ResourceTypes = null)
     {
         internal int[] ReadStatuses() => (StatusClasses ?? [Status]).Where(s => s is >= 1 and <= 5).Distinct().Order().ToArray();
         internal int ActiveMethod => Method > 0 && Method < FilterMethods.Length && QuickEnabled(FilterMethods[Method]) ? Method : 0;
         internal int[] ReadActiveStatuses() => ReadStatuses().Where(status => QuickEnabled(FilterStatuses[status])).ToArray();
         internal string[] ReadActiveProtocols() => (Protocols ?? []).Where(QuickEnabled).ToArray();
+        internal JournalResourceType[] ReadActiveResourceTypes() => (ResourceTypes ?? [])
+            .Where(type => QuickEnabled(FilterResourceTypes[type].Caption)).ToArray();
 
         private bool QuickEnabled(string caption) => DisabledQuickFilters?.Contains(caption, StringComparer.Ordinal) != true;
 
         internal JournalFilterSet WithDisabledQuickFilters(string[]? disabled)
         {
             if (disabled is not { Length: > 0 }) return this with { DisabledQuickFilters = null };
-            var captions = (Protocols ?? []).Concat(ReadStatuses().Select(status => FilterStatuses[status]));
+            var captions = (Protocols ?? []).Concat(ReadStatuses().Select(status => FilterStatuses[status]))
+                .Concat((ResourceTypes ?? []).Select(type => FilterResourceTypes[type].Caption));
             if (Method > 0 && Method < FilterMethods.Length) captions = captions.Append(FilterMethods[Method]);
             var valid = disabled.Intersect(captions, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             return this with { DisabledQuickFilters = valid.Length == 0 ? null : valid };
@@ -90,17 +100,21 @@ public sealed partial class MainWindow
     }
     private FilterGroup[] filterGroups = [];
     private bool matchAnyFilterGroup;
-    private bool FilterReadsPayload => viewedReproductionStep == null &&
-        filterGroups.Any(group => group.Conditions.Any(condition => condition.ReadsPayload));
+    private bool FilterReadsDetails => viewedReproductionStep == null &&
+        (selectedResourceTypes.Any(type => !disabledQuickFilters.Contains(FilterResourceTypes[type].Caption, StringComparer.Ordinal)) ||
+         filterGroups.Any(group => group.Conditions.Any(condition => condition.ReadsPayload)));
     private readonly DispatcherTimer urlDebounce = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private int selectedMethod;
     private string[] selectedProtocols = [];
     private int[] selectedStatuses = [];
+    private JournalResourceType[] selectedResourceTypes = [];
     private string[] disabledQuickFilters = [];
     private bool HasJournalConditions => selectedMethod > 0 || selectedStatuses.Length > 0 || selectedProtocols.Length > 0 ||
+        selectedResourceTypes.Length > 0 ||
         filterGroups.Length != 0 || journalConfig.AppliedFilterSetName != null;
     private JournalFilterSet CurrentFilter() => new(selectedMethod, selectedStatuses.Length == 1 ? selectedStatuses[0] : 0,
-        filterGroups, selectedProtocols, selectedStatuses, matchAnyFilterGroup, disabledQuickFilters.Length == 0 ? null : disabledQuickFilters);
+        filterGroups, selectedProtocols, selectedStatuses, matchAnyFilterGroup,
+        disabledQuickFilters.Length == 0 ? null : disabledQuickFilters, selectedResourceTypes);
 
     private void ScheduleUrlSearch()
     {
@@ -123,7 +137,8 @@ public sealed partial class MainWindow
     {
         UpdateAppliedFilterSetLabel();
         int count = filterGroups.Sum(group => group.Conditions.Count(condition => condition.Active)) +
-            (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length - disabledQuickFilters.Length;
+            (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length +
+            selectedResourceTypes.Length - disabledQuickFilters.Length;
         FilterBadge.IsVisible = count > 0;
         FilterBadgeCount.Text = count.ToString();
         FilterButton.Classes.Set("active", count != 0);
@@ -133,6 +148,8 @@ public sealed partial class MainWindow
             () => selectedProtocols = selectedProtocols.Where(p => p != protocol).ToArray());
         foreach (int status in selectedStatuses) AddQuickFilterTag(FilterStatuses[status], "Статус ответа",
             () => selectedStatuses = selectedStatuses.Where(s => s != status).ToArray());
+        foreach (var type in selectedResourceTypes) AddQuickFilterTag(FilterResourceTypes[type].Caption, "Тип ресурса",
+            () => selectedResourceTypes = selectedResourceTypes.Where(selected => selected != type).ToArray());
         for (int groupIndex = 0; groupIndex < filterGroups.Length; groupIndex++)
         {
             int group = groupIndex;
@@ -277,7 +294,8 @@ public sealed partial class MainWindow
             Method = Math.Clamp(set.Method, 0, FilterMethods.Length - 1),
             Status = statuses.Length == 1 ? statuses[0] : 0,
             StatusClasses = statuses,
-            Protocols = FilterProtocols.Intersect(set.Protocols ?? [], StringComparer.OrdinalIgnoreCase).ToArray()
+            Protocols = FilterProtocols.Intersect(set.Protocols ?? [], StringComparer.OrdinalIgnoreCase).ToArray(),
+            ResourceTypes = FilterResourceTypes.Keys.Intersect(set.ResourceTypes ?? []).ToArray()
         }).WithDisabledQuickFilters(set.DisabledQuickFilters);
     }
 
@@ -290,6 +308,7 @@ public sealed partial class MainWindow
         selectedMethod = set.Method;
         selectedStatuses = set.StatusClasses!;
         selectedProtocols = set.Protocols!;
+        selectedResourceTypes = set.ResourceTypes!;
         disabledQuickFilters = set.DisabledQuickFilters ?? [];
         filterGroups = set.Groups;
         matchAnyFilterGroup = set.MatchAnyGroup;
@@ -303,6 +322,8 @@ public sealed partial class MainWindow
         if (set.ActiveMethod > 0) parts.Add(FilterMethods[set.ActiveMethod]);
         if (set.ReadActiveProtocols() is { Length: > 0 } selected) parts.Add("Протокол: " + string.Join(" или ", selected));
         if (set.ReadActiveStatuses() is { Length: > 0 } codes) parts.Add("Статус: " + string.Join(" или ", codes.Select(s => FilterStatuses[s])));
+        if (set.ReadActiveResourceTypes() is { Length: > 0 } types)
+            parts.Add("Тип ресурса: " + string.Join(" или ", types.Select(type => FilterResourceTypes[type].Caption)));
         var groups = new List<string>();
         foreach (var group in set.Groups)
         {

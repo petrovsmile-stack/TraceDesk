@@ -393,7 +393,7 @@ public sealed partial class MainWindow : Window
             }
 
             var matches = CreateFilter();
-            if (FilterReadsPayload && changes.Added.Length != 0)
+            if (FilterReadsDetails && changes.Added.Length != 0)
             {
                 using var operation = new CancellationTokenSource();
                 incrementalFilterWork = operation;
@@ -481,6 +481,7 @@ public sealed partial class MainWindow : Window
         int method = filter.ActiveMethod;
         var statuses = filter.ReadActiveStatuses();
         var protocols = filter.ReadActiveProtocols();
+        var resourceTypes = filter.ReadActiveResourceTypes();
         string search = UrlSearch.Text?.Trim() ?? "";
         int searchStatus = search.Length == 3 && int.TryParse(search, out int code) && code is >= 100 and <= 599 ? code : 0;
         int searchStatusClass = Array.FindIndex(FilterStatuses, 1, status => status.Equals(search, StringComparison.OrdinalIgnoreCase));
@@ -500,6 +501,7 @@ public sealed partial class MainWindow : Window
                         item.Request.Method.Equals(search, StringComparison.OrdinalIgnoreCase) ||
                         searchStatus != 0 && item.Response.Status == searchStatus ||
                         searchStatusClass > 0 && item.StatusClass == searchStatusClass) &&
+                    (resourceTypes.Length == 0 || resourceTypes.Contains(item.ResourceType)) &&
                     (groups.Length == 0 || (anyGroup ? groups.Any(group => group.Matches(item)) : groups.All(group => group.Matches(item))));
             }
             catch (JournalEntryExpiredException) { return false; }
@@ -516,7 +518,7 @@ public sealed partial class MainWindow : Window
         reconcilingFilter = false;
         var updates = filterUpdates = new HashSet<long>();
         var matches = CreateFilter();
-        bool readsPayload = FilterReadsPayload;
+        bool readsDetails = FilterReadsDetails;
         var snapshot = entries.Values.ToArray();
         var token = operation.Token;
         JournalView Build()
@@ -527,7 +529,7 @@ public sealed partial class MainWindow : Window
         }
         try
         {
-            var view = readsPayload || snapshot.Length > 512 ? await Task.Run(Build, token) : Build();
+            var view = readsDetails || snapshot.Length > 512 ? await Task.Run(Build, token) : Build();
             if (token.IsCancellationRequested || closing) return;
             if (updates.Count != 0)
             {
@@ -536,7 +538,7 @@ public sealed partial class MainWindow : Window
                     if (entries.TryGetValue(id, out var item)) candidates.Add(item);
 
                 List<Exchange> matching;
-                if (readsPayload && candidates.Count != 0)
+                if (readsDetails && candidates.Count != 0)
                 {
                     // Leave subsequent changes for the next refresh while publishing this filter result.
                     reconcilingFilter = true;

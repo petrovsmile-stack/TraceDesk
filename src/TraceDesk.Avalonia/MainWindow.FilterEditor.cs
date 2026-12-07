@@ -101,6 +101,9 @@ public sealed partial class MainWindow
         string[] meanings = ["Информационные", "Успешные", "Перенаправления", "Ошибки клиента", "Ошибки сервера"];
         var statuses = Enumerable.Range(1, 5).ToDictionary(s => s, s => FilterChip(FilterStatuses[s], inks[s - 1],
             $"{meanings[s - 1]} · {s}00–{s}99"));
+        var resources = FilterResourceTypes.ToDictionary(pair => pair.Key,
+            pair => FilterChip(pair.Value.Caption, "Accent", pair.Value.Hint));
+        var quickChips = protocols.Values.Concat(statuses.Values).Concat(resources.Values).ToArray();
         var groups = new StackPanel { Spacing = 8 };
         var groupAll = JoinOption("Все (И)", "Должны выполняться все группы", "Группы: все (И)");
         var groupAny = JoinOption("Любая (ИЛИ)", "Достаточно любой группы", "Группы: любая (ИЛИ)");
@@ -138,11 +141,13 @@ public sealed partial class MainWindow
             .Select(g => g with { Conditions = g.Conditions.Where(c => !string.IsNullOrWhiteSpace(c.Value) || c.Name.Length > 0).ToArray() })
             .Where(g => g.Conditions.Length > 0 || g.Name.Length > 0).ToArray(),
             protocols.Where(p => p.Value.IsChecked != false).Select(p => p.Key).ToArray(),
-            statuses.Where(s => s.Value.IsChecked != false).Select(s => s.Key).ToArray(), matchAny)
+            statuses.Where(s => s.Value.IsChecked != false).Select(s => s.Key).ToArray(), matchAny,
+            ResourceTypes: resources.Where(r => r.Value.IsChecked != false).Select(r => r.Key).ToArray())
             .WithDisabledQuickFilters([
                 .. (pausedMethod != 0 ? new[] { FilterMethods[pausedMethod] } : []),
                 .. protocols.Where(p => p.Value.IsChecked == null).Select(p => p.Key),
-                .. statuses.Where(s => s.Value.IsChecked == null).Select(s => FilterStatuses[s.Key])]);
+                .. statuses.Where(s => s.Value.IsChecked == null).Select(s => FilterStatuses[s.Key]),
+                .. resources.Where(r => r.Value.IsChecked == null).Select(r => FilterResourceTypes[r.Key].Caption)]);
 
         void SetMethod(int index, bool paused = false)
         {
@@ -170,6 +175,8 @@ public sealed partial class MainWindow
                 Add($"Протокол {protocol}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
             foreach (var (status, chip) in statuses.Where(pair => pair.Value.IsChecked == null))
                 Add($"Статус {FilterStatuses[status]}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
+            foreach (var (type, chip) in resources.Where(pair => pair.Value.IsChecked == null))
+                Add($"Тип ресурса {FilterResourceTypes[type].Caption}", chip, () => chip.IsChecked = true, () => chip.IsChecked = false);
             pausedActions.IsVisible = pausedActions.Children.Count > 0;
 
             void Add(string caption, Control target, Action resume, Action remove)
@@ -195,7 +202,7 @@ public sealed partial class MainWindow
         {
             if (loading || closed) return;
             string description = DescribeFilter(Read());
-            expression.Text = description.Length == 0 ? "Любой метод, протокол и статус." : description;
+            expression.Text = description.Length == 0 ? "Любой метод, протокол, статус и тип ресурса." : description;
             ToolTip.SetTip(expression, expression.Text);
             RefreshPausedActions();
             refreshPreset?.Invoke();
@@ -304,6 +311,8 @@ public sealed partial class MainWindow
                 chip.IsChecked = Paused(protocol) ? null : set.Protocols!.Contains(protocol);
             foreach (var (code, chip) in statuses)
                 chip.IsChecked = Paused(FilterStatuses[code]) ? null : set.StatusClasses!.Contains(code);
+            foreach (var (type, chip) in resources)
+                chip.IsChecked = Paused(FilterResourceTypes[type].Caption) ? null : set.ResourceTypes!.Contains(type);
             cards.Clear();
             groups.Children.Clear();
             foreach (var group in set.Groups) AddGroup(group);
@@ -320,7 +329,7 @@ public sealed partial class MainWindow
                 SetMethod(method.SelectedIndex);
             Changed();
         };
-        foreach (var chip in protocols.Values.Concat(statuses.Values))
+        foreach (var chip in quickChips)
         {
             chip.Bind(HeightProperty, new Binding("Bounds.Height") { Source = method, Mode = BindingMode.OneWay });
             chip.IsCheckedChanged += (_, _) => Changed();
@@ -334,17 +343,19 @@ public sealed partial class MainWindow
         };
         var protocolChips = Row(protocols.Values.ToArray());
         var statusChips = Row(statuses.Values.ToArray());
+        var resourceChips = Row(resources.Values.ToArray());
         AutomationProperties.SetName(protocolChips, "Протокол");
         AutomationProperties.SetName(statusChips, "Статус ответа");
+        AutomationProperties.SetName(resourceChips, "Тип ресурса");
         var basic = new WrapPanel
         {
-            ItemSpacing = 16, LineSpacing = 8, Children = { method, protocolChips, statusChips }
+            ItemSpacing = 16, LineSpacing = 8, Children = { method, protocolChips, statusChips, resourceChips }
         };
         var resetQuick = Button("Сбросить быстрые", () =>
         {
             loading = true;
             SetMethod(0);
-            foreach (var chip in protocols.Values.Concat(statuses.Values)) chip.IsChecked = false;
+            foreach (var chip in quickChips) chip.IsChecked = false;
             loading = false;
             Changed();
         });

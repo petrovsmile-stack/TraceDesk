@@ -59,6 +59,34 @@
   <Style Selector="DataGrid.compactJournal Border.journalBadge">
     <Setter Property="Margin" Value="5,0" />
   </Style>
+  <Style Selector="DataGrid.compactJournal Border.journalStatus.socketOpen, DataGrid.compactJournal Border.journalStatus.socketClosed">
+    <Setter Property="Margin" Value="5,0,0,0" />
+    <Setter Property="Padding" Value="5,0,0,0" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketOpen">
+    <Setter Property="ToolTip.Tip" Value="WebSocket открыт" />
+    <Setter Property="AutomationProperties.ItemStatus" Value="WebSocket открыт" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketClosed">
+    <Setter Property="ToolTip.Tip" Value="WebSocket закрыт" />
+    <Setter Property="AutomationProperties.ItemStatus" Value="WebSocket закрыт" />
+  </Style>
+  <Style Selector="local|IconGlyph.journalSocketState">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="Margin" Value="2,0,0,0" />
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketOpen local|IconGlyph.journalSocketState">
+    <Setter Property="IsVisible" Value="True" />
+    <Setter Property="Kind" Value="Connect" />
+    <Setter Property="Foreground" Value="{DynamicResource Live}" />
+  </Style>
+  <Style Selector="Border.journalStatus.socketClosed local|IconGlyph.journalSocketState">
+    <Setter Property="IsVisible" Value="True" />
+    <Setter Property="Kind" Value="Unplug" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
   <Style Selector="ContentControl.durationBadge">
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="VerticalAlignment" Value="Center" />

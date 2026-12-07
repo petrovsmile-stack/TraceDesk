@@ -73,6 +73,8 @@ public sealed partial class MainWindow
                     parts.Add("Протоколы: " + string.Join(", ", protocols));
                 if (filter.ReadActiveStatuses() is { Length: > 0 } statuses)
                     parts.Add("Статусы: " + string.Join(", ", statuses.Select(status => FilterStatuses[status])));
+                if (filter.ReadActiveResourceTypes() is { Length: > 0 } types)
+                    parts.Add("Типы ресурсов: " + string.Join(", ", types.Select(type => FilterResourceTypes[type].Caption)));
                 int conditions = filter.Groups.Sum(group => group.Conditions.Count(condition => condition.Active));
                 if (conditions > 0) parts.Add($"Условия журнала: {conditions}");
                 if (hosts.Count > 0) parts.Add("Хосты: " + string.Join(", ", hosts));

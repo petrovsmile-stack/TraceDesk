@@ -64,6 +64,7 @@ try
         CheckInspectorTabs(owner);
         CheckJournalInspector(owner);
         CheckRawInspectors(owner);
+        CheckJournalWebSocketIndicator(owner);
         return;
     }
     if (args is ["--verify-hosts"])
@@ -213,6 +214,7 @@ try
     CheckJournalFilterEditor(owner);
     CheckProxymanImport(owner, directory.FullName);
     CheckJournalAutoScrollSelection(owner);
+    CheckJournalWebSocketIndicator(owner);
 }
 finally
 {
@@ -867,6 +869,53 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => RowCount() == 2);
     ChoosePreset("Сбросить условия");
     Wait(() => RowCount() == total && !presetName.IsEffectivelyVisible);
+
+    JournalImport.Entry Resource(string path, int status, Header[] request, Header[] response) => new(
+        new Packet { Url = "https://resource-filter.test" + path, Headers = [.. request] },
+        new Packet { Status = status, Headers = [.. response] }, DateTimeOffset.Now, 1);
+    session.Import([
+        Resource("/data.js", 200, [new("Sec-Fetch-Dest", "empty"), new("Sec-Fetch-Mode", "cors")], []),
+        Resource("/module", 200, [], [new("Content-Type", "Text/JavaScript; charset=utf-8")]),
+        Resource("/logo.svg", 304, [], []),
+        Resource("/page.js", 200, [new("Sec-Fetch-Dest", "document")], [new("Content-Type", "text/html")])
+    ]);
+    using var har = new MemoryStream("""
+        {"log":{"entries":[
+        {"_resourceType":"xhr","request":{"method":"GET","url":"https://resource-filter.test/har-fetch"},
+         "response":{"status":200}},
+        {"request":{"method":"GET","url":"https://resource-filter.test/har-image"},
+         "response":{"status":200,"content":{"mimeType":"image/webp"}}}
+        ]}}
+        """u8.ToArray());
+    session.Import(JournalImport.ReadHar(har), "resources.har");
+    Call(owner, "RefreshJournal");
+    search.Text = "resource-filter.test";
+    Wait(() => RowCount() == 6);
+    dialog = Open();
+    Chip(dialog, "Fetch/XHR").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 2 из"));
+    Chip(dialog, "JS").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 3 из"));
+    Chip(dialog, "Img").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 5 из"));
+    Chip(dialog, "2xx").IsChecked = true;
+    Wait(() => HasText(dialog, "Будет показано 4 из"));
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 4);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.Path).ToHashSet()
+        .SetEquals(["/data.js", "/module", "/har-fetch", "/har-image"]), "resource types combine with status filters");
+    FilterAction("Приостановить условие «Fetch/XHR»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 2);
+    dialog = Open();
+    Check(Chip(dialog, "Fetch/XHR · на паузе").IsChecked == null && Chip(dialog, "Img").IsChecked == true,
+        "the filter editor restores applied and paused resource types");
+    Press(dialog, "Сбросить быстрые");
+    Check(new[] { "Fetch/XHR", "JS", "Img" }.All(label => Chip(dialog, label).IsChecked == false),
+        "reset clears the resource type chips");
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 6);
+    search.Clear();
+    Wait(() => RowCount() == total + 6);
 }
 
 static void CheckPhoneCertificateUi(MainWindow owner)
@@ -1898,6 +1947,73 @@ static void CheckPacketTreeWrap(MainWindow owner, PacketInspector inspector)
     Check(nestedRow.TextLayout.TextLines.Count > 1 && nestedRow.TextLayout.TextLines.All(line => !line.HasCollapsed),
         "enabling wrapping from settings shows the entire JSON value in the tree");
     menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+}
+
+static void CheckJournalWebSocketIndicator(MainWindow owner)
+{
+    const string socketUrl = "wss://socket-indicator.test/live";
+    const string harUrl = "wss://socket-indicator.test/imported";
+    const string httpUrl = "https://socket-indicator.test/page";
+    var session = Field<TraceSession>(owner, "session");
+    var record = session.RecordSocket(new Packet { Url = socketUrl }, new Packet { Status = 101 }, 46);
+    session.Import([
+        new(new Packet { Url = harUrl }, new Packet { Status = 101 }, DateTimeOffset.Now, 1, new SocketHistory()),
+        new(new Packet { Url = httpUrl }, new Packet { Status = 200 }, DateTimeOffset.Now, 1)
+    ]);
+    var samples = session.Snapshot().Where(item => item.Host == "socket-indicator.test").ToArray();
+    var live = samples.Single(item => item.Request.Url == socketUrl);
+    var grid = owner.FindControl<DataGrid>("Journal")!;
+    var column = grid.Columns.Single(c => Equals(c.Header, "Статус"));
+    var previousWidth = column.Width;
+    var resources = Application.Current!.Resources;
+    var previousFont = resources["SecondaryFontSize"];
+
+    Border? FindStatus(Exchange row) => grid.GetVisualDescendants().OfType<DataGridRow>()
+        .SingleOrDefault(item => ReferenceEquals(item.DataContext, row))?.GetVisualDescendants()
+        .OfType<Border>().SingleOrDefault(badge => badge.Classes.Contains("journalStatus"));
+    IconGlyph Indicator(Border status) => status.GetVisualDescendants().OfType<IconGlyph>()
+        .Single(glyph => glyph.Classes.Contains("journalSocketState"));
+
+    try
+    {
+        Call(owner, "RefreshJournal");
+        Wait(() => grid.ItemsSource.Cast<Exchange>().Contains(live));
+        grid.SelectedItem = live;
+        grid.ScrollIntoView(live, column);
+        Wait(() => FindStatus(live) is { } badge && Indicator(badge).IsEffectivelyVisible);
+        var status = FindStatus(live)!;
+        var indicator = Indicator(status);
+        Check(indicator.Kind == "Connect" && Equals(ToolTip.GetTip(status), "WebSocket открыт"),
+            "an open WebSocket shows a plug beside the HTTP status");
+
+        column.Width = new DataGridLength(column.MinWidth);
+        resources["SecondaryFontSize"] = 19d;
+        Wait(() => status.GetVisualDescendants().OfType<TextBlock>().Any(text => text.FontSize == 19));
+        owner.UpdateLayout();
+        var cell = status.FindAncestorOfType<DataGridCell>()!;
+        Check(indicator.Bounds.Width == 14 && indicator.TranslatePoint(new Point(14, 0), cell)!.Value.X <= cell.Bounds.Width,
+            "the plug fits the original minimum status column width at the largest font size");
+
+        Task.Run(async () => await record(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто")))
+            .GetAwaiter().GetResult();
+        Wait(() => indicator.Kind == "Unplug");
+        Check(Equals(ToolTip.GetTip(status), "WebSocket закрыт") && ReferenceEquals(grid.SelectedItem, live),
+            "closing on the capture thread updates the same selected row");
+
+        foreach (var row in samples.Where(item => item != live))
+        {
+            grid.ScrollIntoView(row, column);
+            Wait(() => FindStatus(row) != null);
+            Check(!Indicator(FindStatus(row)!).IsVisible, "HTTP and imported sockets without a known state have no indicator");
+        }
+    }
+    finally
+    {
+        resources["SecondaryFontSize"] = previousFont;
+        column.Width = previousWidth;
+        session.Remove(samples.Select(row => row.Id));
+        Call(owner, "RefreshJournal");
+    }
 }
 
 static void CheckJournalInspector(MainWindow owner)

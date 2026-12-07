@@ -107,8 +107,14 @@ public sealed class TraceSession : IAsyncDisposable
 
     internal Func<SocketMessage, ValueTask> RecordSocket(Packet request, Packet response, long elapsed)
     {
-        long id = Store(request, response, null, BeginExchange(), elapsed, "WebSocket", socket: new()).Id;
-        return message => writes.EnqueueAsync(id, message);
+        var row = Store(request, response, null, BeginExchange(), elapsed, "WebSocket", socket: new(SocketConnectionState.Open));
+        long id = row.Id;
+        var socket = row.Socket!;
+        return message =>
+        {
+            if (message.Kind == "disconnect") socket.Close();
+            return writes.EnqueueAsync(id, message);
+        };
     }
 
     public void SetInspectHost(string host, bool enabled)
@@ -301,7 +307,8 @@ public sealed class TraceSession : IAsyncDisposable
     }
 
     private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
-        long? requestBytes = null, long? responseBytes = null, string? importedFileName = null)
+        long? requestBytes = null, long? responseBytes = null, string? importedFileName = null,
+        JournalResourceType? resourceType = null)
     {
         var timings = request.Clock?.Finish();
         var saved = request.Copy(BodyLimit);
@@ -313,6 +320,7 @@ public sealed class TraceSession : IAsyncDisposable
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
             Timings = timings,
             ImportedFileName = importedFileName,
+            StoredResourceType = resourceType,
             ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
@@ -491,7 +499,8 @@ public sealed class TraceSession : IAsyncDisposable
         lock (mutation)
         {
             var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
-                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes,fileName)));
+                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",
+                item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes,fileName,item.ResourceType)));
             lock (gate)
             {
                 foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }

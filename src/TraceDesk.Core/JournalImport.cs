@@ -5,7 +5,10 @@ namespace TraceDesk.Core;
 public static class JournalImport
 {
     public sealed record Entry(Packet Request, Packet Response, DateTimeOffset Started, long Milliseconds, SocketHistory? Socket = null,
-        long? RequestBytes = null, long? ResponseBytes = null);
+        long? RequestBytes = null, long? ResponseBytes = null)
+    {
+        internal JournalResourceType? ResourceType { get; init; }
+    }
     public static List<Entry> ReadHar(Stream input)
     {
         using var doc=JsonDocument.Parse(input);
@@ -20,19 +23,24 @@ public static class JournalImport
         {
             var req=entry.GetProperty("request"); var res=entry.GetProperty("response");
             var request=new Packet {Method=Text(req,"method"),Url=Text(req,"url"),HttpVersion=Text(req,"httpVersion","HTTP/1.1"),Headers=Headers(req)};
-            if(!Uri.TryCreate(request.Url,UriKind.Absolute,out _))throw new FormatException("Некорректный URL в HAR.");
+            if(!Uri.TryCreate(request.Url,UriKind.Absolute,out var address))throw new FormatException("Некорректный URL в HAR.");
             if (req.TryGetProperty("postData", out var post))
                 request.Body = Text(post, "_encoding", Text(post, "encoding")) == "base64"
                     ? Convert.FromBase64String(Text(post, "text")) : Encoding.UTF8.GetBytes(Text(post, "text"));
             var response=new Packet {Status=res.GetProperty("status").GetInt32(),StatusText=Text(res,"statusText"),HttpVersion=Text(res,"httpVersion","HTTP/1.1"),Headers=Headers(res)};
             if(res.TryGetProperty("content",out var content))
                 response.Body=Text(content,"encoding")=="base64" ? Convert.FromBase64String(Text(content,"text")) : Encoding.UTF8.GetBytes(Text(content,"text"));
+            var resourceType = JournalResource.FromHar(Text(entry, "_resourceType"));
             if (entry.TryGetProperty("_traceDesk", out var trace) && trace.ValueKind == JsonValueKind.Object)
             {
                 if (trace.TryGetProperty("ResponseHeadersSent", out var sent) && sent.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     response.ResponseHeadersSent = sent.GetBoolean();
                 if (trace.TryGetProperty("TransferError", out var error) && error.ValueKind == JsonValueKind.String)
                     response.TransferError = error.GetString();
+                if (resourceType == null && trace.TryGetProperty("ResourceType", out var type) &&
+                    type.ValueKind == JsonValueKind.Number && type.TryGetInt32(out int code) &&
+                    Enum.IsDefined((JournalResourceType)code))
+                    resourceType = (JournalResourceType)code;
             }
             var started = DateTimeOffset.TryParse(Text(entry,"startedDateTime"),out var time) ? time : DateTimeOffset.Now;
             SocketHistory? socket = null;
@@ -60,7 +68,11 @@ public static class JournalImport
             result.Add(new(request,response,started,
                 entry.TryGetProperty("time",out var ms)&&ms.TryGetDouble(out var duration)?(long)duration:0, socket,
                 Math.Max(request.Body.LongLength, Size(req, "bodySize") ?? 0),
-                Math.Max(response.Body.LongLength, Size(content, "size") ?? Size(res, "bodySize") ?? 0)));
+                Math.Max(response.Body.LongLength, Size(content, "size") ?? Size(res, "bodySize") ?? 0))
+            {
+                ResourceType = resourceType ??
+                    JournalResource.Detect(request, response, address.AbsolutePath, Text(content, "mimeType"))
+            });
         }
         return result;
     }

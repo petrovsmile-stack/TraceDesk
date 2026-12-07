@@ -100,6 +100,8 @@ internal static class TransportChecks
             await using (var session = new TraceSession(directory.FullName))
             {
                 var record = session.RecordSocket(new Packet { Url = wireUrl }, new Packet { Status = 101 }, 0);
+                Check(session.Snapshot().Single().Socket?.ConnectionState == SocketConnectionState.Open,
+                    "a captured WebSocket starts open");
                 foreach (var (direction, masked) in new[] { ("К серверу", true), ("От сервера", false) })
                 {
                     using var input = new MemoryStream();
@@ -123,10 +125,13 @@ internal static class TransportChecks
                 }
                 await burst(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто"));
                 var socket = session.Snapshot().Single(row => row.Request.Url == burstUrl).Socket!;
+                Check(socket.ConnectionState == SocketConnectionState.Closed, "the relay disconnect marks the WebSocket closed");
                 Check(socket.ReadDelta(-1)!.Value.Total == burstCount + 1, "snapshot flushes queued WebSocket events");
             }
             await using var reopened = new TraceSession(directory.FullName);
             var stored = reopened.Snapshot();
+            Check(stored.All(row => row.Socket?.ConnectionState == SocketConnectionState.Closed),
+                "reopened journal shows previous live WebSockets as closed");
             var events = stored.Single(row => row.Request.Url == wireUrl).Socket!.ReadSince(-1)!.Value.Messages;
             foreach (string direction in new[] { "К серверу", "От сервера" })
             {

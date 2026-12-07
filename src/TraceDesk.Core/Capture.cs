@@ -128,6 +128,9 @@ public sealed class Exchange
     public Packet Response { get; init; } = new();
     internal bool? ClientKeepAlive { get; init; }
     internal bool? StoredImageResponse { get; init; }
+    internal JournalResourceType? StoredResourceType { get; init; }
+    internal JournalResourceType ResourceType => IsTunnel || Socket != null || Address?.Scheme is "ws" or "wss"
+        ? JournalResourceType.Other : StoredResourceType ?? JournalResource.Detect(Request, Response, Path);
     public bool RequestTruncated => RequestBytes > Request.StoredLength;
     public bool ResponseTruncated => ResponseBytes > Response.StoredLength;
     public bool IsTunnel { get; init; }

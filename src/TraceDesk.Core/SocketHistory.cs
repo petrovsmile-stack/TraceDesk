@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text;
 
 namespace TraceDesk.Core;
@@ -34,17 +35,32 @@ public sealed record SocketMessage(DateTimeOffset Time, string Direction, string
     internal long Cost => Preview.Length + 256L;
 }
 
-public sealed class SocketHistory
+public enum SocketConnectionState { Unknown, Open, Closed }
+
+public sealed class SocketHistory : INotifyPropertyChanged
 {
     private readonly Queue<SocketMessage> messages = new();
     private long bytes, total;
+    private int connectionState;
     private readonly Func<long,(long Total, long Dropped, SocketMessage[] Messages)>? loadMessages;
-    public SocketHistory() { }
-    internal SocketHistory(long total, Func<long,(long Total, long Dropped, SocketMessage[] Messages)> loadMessages)
+    public SocketHistory() : this(SocketConnectionState.Unknown) { }
+    internal SocketHistory(SocketConnectionState state) => connectionState = (int)state;
+    internal SocketHistory(long total, Func<long,(long Total, long Dropped, SocketMessage[] Messages)> loadMessages,
+        SocketConnectionState state) : this(state)
     {
         this.total = total;
         this.loadMessages = loadMessages;
     }
+    public SocketConnectionState ConnectionState => (SocketConnectionState)Volatile.Read(ref connectionState);
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void Close()
+    {
+        if (Interlocked.CompareExchange(ref connectionState, (int)SocketConnectionState.Closed,
+            (int)SocketConnectionState.Open) == (int)SocketConnectionState.Open)
+            PropertyChanged?.Invoke(this, new(nameof(ConnectionState)));
+    }
+
     internal void SetDiskTotal(long value) => Interlocked.Exchange(ref total, value);
     internal long Bytes { get { lock (messages) return bytes; } }
 

@@ -23,7 +23,9 @@ internal sealed class DiskJournal : IDisposable
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
         string RequestVersion, string ResponseVersion, int Status, string StatusText, string? BodyPreview = null, bool SplitBodies = false, int? RequestLength = null, int? ResponseLength = null, bool? Image = null, bool StreamedWithoutLength = false, bool? ClientKeepAlive = null, bool? ResponseHeadersSent = null, string? TransferError = null, ExchangeTimings? Timings = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImportedFileName = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImportedFileName = null,
+        JournalResourceType? ResourceType = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CapturedSocket = false);
     private sealed record Payload(JournalPacketData Request, JournalPacketData Response, string? Head,
         long RawLength, string? RawType, byte[]? SeparateRawBody, bool RawKeepAlive = false)
     {
@@ -100,7 +102,11 @@ internal sealed class DiskJournal : IDisposable
             while (q.Next())
             {
                 var a = q.Bytes(2);
-                var row = MakeRow(JsonSerializer.Deserialize<Metadata>(q.Bytes(0))!, q.Number(3), null);
+                var meta = JsonSerializer.Deserialize<Metadata>(q.Bytes(0))!;
+                // A captured connection cannot outlive the session that owned this journal.
+                // Older captures used the WebSocket note before this flag was stored.
+                var state = meta.CapturedSocket || meta.Note == "WebSocket" ? SocketConnectionState.Closed : SocketConnectionState.Unknown;
+                var row = MakeRow(meta, q.Number(3), null, state);
                 row.Pinned = q.Number(1) != 0;
                 if (a.Length > 0)
                 {
@@ -113,7 +119,7 @@ internal sealed class DiskJournal : IDisposable
         }
     }
 
-    private Exchange MakeRow(Metadata m, long messages, Payload? initial)
+    private Exchange MakeRow(Metadata m, long messages, Payload? initial, SocketConnectionState socketState)
     {
         // An inspector can reuse a decoded payload; the index never keeps all loaded bodies alive.
         var cache = new WeakReference<Payload>(initial!);
@@ -185,8 +191,8 @@ internal sealed class DiskJournal : IDisposable
             ResponseBytes=m.ResponseBytes, ClientApplication=m.App, ImportedFileName=m.ImportedFileName, Note=m.Note, IsTunnel=m.Tunnel,
             Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, CapturedBodyLength=m.RequestLength, LoadHeaders=()=>Headers(false), LoadBody=()=>Body(false) },
             Response=new Packet { ResponseHeadersSent=m.ResponseHeadersSent, TransferError=m.TransferError, StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
-            ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, LoadIncoming=Incoming, LoadDetails=Load,
-            Socket=m.WebSocket ? new SocketHistory(messages, previous=>ReadSocket(m.Id, previous)) : null
+            ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, StoredResourceType=m.ResourceType, LoadIncoming=Incoming, LoadDetails=Load,
+            Socket=m.WebSocket ? new SocketHistory(messages, previous=>ReadSocket(m.Id, previous), socketState) : null
         };
     }
 
@@ -214,6 +220,7 @@ internal sealed class DiskJournal : IDisposable
     private Exchange Insert(Exchange row)
     {
         var raw = row.IncomingRequest;
+        var socketState = row.Socket?.ConnectionState ?? SocketConnectionState.Unknown;
         var meta = new Metadata(row.Id, row.ParentId, row.Started, row.DurationMs, row.RequestBytes, row.ResponseBytes,
             row.ClientApplication, row.Note, row.IsTunnel, row.Socket != null, row.Request.Method, row.Request.Url,
             row.Request.HttpVersion, row.Response.HttpVersion, row.Response.Status, row.Response.StatusText,
@@ -221,7 +228,8 @@ internal sealed class DiskJournal : IDisposable
             ResponseLength: row.Response.Body.Length, Image: HttpInspectorData.IsImageResponse(row),
             StreamedWithoutLength: row.Response.StreamedWithoutLength, ClientKeepAlive: raw?.KeepAlive,
             ResponseHeadersSent: row.Response.ResponseHeadersSent, TransferError: row.Response.TransferError, Timings: row.Timings,
-            ImportedFileName: row.ImportedFileName);
+            ImportedFileName: row.ImportedFileName, ResourceType: row.ResourceType,
+            CapturedSocket: socketState != SocketConnectionState.Unknown);
         var payload = new Payload(new(row.Request.Headers,row.Request.Body), new(row.Response.Headers,row.Response.Body),
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
             raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);
@@ -246,7 +254,7 @@ internal sealed class DiskJournal : IDisposable
             foreach (var message in history.Messages) WriteEvent(row.Id, ++n, message);
         }
         db.Execute("UPDATE settings SET last_id=max(last_id,?),rows=rows+1 WHERE key=1",row.Id);
-        return MakeRow(meta, snapshot?.Total ?? 0, payload);
+        return MakeRow(meta, snapshot?.Total ?? 0, payload, socketState);
     }
 
     private void WriteEvent(long id, long n, SocketMessage msg) =>

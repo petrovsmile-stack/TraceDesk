@@ -119,7 +119,8 @@ public static class CaptureTools
                     text = text ? res.Text : Convert.ToBase64String(res.Body), encoding = text ? null : "base64" },
                 redirectURL = res.Headers.FirstOrDefault(h => Eq(h.Name,"Location"))?.Value ?? "", headersSize = -1, bodySize = row.ResponseBytes },
             cache = new {}, timings = new { send = 0, wait = row.DurationMs, receive = 0 },
-            _traceDesk = new { row.Id, row.ParentId, row.IsTunnel, row.RequestTruncated, row.ResponseTruncated, res.ResponseHeadersSent, res.TransferError, row.Note, row.Comment }
+            _traceDesk = new { row.Id, row.ParentId, row.IsTunnel, row.RequestTruncated, row.ResponseTruncated,
+                res.ResponseHeadersSent, res.TransferError, row.Note, row.Comment, row.ResourceType }
         };
         GC.KeepAlive(lease);
         return result;
