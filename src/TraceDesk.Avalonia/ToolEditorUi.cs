@@ -40,9 +40,9 @@ internal static class ToolEditorUi
         return button;
     }
 
-    internal static Button IconButton(string icon, string label, Action click)
+    internal static Button IconButton(string icon, string label, Action click, double iconSize = 14)
     {
-        var button = new Button { Content = new IconGlyph { Kind = icon, Width = 14, Height = 14 }, Classes = { "tool", "iconOnly" } };
+        var button = new Button { Content = new IconGlyph { Kind = icon, Width = iconSize, Height = iconSize }, Classes = { "tool", "iconOnly" } };
         ToolTip.SetTip(button, label);
         AutomationProperties.SetName(button, label);
         button.Click += (_, _) => click();
@@ -147,7 +147,7 @@ internal sealed class ToolTextEditor : TextEditor
     private readonly global::Avalonia.Threading.DispatcherTimer foldTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     protected override Type StyleKeyOverride => typeof(TextEditor);
 
-    internal ToolTextEditor(string name, bool editable, string language = "JSON", bool lineNumbers = false)
+    internal ToolTextEditor(string name, bool editable, string language = "JSON", bool lineNumbers = false, bool? wordWrap = null)
     {
         AutomationProperties.SetName(this, name);
         IsReadOnly = !editable;
@@ -156,7 +156,8 @@ internal sealed class ToolTextEditor : TextEditor
         Bind(FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFontSize"));
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        Bind(WordWrapProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ToolWordWrap"));
+        if (wordWrap is { } wrap) WordWrap = wrap;
+        else Bind(WordWrapProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ToolWordWrap"));
         Bind(BackgroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Surface"));
         Bind(ForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Ink"));
         Bind(LineNumbersForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Muted"));

@@ -198,6 +198,27 @@
     <Setter Property="Padding" Value="4" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
   </Style>
+  <Style Selector="StackPanel.transformResultActions Button.tool.iconOnly">
+    <Setter Property="Width" Value="32" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ToggleButton.transformWrap">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="MinHeight" Value="27" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="5" />
+  </Style>
+  <Style Selector="ToggleButton.transformWrap:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
   <Style Selector="Border.workspacePill">
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="BorderThickness" Value="1" />

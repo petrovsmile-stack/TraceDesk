@@ -738,13 +738,14 @@ public sealed partial class MainWindow : Window
 
     private void ToggleSidebar(object? sender, RoutedEventArgs e)
     {
-        var frame = (Grid)HostSidebar.Parent!;
-        bool collapse = HostSearchRegion.IsVisible;
-        if (collapse) sidebarWidth = frame.ColumnDefinitions[0].Width;
-        frame.ColumnDefinitions[0].Width = collapse ? new GridLength(42) : sidebarWidth;
-        HostHeading.IsVisible = HostSearchRegion.IsVisible = SourcesScroll.IsVisible = SidebarSplitter.IsVisible = !collapse;
-        HostToggleIcon.Kind = collapse ? "Expand" : "Collapse";
-        string label = collapse ? "Развернуть панель хостов" : "Свернуть панель хостов";
+        bool show = !HostSidebar.IsVisible;
+        var columns = JournalWorkspace.ColumnDefinitions;
+        if (!show) sidebarWidth = columns[0].Width;
+        columns[0].Width = show ? sidebarWidth : new GridLength(0);
+        columns[1].Width = new GridLength(show ? 4 : 0);
+        HostSidebar.IsVisible = SidebarSplitter.IsVisible = HostPanelMenu.IsChecked = show;
+        HostToggleIcon.Kind = show ? "SidebarOpen" : "SidebarClosed";
+        string label = show ? "Скрыть панель хостов" : "Показать панель хостов";
         ToolTip.SetTip(HostToggle, label);
         AutomationProperties.SetName(HostToggle, label);
     }
@@ -798,9 +799,6 @@ public sealed partial class MainWindow : Window
         bool show = Journal.SelectedItem != null;
         SelectedMapButton.IsVisible = Journal.SelectedItem is Exchange entry && CanSeedRule(entry);
         bool right = settings.InspectorOnRight;
-        bool reflow = Workspace.RowDefinitions.Count != (show && !right ? 3 : 1)
-            || Workspace.ColumnDefinitions.Count != (show && right ? 3 : 1)
-            || PacketRegion.RowDefinitions.Count != (right ? 3 : 1);
         string label = right ? "Детали снизу" : "Детали справа";
         LayoutMenu.Header = label;
         LayoutIcon.Kind = right ? "LayoutBottom" : "LayoutRight";
@@ -808,23 +806,31 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(LayoutButton, label);
         IconGlyph.SetMenuIcon(LayoutMenu, LayoutIcon.Kind);
         Inspector.IsVisible = InspectorSplitter.IsVisible = show;
-        if (!reflow) return;
 
-        Workspace.RowDefinitions = new RowDefinitions(show && !right ? "55*,4,45*" : "*");
-        Workspace.ColumnDefinitions = new ColumnDefinitions(show && right ? "52*,4,48*" : "*");
-        Grid.SetRow(InspectorSplitter, show && !right ? 1 : 0);
-        Grid.SetColumn(InspectorSplitter, show && right ? 1 : 0);
-        Grid.SetRow(Inspector, show && !right ? 2 : 0);
-        Grid.SetColumn(Inspector, show && right ? 2 : 0);
+        // Span the unused grid axis so both layouts retain their splitter proportions.
+        Grid.SetRowSpan(JournalRegion, right || !show ? 3 : 1);
+        Grid.SetColumnSpan(JournalRegion, !right || !show ? 3 : 1);
+        Grid.SetRow(InspectorSplitter, right ? 0 : 1);
+        Grid.SetColumn(InspectorSplitter, right ? 1 : 0);
+        Grid.SetRowSpan(InspectorSplitter, right ? 3 : 1);
+        Grid.SetColumnSpan(InspectorSplitter, right ? 1 : 3);
+        Grid.SetRow(Inspector, right ? 0 : 2);
+        Grid.SetColumn(Inspector, right ? 2 : 0);
+        Grid.SetRowSpan(Inspector, right ? 3 : 1);
+        Grid.SetColumnSpan(Inspector, right ? 1 : 3);
         InspectorSplitter.ResizeDirection = right ? GridResizeDirection.Columns : GridResizeDirection.Rows;
         InspectorSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
 
-        PacketRegion.RowDefinitions = new RowDefinitions(right ? "*,4,*" : "*");
-        PacketRegion.ColumnDefinitions = new ColumnDefinitions(right ? "*" : "*,4,*");
+        Grid.SetRowSpan(RequestInspector, right ? 1 : 3);
+        Grid.SetColumnSpan(RequestInspector, right ? 3 : 1);
         Grid.SetRow(PacketSplitter, right ? 1 : 0);
         Grid.SetColumn(PacketSplitter, right ? 0 : 1);
+        Grid.SetRowSpan(PacketSplitter, right ? 1 : 3);
+        Grid.SetColumnSpan(PacketSplitter, right ? 3 : 1);
         Grid.SetRow(ResponseInspector, right ? 2 : 0);
         Grid.SetColumn(ResponseInspector, right ? 0 : 2);
+        Grid.SetRowSpan(ResponseInspector, right ? 1 : 3);
+        Grid.SetColumnSpan(ResponseInspector, right ? 3 : 1);
         PacketSplitter.ResizeDirection = right ? GridResizeDirection.Rows : GridResizeDirection.Columns;
         PacketSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
     }

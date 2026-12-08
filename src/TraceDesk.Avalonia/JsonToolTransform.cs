@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using TraceDesk.Core;
@@ -20,12 +22,29 @@ internal static class JsonToolTransform
             Title = "Преобразование JSON · TraceDesk", Width = 960, Height = 650, MinWidth = 690, MinHeight = 420,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        var result = new ToolTextEditor("Результат преобразования", editable: false);
+        var result = new ToolTextEditor("Результат преобразования", editable: false, wordWrap: true);
         var languages = Choices(["JMESPath", "jq"], "JMESPath", "Язык запроса");
         var manual = new CheckBox { Content = "Ручной ввод" };
-        var wrap = new CheckBox { Content = "Перенос строк", IsChecked = true };
-        result.WordWrap = true;
-        wrap.Click += (_, _) => result.WordWrap = wrap.IsChecked == true;
+        var wrap = new ToggleButton
+        {
+            Content = new IconGlyph { Kind = "Wrap", Width = 14, Height = 14 },
+            Classes = { "transformWrap" }, IsChecked = true
+        };
+        const string wrapLabel = "Перенос строк";
+        AutomationProperties.SetName(wrap, wrapLabel);
+        ToolTip.SetTip(wrap, wrapLabel);
+        wrap.IsCheckedChanged += (_, _) => result.WordWrap = wrap.IsChecked == true;
+        if (owner is MainWindow main)
+        {
+            dialog.Activated += (_, _) => ToolTip.SetTip(wrap, $"{wrapLabel} ({main.WrapShortcut})");
+            dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+            {
+                if (!main.WrapShortcut.Matches(e) || (e.KeyModifiers == KeyModifiers.None &&
+                    e.Source is TextBox or AvaloniaEdit.Editing.TextArea)) return;
+                wrap.IsChecked = wrap.IsChecked != true;
+                e.Handled = true;
+            }, RoutingStrategies.Tunnel);
+        }
         var expression = Input("@", "Выражение JMESPath");
         expression.IsReadOnly = true;
         expression.AcceptsReturn = true;
@@ -110,12 +129,10 @@ internal static class JsonToolTransform
         Add(top, expression, 1);
         var resultTitle = Label("Результат");
         resultTitle.FontWeight = FontWeight.SemiBold;
-        var fold = IconButton("ChevronDown", "Свернуть всё", () => result.FoldAll(true));
-        var foldIcon = (IconGlyph)fold.Content!;
-        foldIcon.RenderTransformOrigin = RelativePoint.Center;
-        foldIcon.RenderTransform = new RotateTransform(180);
-        var resultBar = Row(resultTitle, IconButton("Search", "Поиск в результате", result.Find), fold,
-            IconButton("ChevronDown", "Развернуть всё", () => result.FoldAll(false)), copyResult);
+        var resultBar = Row(resultTitle, IconButton("Search", "Поиск в результате", result.Find),
+            IconButton("FoldAll", "Свернуть всё", () => result.FoldAll(true), iconSize: 20),
+            IconButton("UnfoldAll", "Развернуть всё", () => result.FoldAll(false), iconSize: 20), copyResult);
+        resultBar.Classes.Add("transformResultActions");
         var right = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), RowSpacing = 8 };
         Add(right, Panel(top), 0);
         Add(right, resultBar, 1);

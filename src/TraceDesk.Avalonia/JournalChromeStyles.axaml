@@ -159,7 +159,7 @@
     <Setter Property="Padding" Value="4,3" />
   </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command">
-    <Setter Property="Height" Value="32" />
+    <Setter Property="Height" Value="28" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Padding" Value="8,0" />
@@ -169,8 +169,20 @@
     <Setter Property="Height" Value="25" />
     <Setter Property="Padding" Value="3,0" />
   </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command.captureMain, Grid.journalToolbar Button.tool.command.captureOptions">
+    <Setter Property="Height" Value="26" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command.hostPanel">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="MinWidth" Value="28" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command.hostPanel:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+  </Style>
   <Style Selector="Grid.journalToolbar">
-    <Setter Property="MinHeight" Value="51" />
+    <Setter Property="MinHeight" Value="44" />
   </Style>
   <Style Selector="ScrollViewer#FilterTagStrip /template/ ScrollBar#PART_HorizontalScrollBar:horizontal">
     <Setter Property="Margin" Value="4,0,4,2" />
@@ -257,7 +269,7 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="Grid.journalToolbar Grid.journalSearchBox">
-    <Setter Property="Height" Value="34" />
+    <Setter Property="Height" Value="28" />
   </Style>
   <Style Selector="Grid.journalSearchBox TextBox.journalSearch">
     <Setter Property="MinHeight" Value="0" />

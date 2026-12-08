@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -70,6 +71,8 @@ try
     if (args is ["--verify-inspector"])
     {
         CheckInspectorTabs(owner);
+        CheckInspectorProportions(owner);
+        CheckTransformControls(owner);
         CheckJournalInspector(owner);
         CheckRawInspectors(owner);
         CheckJournalWebSocketIndicator(owner);
@@ -84,6 +87,7 @@ try
     if (args is ["--verify-journal-toolbar"])
     {
         CheckCaptureIcons(owner);
+        CheckJournalToolbarSizing(owner);
         CheckJournalFilterAppearance(owner);
         CheckJournalFilterEditor(owner);
         return;
@@ -178,44 +182,24 @@ try
     CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
     CheckImportedFileSources(owner);
+    CheckJournalToolbarSizing(owner);
     var statusLabel = owner.FindControl<TextBlock>("CaptureState")!;
     var address = owner.FindControl<Button>("Listener")!.GetVisualDescendants().OfType<TextBlock>().Single();
     var indicator = owner.FindControl<Avalonia.Controls.Shapes.Ellipse>("CaptureLight")!;
     double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value.Y;
-    var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
-    var toolbarActions = toolbar.GetVisualDescendants().OfType<Control>()
-        .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel")).ToArray();
-    Check(toolbar.Bounds.Height == 51 && toolbarActions.Length > 6 && toolbarActions.All(c =>
-        c.Bounds.Height > 0 && c.Bounds.Height <= 34 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
-        "the full-width journal toolbar centers the search field and actions");
     var hostField = owner.FindControl<TextBox>("HostSearch")!;
-    var urlField = owner.FindControl<TextBox>("UrlSearch")!;
     var header = (Grid)owner.FindControl<TextBlock>("HostHeading")!.Parent!;
     var sources = owner.FindControl<ScrollViewer>("SourcesScroll")!;
     double Top(Control control) => control.TranslatePoint(default, owner)!.Value.Y;
-    Check(hostField.Bounds.Height == 29 && urlField.Bounds.Height == 34 &&
-        Math.Abs(CenterY(urlField) - CenterY(toolbar)) <= 1 &&
+    Check(hostField.Bounds.Height == 29 &&
         Top(hostField) - (Top(header) + header.Bounds.Height) == 3 &&
         Top(sources) - (Top(hostField) + hostField.Bounds.Height) == 3,
-        "host and URL search fields keep their heights and vertical spacing");
-    using (var frame = owner.CaptureRenderedFrame()!)
-    using (var encoded = new MemoryStream())
-    {
-        frame.Save(encoded);
-        encoded.Position = 0;
-        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
-        var origin = urlField.TranslatePoint(default, owner)!.Value;
-        int x = (int)(origin.X + urlField.Bounds.Width / 2);
-        int first = (int)origin.Y, after = first + (int)urlField.Bounds.Height;
-        var surface = ((Avalonia.Media.ISolidColorBrush)Application.Current!.Resources["Surface"]!).Color;
-        var background = new SkiaSharp.SKColor(surface.R, surface.G, surface.B, surface.A);
-        Check(Enumerable.Range(0, 8).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
-            bitmap.GetPixel(x, after + i) == background),
-            "URL search has eight or more painted background pixels on both sides");
-    }
+        "host search keeps its height and vertical spacing");
     Check(statusLabel.FontFamily.Equals(address.FontFamily) && statusLabel.FontSize == address.FontSize
         && Math.Abs(CenterY(address) - CenterY(statusLabel)) <= 1 && Math.Abs(CenterY(indicator) - CenterY(statusLabel)) <= 1,
         "capture indicator, status and proxy address align on the same line");
+    CheckInspectorProportions(owner);
+    CheckTransformControls(owner);
     CheckRawInspectors(owner);
     CheckJournalInspector(owner);
     CheckInspectorTabs(owner);
@@ -339,6 +323,37 @@ static void CheckCaptureIcons(MainWindow owner)
         stopping.GetAwaiter().GetResult();
         Call(owner, "UpdateCaptureStatus");
     }
+}
+
+static void CheckJournalToolbarSizing(MainWindow owner)
+{
+    owner.UpdateLayout();
+    var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var actions = toolbar.GetVisualDescendants().OfType<Control>()
+        .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel"));
+    double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value.Y;
+    Check(toolbar.Bounds.Height == 44 && actions.All(c =>
+        c.Bounds.Height is > 0 and <= 28 && Math.Abs(CenterY(c) - CenterY(toolbar)) <= 1),
+        "the compact toolbar centers search and actions within a 28-pixel content row");
+    Check(search.Bounds.Height == 28 && owner.FindControl<Button>("FilterButton")!.Bounds.Height == 28 &&
+        owner.FindControl<Button>("CaptureButton")!.FindAncestorOfType<Border>()!.Bounds.Height == 28 &&
+        owner.FindControl<Button>("ClearJournalButton")!.FindAncestorOfType<Border>()!.Bounds.Height == 28,
+        "search, filter button, and both framed button groups are 28 pixels high");
+
+    using var frame = owner.CaptureRenderedFrame()!;
+    using var encoded = new MemoryStream();
+    frame.Save(encoded);
+    encoded.Position = 0;
+    using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+    var origin = search.TranslatePoint(default, owner)!.Value;
+    int x = (int)(origin.X + search.Bounds.Width / 2);
+    int first = (int)origin.Y, after = first + (int)search.Bounds.Height;
+    var surface = ((ISolidColorBrush)Application.Current!.Resources["JournalToolbarSurface"]!).Color;
+    var background = new SkiaSharp.SKColor(surface.R, surface.G, surface.B, surface.A);
+    Check(Enumerable.Range(0, 8).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
+        bitmap.GetPixel(x, after + i) == background),
+        "URL search keeps eight painted background pixels above and below");
 }
 
 static void CheckJournalFilterEditor(MainWindow owner)
@@ -1128,6 +1143,60 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     Check(nativeLayout.Header != layoutLabel && Equals(nativeLayout.Header, layout.Header),
         "macOS native menu updates the inspector position label after changing the layout");
     nativeLayout.Command.Execute(null);
+
+    var sidebar = owner.FindControl<Grid>("HostSidebar")!;
+    var splitter = owner.FindControl<GridSplitter>("SidebarSplitter")!;
+    var toggle = owner.FindControl<Button>("HostToggle")!;
+    var glyph = owner.FindControl<IconGlyph>("HostToggleIcon")!;
+    var capture = owner.FindControl<Button>("CaptureButton")!;
+    var workspace = owner.FindControl<Grid>("JournalWorkspace")!;
+    var hostPanel = Find(view, "Панель хостов");
+    owner.UpdateLayout();
+    Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value;
+    Check(toggle.Bounds.Size == new Size(28, 28) && glyph.Bounds.Size == toggle.Bounds.Size &&
+        toggle.Bounds.Height == capture.Bounds.Height + 2 &&
+        Center(toggle).X < Center(capture).X && Center(toggle).Y == Center(capture).Y,
+        "the host icon fills its button and aligns with the capture group");
+    SkiaSharp.SKColor[] ReadHostIconRow()
+    {
+        using var rendered = owner.CaptureRenderedFrame()!;
+        using var buffer = new MemoryStream();
+        rendered.Save(buffer);
+        buffer.Position = 0;
+        using var pixels = SkiaSharp.SKBitmap.Decode(buffer);
+        var start = toggle.TranslatePoint(new Point(-1, 14), owner)!.Value;
+        return Enumerable.Range(0, 30).Select(x => pixels.GetPixel((int)start.X + x, (int)start.Y)).ToArray();
+    }
+    owner.MouseMove(default);
+    foreach (string theme in new[] { "Signal", "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        Check(glyph.Foreground is ISolidColorBrush brush && brush.Color == ((ISolidColorBrush)app.Resources["Muted"]!).Color,
+            $"the host icon uses the muted foreground in {theme}");
+        var openIcon = ReadHostIconRow();
+        hostPanel.Command!.Execute(null);
+        var closedIcon = ReadHostIconRow();
+        hostPanel.Command.Execute(null);
+        var background = openIcon[0];
+        Check(openIcon[1] == background && openIcon[^2] == background &&
+            closedIcon[1] == background && closedIcon[^2] == background &&
+            openIcon[4] != background && openIcon[^5] != background && !openIcon.SequenceEqual(closedIcon),
+            $"the host icon changes arrow direction without adding a button border in {theme}");
+    }
+    app.ApplyTheme(themeKey);
+    double sidebarWidth = sidebar.Bounds.Width;
+    hostPanel.Command!.Execute(null);
+    owner.UpdateLayout();
+    Check(!hostPanel.IsChecked && !sidebar.IsEffectivelyVisible && !splitter.IsEffectivelyVisible &&
+        workspace.ColumnDefinitions[0].ActualWidth == 0 && workspace.ColumnDefinitions[1].ActualWidth == 0 &&
+        toggle.Content is IconGlyph { Kind: "SidebarClosed" }, "hiding the host panel frees both columns and updates its toolbar icon");
+    Check(toggle.Focus(NavigationMethod.Tab), "the host toggle accepts keyboard focus");
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => sidebar.IsEffectivelyVisible && sidebar.Bounds.Width == sidebarWidth);
+    Check(hostPanel.IsChecked && splitter.IsEffectivelyVisible && toggle.Content is IconGlyph { Kind: "SidebarOpen" },
+        "the toolbar button restores the host panel width and synchronizes the View menu");
 
     var mcp = Find(settings, "Доступ MCP…");
     var mcpSource = owner.FindControl<MenuItem>("McpAccessMenu")!;
@@ -2156,6 +2225,135 @@ static void CheckJournalWebSocketIndicator(MainWindow owner)
         session.Remove(samples.Select(row => row.Id));
         Call(owner, "RefreshJournal");
     }
+}
+
+static void CheckInspectorProportions(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    const string url = "https://layout.test/inspect";
+    session.Import([new(new Packet { Url = url }, new Packet { Status = 200 }, DateTimeOffset.Now, 0)]);
+    Call(owner, "RefreshJournal");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var row = journal.ItemsSource.Cast<Exchange>().Single(entry => entry.Request.Url == url);
+    var inspector = owner.FindControl<Grid>("Inspector")!;
+    var request = owner.FindControl<PacketInspector>("RequestInspector")!;
+    var outer = owner.FindControl<GridSplitter>("InspectorSplitter")!;
+    var inner = owner.FindControl<GridSplitter>("PacketSplitter")!;
+    var layout = owner.FindControl<MenuItem>("LayoutMenu")!;
+    void ToggleLayout() => layout.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    void Resize(GridSplitter splitter, Key key, PhysicalKey physical)
+    {
+        splitter.Focus();
+        owner.KeyPress(key, RawInputModifiers.None, physical, null);
+        owner.KeyRelease(key, RawInputModifiers.None, physical, null);
+        owner.UpdateLayout();
+    }
+
+    bool startedOnRight = outer.ResizeDirection == GridResizeDirection.Columns;
+    if (!startedOnRight) ToggleLayout();
+    journal.SelectedItem = row;
+    owner.UpdateLayout();
+    var initialDetails = inspector.Bounds.Size;
+    var initialRequest = request.Bounds.Size;
+    Resize(outer, Key.Left, PhysicalKey.ArrowLeft);
+    Resize(inner, Key.Up, PhysicalKey.ArrowUp);
+    var rightDetails = inspector.Bounds.Size;
+    var rightRequest = request.Bounds.Size;
+    Check(rightDetails.Width > initialDetails.Width && rightRequest.Height < initialRequest.Height,
+        "keyboard resizes both inspection splitters");
+
+    var journalRegion = owner.FindControl<Grid>("JournalRegion")!;
+    var workspace = owner.FindControl<Grid>("Workspace")!;
+    Call(owner, "ClearJournalSelection", null, new RoutedEventArgs());
+    owner.UpdateLayout();
+    Check(!inspector.IsVisible && journalRegion.Bounds.Size == workspace.Bounds.Size,
+        "the journal fills the workspace while details are closed");
+    journal.SelectedItem = row;
+    owner.UpdateLayout();
+    Check(inspector.Bounds.Size == rightDetails && request.Bounds.Size == rightRequest,
+        "reopening details restores the journal and request/response proportions");
+
+    ToggleLayout();
+    owner.UpdateLayout();
+    Resize(outer, Key.Up, PhysicalKey.ArrowUp);
+    Resize(inner, Key.Left, PhysicalKey.ArrowLeft);
+    var bottomDetails = inspector.Bounds.Size;
+    var bottomRequest = request.Bounds.Size;
+    ToggleLayout();
+    owner.UpdateLayout();
+    Check(inspector.Bounds.Size == rightDetails && request.Bounds.Size == rightRequest,
+        "switching back restores the proportions for right-side details");
+    ToggleLayout();
+    owner.UpdateLayout();
+    Check(inspector.Bounds.Size == bottomDetails && request.Bounds.Size == bottomRequest,
+        "switching back restores the proportions for bottom details");
+    Resize(outer, Key.Down, PhysicalKey.ArrowDown);
+    Resize(inner, Key.Right, PhysicalKey.ArrowRight);
+    ToggleLayout();
+    Resize(outer, Key.Right, PhysicalKey.ArrowRight);
+    Resize(inner, Key.Down, PhysicalKey.ArrowDown);
+    if (!startedOnRight) ToggleLayout();
+    session.Remove([row.Id]);
+    Call(owner, "RefreshJournal");
+}
+
+static void CheckTransformControls(MainWindow owner)
+{
+    _ = JsonToolTransform.Show(owner, "{\"data\":[{\"value\":\"" + new string('x', 350) + "\"}]}", allowApply: false);
+    var dialog = owner.OwnedWindows.Single(w => w.Title == "Преобразование JSON · TraceDesk");
+    var wrap = dialog.GetVisualDescendants().OfType<ToggleButton>()
+        .Single(button => AutomationProperties.GetName(button) == "Перенос строк");
+    var result = dialog.GetVisualDescendants().OfType<ToolTextEditor>().Single();
+    var expression = dialog.GetVisualDescendants().OfType<TextBox>()
+        .Single(box => AutomationProperties.GetName(box) == "Выражение JMESPath");
+    Check(wrap.Content is IconGlyph { Kind: "Wrap" } && wrap.IsChecked == true && result.WordWrap,
+        "the transform dialog opens with its wrap icon active");
+    expression.Focus();
+    dialog.KeyPress(Key.Z, RawInputModifiers.Alt, PhysicalKey.Z, "z");
+    dialog.KeyRelease(Key.Z, RawInputModifiers.Alt, PhysicalKey.Z, "z");
+    Check(wrap.IsChecked == false && !result.WordWrap, "Alt+Z disables result wrapping even with focus in the expression");
+    wrap.Focus();
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Check(wrap.IsChecked == true && result.WordWrap, "activating the wrap icon enables result wrapping again");
+    var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
+    var fold = buttons.Single(b => AutomationProperties.GetName(b) == "Свернуть всё");
+    var unfold = buttons.Single(b => AutomationProperties.GetName(b) == "Развернуть всё");
+    dialog.UpdateLayout();
+    Check(fold.Content is IconGlyph { Kind: "FoldAll", Bounds.Width: 20, Bounds.Height: 20 } &&
+        unfold.Content is IconGlyph { Kind: "UnfoldAll", Bounds.Width: 20, Bounds.Height: 20 } &&
+        fold.Bounds.Size == new Size(32, 32) && unfold.Bounds.Size == fold.Bounds.Size,
+        "the collapse and expand icons fill matching 32-pixel buttons with 20-pixel glyphs");
+    var folding = Field<AvaloniaEdit.Folding.FoldingManager>(result, "folding");
+    Wait(() => folding.AllFoldings.Any());
+    fold.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(folding.AllFoldings.All(section => section.IsFolded), "the collapse button folds the result");
+    unfold.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(folding.AllFoldings.All(section => !section.IsFolded), "the expand button unfolds the result");
+    var app = (App)Application.Current!;
+    string themeBefore = app.CurrentThemeKey;
+    SkiaSharp.SKColor WrapFill()
+    {
+        dialog.UpdateLayout();
+        using var rendered = dialog.CaptureRenderedFrame()!;
+        using var stream = new MemoryStream();
+        rendered.Save(stream);
+        stream.Position = 0;
+        using var pixels = SkiaSharp.SKBitmap.Decode(stream);
+        var point = wrap.TranslatePoint(new Point(4, wrap.Bounds.Height / 2), dialog)!.Value;
+        return pixels.GetPixel((int)point.X, (int)point.Y);
+    }
+    expression.Focus();
+    foreach (string theme in new[] { "Paper", "Midnight" })
+    {
+        app.ApplyTheme(theme);
+        wrap.IsChecked = true;
+        var selectedFill = WrapFill();
+        wrap.IsChecked = false;
+        Check(WrapFill() != selectedFill, $"the rendered wrap button indicates its checked state in {theme}");
+    }
+    app.ApplyTheme(themeBefore);
+    dialog.Close();
 }
 
 static void CheckJournalInspector(MainWindow owner)

@@ -41,6 +41,7 @@
           </MenuItem>
           <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
+          <MenuItem x:Name="HostPanelMenu" Header="Панель хостов" ToggleType="CheckBox" IsChecked="True" Click="ToggleSidebar" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
           <MenuItem x:Name="HostCountsMenu" Header="Счётчики хостов" ToggleType="CheckBox" Click="ToggleHostCounts" />
         </MenuItem>
@@ -119,6 +120,11 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <Button x:Name="HostToggle" Classes="tool command hostPanel" Click="ToggleSidebar" Margin="0,0,3,0"
+                  ToolTip.Tip="Скрыть панель хостов" AutomationProperties.Name="Скрыть панель хостов">
+            <local:IconGlyph x:Name="HostToggleIcon" Kind="SidebarOpen" Width="28" Height="28"
+                             StrokeThickness="1.3" Foreground="{DynamicResource Muted}" />
+          </Button>
           <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
                   BorderThickness="1" CornerRadius="9">
             <StackPanel Orientation="Horizontal">
@@ -216,13 +222,9 @@
     </Border>
     <Grid Grid.Row="3" x:Name="JournalWorkspace" ColumnDefinitions="262,4,*">
       <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Side}">
-        <Grid Margin="10,8,7,0" ColumnDefinitions="*,Auto">
+        <Grid Margin="10,8,7,0" MinHeight="22">
           <TextBlock x:Name="HostHeading" Text="Хосты" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
                      Foreground="{DynamicResource SideInk}" />
-          <Button Grid.Column="1" x:Name="HostToggle" Classes="sourceAction" Click="ToggleSidebar"
-                  ToolTip.Tip="Свернуть панель хостов" AutomationProperties.Name="Свернуть панель хостов">
-            <local:IconGlyph x:Name="HostToggleIcon" Kind="Collapse" Foreground="{DynamicResource SideInk}" />
-          </Button>
         </Grid>
         <Grid Grid.Row="1" x:Name="HostSearchRegion" Classes="journalSearchBox" Margin="8,3,7,3">
           <TextBox x:Name="HostSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Найти хост" Padding="27,0,5,0"
@@ -270,7 +272,7 @@
             </WrapPanel>
           </Grid>
         </Border>
-        <Grid Grid.Row="1" x:Name="Workspace">
+        <Grid Grid.Row="1" x:Name="Workspace" RowDefinitions="55*,4,45*" ColumnDefinitions="52*,4,48*">
           <Grid x:Name="JournalRegion">
             <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
                       Margin="5,0"
@@ -454,7 +456,7 @@
                 </Button>
               </Grid>
             </Border>
-            <Grid Grid.Row="1" x:Name="PacketRegion">
+            <Grid Grid.Row="1" x:Name="PacketRegion" RowDefinitions="*,4,*" ColumnDefinitions="*,4,*">
               <local:PacketInspector x:Name="RequestInspector" />
               <GridSplitter x:Name="PacketSplitter" Background="{DynamicResource Line}"
                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />

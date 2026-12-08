@@ -121,6 +121,7 @@ public sealed partial class MainWindow
     }
 
     internal bool Shortcut(KeyEventArgs e, string key) => gestures.TryGetValue(key, out var gesture) && gesture.Matches(e);
+    internal KeyGesture WrapShortcut => gestures["wrap"];
 
     private void WindowShortcuts(object? sender, KeyEventArgs e)
     {
