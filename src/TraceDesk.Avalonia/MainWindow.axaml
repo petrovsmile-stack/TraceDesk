@@ -112,7 +112,8 @@
     </Border>
     <Border Grid.Row="2" x:Name="JournalToolbarBand" Background="{DynamicResource JournalToolbarSurface}"
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-      <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="6,0,14,0" ColumnSpacing="8">
+      <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="6,0,14,0" ColumnSpacing="8"
+            SizeChanged="UpdateCaptureButtonLayout">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="3*" MaxWidth="420" />

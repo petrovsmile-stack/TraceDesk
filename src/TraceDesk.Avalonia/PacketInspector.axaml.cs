@@ -299,6 +299,7 @@ public sealed partial class PacketInspector : UserControl
             return;
         }
         int extra = (QueryTab.IsVisible ? 60 : 0) + (TimingTab.IsVisible ? 75 : 0) + (SocketTab.IsVisible ? 80 : 0) + (ImageTab.IsVisible ? 105 : 0);
+        if (Tabs.SelectedItem == TreeTab) extra += 28;
         LegacyCaption.IsVisible = Tabs.SelectedItem != SocketTab && Bounds.Width >= (response ? 286 : 361) + extra;
         TransformButton.IsVisible = canTransform && Bounds.Width >= (response ? 206 : 278) + extra;
     }

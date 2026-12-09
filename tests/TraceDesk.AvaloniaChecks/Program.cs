@@ -312,22 +312,48 @@ static void CheckCaptureIcons(MainWindow owner)
     var session = Field<TraceSession>(owner, "session");
     var play = owner.FindControl<IconGlyph>("CaptureIcon")!;
     var stop = owner.FindControl<Border>("CaptureStopIcon")!;
+    var capture = owner.FindControl<Button>("CaptureButton")!;
+    var label = owner.FindControl<TextBlock>("CaptureLabel")!;
+    var chevron = owner.FindControl<IconGlyph>("CaptureModeChevron")!;
+    var options = owner.FindControl<Button>("CaptureOptionsButton")!;
     var resources = app.Resources;
-    Wait(() => play.Bounds.Width > 0 && play.IsEffectivelyVisible);
+    Wait(() => play.Bounds.Width > 0 && play.IsEffectivelyVisible && label.IsEffectivelyVisible);
     Check(play.Kind == "Play" && play.Foreground is ISolidColorBrush startBrush &&
         startBrush.Color == ((ISolidColorBrush)resources["Live"]!).Color && !stop.IsEffectivelyVisible,
         "capture start uses a green play icon");
-    session.Start(0);
+
+    double wideWidth = owner.Width;
+    double labeledWidth = capture.Bounds.Width;
     try
     {
+        owner.Width = 950;
+        Wait(() => !label.IsEffectivelyVisible && capture.Bounds.Width < labeledWidth);
+        Check(play.IsEffectivelyVisible && chevron.IsEffectivelyVisible &&
+            AutomationProperties.GetName(capture) == "Начать захват",
+            "at a narrow width, the start button shows play and the menu chevron and keeps its accessible name");
+        capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var modes = (MenuFlyout)FlyoutBase.GetAttachedFlyout(capture)!;
+        Check(modes.IsOpen && !session.Running, "the compact start button opens the capture mode menu");
+        modes.Hide();
+
+        session.Start(0);
         Call(owner, "UpdateCaptureStatus");
         Check(stop.IsEffectivelyVisible && !play.IsEffectivelyVisible && stop.Width == stop.Height &&
             stop.CornerRadius.TopLeft > 0 && stop.Background is ISolidColorBrush stopBrush &&
             stopBrush.Color == ((ISolidColorBrush)resources["Error"]!).Color,
             "capture stop uses a red rounded square");
+        Check(!label.IsEffectivelyVisible && !chevron.IsEffectivelyVisible &&
+            options.IsEffectivelyVisible == (Field<SystemProxyConnection?>(owner, "systemProxy") != null) &&
+            AutomationProperties.GetName(capture) == "Остановить захват",
+            "the compact stop button keeps its accessible name and the separate mode control when available");
+
+        owner.Width = wideWidth;
+        Wait(() => label.IsEffectivelyVisible);
+        Check(label.Text == "Остановить захват", "widening the toolbar restores the current capture label");
     }
     finally
     {
+        owner.Width = wideWidth;
         var stopping = session.StopAsync();
         Wait(() => stopping.IsCompleted);
         stopping.GetAwaiter().GetResult();
@@ -2247,16 +2273,24 @@ static void CheckPacketTreeContrast(MainWindow owner, PacketInspector inspector)
 
 static void CheckPacketTreeWrap(MainWindow owner, PacketInspector inspector)
 {
-    var toggle = inspector.FindControl<CheckBox>("TreeWrap")!;
+    var toggle = inspector.FindControl<ToggleButton>("TreeWrap")!;
+    var transform = inspector.FindControl<Button>("TransformButton")!;
     var menu = owner.FindControl<MenuItem>("WrapMenu")!;
-    var requestToggle = owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<CheckBox>("TreeWrap")!;
+    var requestToggle = owner.FindControl<PacketInspector>("RequestInspector")!.FindControl<ToggleButton>("TreeWrap")!;
     var tree = inspector.FindControl<TreeView>("BodyTree")!;
     var root = (TreeViewItem)tree.Items[0]!;
     var item = (TreeViewItem)root.Items[0]!;
     var value = (TreeViewItem)item.Items[4]!;
     var nested = (TreeViewItem)item.Items[5]!;
     var row = (TextBlock)value.Header!;
-    Wait(() => row.Bounds.Width > 0);
+    Wait(() => row.Bounds.Width > 0 && toggle.Bounds.Width > 0 && transform.Bounds.Width > 0);
+    var wrapPosition = toggle.TranslatePoint(default, inspector)!.Value;
+    var transformPosition = transform.TranslatePoint(default, inspector)!.Value;
+    Check(toggle.Content is IconGlyph { Kind: "Wrap" } && AutomationProperties.GetName(toggle) == "Перенос строк" &&
+        Equals(ToolTip.GetTip(toggle), "Перенос строк") && toggle.Bounds.Size == transform.Bounds.Size &&
+        wrapPosition.X + toggle.Bounds.Width <= transformPosition.X && wrapPosition.Y == transformPosition.Y &&
+        wrapPosition.Y < tree.TranslatePoint(default, inspector)!.Value.Y,
+        "the wrap icon sits beside JSON transform in the tab strip");
     Check(toggle.IsChecked == false && row.TextLayout.TextLines is [{ HasCollapsed: true }],
         "JSON tree starts with long values shortened to one line");
 
@@ -2264,6 +2298,10 @@ static void CheckPacketTreeWrap(MainWindow owner, PacketInspector inspector)
     owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     Wait(() => toggle.IsChecked == true && row.TextLayout.TextLines.Count > 1);
+    var presenter = toggle.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+        .Single(control => control.Name == "PART_ContentPresenter");
+    Check(Equals(presenter.Background, Application.Current!.Resources["Selection"]),
+        "the wrap icon shows the checked state in the tab strip");
     Check(row.Bounds.Height + 1 >= row.TextLayout.Height && row.TextLayout.TextLines.All(line => !line.HasCollapsed)
         && root.IsExpanded && item.IsExpanded && ((TreeViewItem)item.Items[0]!).IsSelected,
         "wrapping shows the entire JSON value and keeps the expanded and selected nodes");

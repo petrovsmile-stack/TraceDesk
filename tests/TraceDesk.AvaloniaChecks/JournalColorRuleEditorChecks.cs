@@ -101,7 +101,38 @@ internal static partial class JournalColorChecks
 
     private static void CheckColorPicker(Window editor, Action<Func<bool>> wait, string theme, string? screenshots = null)
     {
+        var name = Find<TextBox>(editor, "JournalColorRuleName");
+        var mode = Find<ComboBox>(editor, "JournalColorMode");
         var picker = Find<Button>(editor, "JournalColorRuleSwatch");
+        Rect Location(Control control)
+        {
+            var field = control.FindAncestorOfType<StackPanel>()!;
+            var topLeft = field.TranslatePoint(default, editor)!.Value;
+            var bottomRight = field.TranslatePoint(new Point(field.Bounds.Width, field.Bounds.Height), editor)!.Value;
+            return new Rect(topLeft, bottomRight);
+        }
+        wait(() => name.Bounds.Width > 0 && mode.Bounds.Width > 0 && picker.Bounds.Width > 0);
+        var (nameRect, modeRect, colorRect) = (Location(name), Location(mode), Location(picker));
+        Check(Math.Abs(nameRect.Top - modeRect.Top) <= 1 && Math.Abs(modeRect.Top - colorRect.Top) <= 1 &&
+            nameRect.Right < modeRect.Left && modeRect.Right < colorRect.Left && colorRect.Right <= editor.ClientSize.Width + 1,
+            $"name, highlight mode and palette share one row in {theme} at {editor.ClientSize.Width:0} DIP " +
+            $"({nameRect}; {modeRect}; {colorRect})");
+        if (editor.ClientSize.Width <= editor.MinWidth + 1)
+        {
+            var body = editor.GetVisualDescendants().OfType<LayoutTransformControl>().First();
+            var original = body.LayoutTransform;
+            body.LayoutTransform = new ScaleTransform(1.25, 1.25);
+            wait(() => Location(mode).Top > Location(picker).Bottom);
+            Check(Location(name).Right < Location(picker).Left && Location(mode).Right <= editor.ClientSize.Width + 1,
+                $"highlight mode gets a full row at 125 percent scale in {theme}");
+            body.LayoutTransform = original;
+            wait(() => Math.Abs(Location(mode).Top - Location(name).Top) <= 1);
+        }
+        name.Focus(NavigationMethod.Tab);
+        KeyRule(editor, Key.Tab, PhysicalKey.Tab);
+        wait(() => mode.IsFocused);
+        KeyRule(editor, Key.Tab, PhysicalKey.Tab);
+        wait(() => picker.IsFocused);
         var sample = ((DockPanel)picker.Content!).Children.OfType<Border>().Single();
         var flyout = (Flyout)picker.Flyout!;
         var grid = (UniformGrid)flyout.Content!;

@@ -4,7 +4,8 @@
              xmlns:core="using:TraceDesk.Core"
              x:Class="TraceDesk.Avalonia.PacketInspector">
   <Panel>
-    <TabControl x:Name="Tabs" Classes.socketFilterVisible="{Binding #SocketTab.IsSelected}">
+    <TabControl x:Name="Tabs" Classes.socketFilterVisible="{Binding #SocketTab.IsSelected}"
+                Classes.treeActionsVisible="{Binding #TreeTab.IsSelected}">
       <TabControl.ItemsPanel>
         <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
       </TabControl.ItemsPanel>
@@ -40,15 +41,11 @@
       </TabItem>
       <TabItem x:Name="BodyTab" Header="Тело" />
       <TabItem x:Name="TreeTab" Header="Дерево">
-        <DockPanel Background="{DynamicResource Surface}">
-          <CheckBox x:Name="TreeWrap" DockPanel.Dock="Top" HorizontalAlignment="Right" Margin="9,2"
-                    FontSize="{DynamicResource SecondaryFontSize}" Content="Перенос строк" />
-          <Panel>
-            <TreeView x:Name="BodyTree" Classes="denseTree" Classes.wrapLines="{Binding #TreeWrap.IsChecked, TargetNullValue=False}"
-                      Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
-            <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
-          </Panel>
-        </DockPanel>
+        <Panel Background="{DynamicResource Surface}">
+          <TreeView x:Name="BodyTree" Classes="denseTree" Classes.wrapLines="{Binding #TreeWrap.IsChecked, TargetNullValue=False}"
+                    Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+          <TextBlock x:Name="TreeStatus" Classes="muted" Margin="9,7" IsHitTestVisible="False" />
+        </Panel>
       </TabItem>
       <TabItem x:Name="QueryTab" Header="Поиск" IsVisible="False" />
       <TabItem x:Name="SocketTab" Header="WebSocket" IsVisible="False">
@@ -99,6 +96,10 @@
                Margin="7,6,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"
                 HorizontalAlignment="Right" VerticalAlignment="Top">
+      <ToggleButton x:Name="TreeWrap" Classes="inspectorAction" IsVisible="{Binding #TreeTab.IsSelected}"
+                    ToolTip.Tip="Перенос строк" AutomationProperties.Name="Перенос строк">
+        <local:IconGlyph Kind="Wrap" Width="14" Height="14" />
+      </ToggleButton>
       <Button x:Name="TransformButton" Classes="inspectorAction"
               ToolTip.Tip="Преобразовать JSON" AutomationProperties.Name="Преобразовать JSON"
               Click="OpenTransform" IsVisible="False">

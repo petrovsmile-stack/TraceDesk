@@ -261,14 +261,33 @@ internal sealed partial class JournalColorRulesWindow : Window
             UpdateSave();
         });
 
-        var fields = new Grid { ColumnDefinitions = new("*,74"), ColumnSpacing = 10 };
+        var fields = new Grid { ColumnDefinitions = new("*,Auto,74"), RowDefinitions = new("Auto,Auto"), ColumnSpacing = 10 };
         var nameField = Field("Название", input);
         nameError = ValidationNote("JournalColorNameError");
         nameField.Children.Add(nameError);
+        var mode = BuildModePicker(rule, schemeColor);
+        mode.MinWidth = 198;
+        var modeField = Field("Выделение", mode);
+        var colorField = Field("Цвет", color);
         Add(fields, nameField, 0);
-        Add(fields, Field("Цвет", color), 0, 1);
+        Add(fields, modeField, 0, 1);
+        Add(fields, colorField, 0, 2);
+        bool compactFields = false;
+        fields.SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Width < 380;
+            if (compact == compactFields) return;
+            compactFields = compact;
+            fields.ColumnDefinitions = new(compact ? "*,74" : "*,Auto,74");
+            fields.RowSpacing = compact ? 8 : 0;
+            mode.MinWidth = compact ? 0 : 198;
+            Grid.SetRow(modeField, compact ? 1 : 0);
+            Grid.SetColumn(modeField, compact ? 0 : 1);
+            Grid.SetColumnSpan(modeField, compact ? 2 : 1);
+            Grid.SetColumn(colorField, compact ? 1 : 2);
+            fields.Children.Move(compact ? 1 : 2, compact ? 2 : 1);
+        };
         ruleEditor.Children.Add(fields);
-        ruleEditor.Children.Add(Field("Выделение", BuildModePicker(rule, schemeColor)));
         var heading = Label("Все условия должны выполняться");
         heading.FontWeight = FontWeight.SemiBold;
         ruleEditor.Children.Add(heading);

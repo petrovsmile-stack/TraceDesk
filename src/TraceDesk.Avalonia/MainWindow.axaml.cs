@@ -316,6 +316,9 @@ public sealed partial class MainWindow : Window
     private string? NetworkProxyAddress => session.Running && session.NetworkAddress is { } address
         ? $"{address}:{session.Port}" : null;
 
+    private void UpdateCaptureButtonLayout(object? sender, SizeChangedEventArgs e) =>
+        CaptureLabel.IsVisible = e.NewSize.Width >= 980;
+
     private void UpdateCaptureStatus()
     {
         bool running = session.Running;
