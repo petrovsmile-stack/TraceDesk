@@ -371,7 +371,6 @@ public sealed partial class MainWindow
         ToolTip.SetTip(detach, "Продолжить с текущими фильтрами без привязки к сохранённому набору.");
         var presetActions = Button("⋯", null);
         AutomationProperties.SetName(presetActions, "Действия с набором");
-        ToolTip.SetTip(presetActions, "Действия с набором");
         var presets = FilterPresets(window, Read, () => draftPreset, name => draftPreset = name, Load, Changed, savePreset, presetStatus,
             source, detach, presetActions, out var presetPicker, out var clearPreset, out var refreshSavedPreset);
         refreshPreset = refreshSavedPreset;
@@ -505,7 +504,10 @@ public sealed partial class MainWindow
             clear.IsVisible = count > 1;
         }
 
-        private static Grid NewRow() => new() { ColumnDefinitions = new("25,1.05*,1.1*,2*,0,Auto"), ColumnSpacing = 8 };
+        private static Grid NewRow() => new()
+        {
+            ColumnDefinitions = new("25,1.05*,1.1*,2*,0,Auto"), ColumnSpacing = 8, Background = Brushes.Transparent
+        };
 
         private void SizeLabelColumn(Grid row) =>
             row.ColumnDefinitions[4].Width = showLabels ? new GridLength(0.9, GridUnitType.Star) : new GridLength(0);
@@ -660,21 +662,16 @@ public sealed partial class MainWindow
                 changed();
             });
             remove.Classes.Add("filterIconAction");
-            var more = new Button { Content = "⋮", Classes = { "tool", "iconOnly", "filterIconAction" } };
-            AutomationProperties.SetName(more, "Действия с условием");
-            ToolTip.SetTip(more, "Действия с условием");
-            more.Click += (_, _) =>
+            var up = Command("Переместить выше", () => Move(-1), "ArrowUp");
+            var down = Command("Переместить ниже", () => Move(1), "ArrowDown");
+            var rowMenu = new ContextMenu { Items = { Command("Дублировать условие", Duplicate, "Copy"), up, down } };
+            rowMenu.Opening += (_, _) =>
             {
                 int current = Position();
-                var up = Command("Переместить выше", () => Move(-1), "ArrowUp");
                 up.IsEnabled = current > 0;
-                var down = Command("Переместить ниже", () => Move(1), "ArrowDown");
-                down.IsEnabled = current < conditions.Count - 1;
-                new MenuFlyout { Items =
-                {
-                    Command("Дублировать", Duplicate, "Copy"), up, down
-                }}.ShowAt(more);
+                down.IsEnabled = current >= 0 && current < conditions.Count - 1;
             };
+            row.ContextMenu = rowMenu;
             row.AddHandler(KeyDownEvent, (_, key) =>
             {
                 if (key.KeyModifiers == KeyModifiers.Alt && key.Key is Key.Up or Key.Down)
@@ -683,7 +680,7 @@ public sealed partial class MainWindow
                 else return;
                 key.Handled = true;
             }, RoutingStrategies.Tunnel);
-            Control[] editors = [enabled, field, op, value, label, Row(more, remove)];
+            Control[] editors = [enabled, field, op, value, label, remove];
             foreach (var editor in new Control[] { field, op, value, label }) editor.Classes.Add("filterField");
             for (int i = 0; i < editors.Length; i++) Add(row, editors[i], 0, i);
             rows.Children.Insert(index, row);
@@ -755,8 +752,8 @@ public sealed partial class MainWindow
         var save = new MenuItem { Header = "Обновить набор…", IsVisible = false };
         saveMenu.Flyout = new MenuFlyout { Items = { create, save } };
         var restore = new MenuItem { Header = "Восстановить условия набора" };
-        var rename = new MenuItem { Header = "Переименовать…" };
-        var remove = new MenuItem { Header = "Удалить…" };
+        var rename = new MenuItem { Header = "Переименовать набор…" };
+        var remove = new MenuItem { Header = "Удалить набор…" };
         more.Flyout = new MenuFlyout { Items = { restore, rename, remove } };
         JournalFilterSet? baseline = null;
         bool settingSelection = false;
@@ -771,7 +768,8 @@ public sealed partial class MainWindow
         void RefreshDraft(JournalFilterSet draft)
         {
             baseline ??= draft;
-            var saved = draftName() is string key ? sets.GetValueOrDefault(key) : null;
+            var name = draftName();
+            var saved = name != null ? sets.GetValueOrDefault(name) : null;
             bool modified = saved != null && !SameFilterSet(draft, saved);
             saveMenu.IsEnabled = !draft.HasInvalidDuration;
             save.IsVisible = saved != null;
@@ -779,8 +777,9 @@ public sealed partial class MainWindow
             detach.IsVisible = saved != null;
             more.IsVisible = saved != null;
             restore.IsVisible = modified;
-            source.Text = saved != null ? $"На основе «{draftName()}»" : "Без набора";
+            source.Text = saved != null ? $"На основе «{name}»" : "Без набора";
             ToolTip.SetTip(source, source.Text);
+            ToolTip.SetTip(more, saved != null ? $"Действия с набором «{name}»" : null);
             SetStatus(modified ? "Есть несохранённые изменения" : null);
         }
         refreshDraft = RefreshDraft;
@@ -843,10 +842,14 @@ public sealed partial class MainWindow
         {
             string? old = draftName();
             if (rename && old == null) return;
-            var input = Input(rename ? old! : "", "Название набора");
+            string label = rename ? "Новое название набора" : "Название набора";
+            var input = Input(rename ? old! : "", label);
             input.Watermark = "Например, ошибки API";
             var error = Note();
-            var form = new StackPanel { Spacing = 6, Children = { Field("Название набора", input), error } };
+            var form = new StackPanel { Spacing = 6 };
+            if (rename) form.Children.Add(Note($"Текущее название — «{old}»"));
+            form.Children.Add(Field(label, input));
+            form.Children.Add(error);
             bool Valid()
             {
                 string key = input.Text?.Trim() ?? "";
@@ -854,7 +857,8 @@ public sealed partial class MainWindow
                 Message(error, key.Length == 0 ? "Введите название." : "Набор с таким названием уже есть.", "Error");
                 return false;
             }
-            if (!await Dialog(rename ? "Переименовать набор" : "Сохранить новый набор", form, "Сохранить", window, Valid,
+            if (!await Dialog(rename ? "Переименовать набор" : "Сохранить новый набор", form,
+                rename ? "Переименовать набор" : "Сохранить", window, Valid,
                 draft: () => input.Text?.Trim() ?? "")) return;
             string name = input.Text!.Trim();
             var updated = new Dictionary<string, JournalFilterSet>(sets, sets.Comparer);
@@ -875,7 +879,7 @@ public sealed partial class MainWindow
         rename.Click += async (_, _) => await NameSet(true);
         remove.Click += async (_, _) =>
         {
-            if (draftName() is not string key || !await Dialog("Удалить набор", Note($"Удалить сохранённый набор «{key}»?"), "Удалить", window)) return;
+            if (draftName() is not string key || !await Dialog("Удалить набор", Note($"Удалить сохранённый набор «{key}»?"), "Удалить набор", window)) return;
             var updated = new Dictionary<string, JournalFilterSet>(sets, sets.Comparer);
             updated.Remove(key);
             if (PersistSets(updated, key)) CompleteSave(null, $"Набор «{key}» удалён.");

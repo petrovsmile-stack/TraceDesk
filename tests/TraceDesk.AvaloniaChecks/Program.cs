@@ -509,6 +509,23 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(!conditionLabel.IsEffectivelyVisible && HasText(dialog, "Метки выкл"), "the eye hides the optional label column");
 
     Values(dialog).Single().Text = "/alpha";
+    var conditionRow = (Grid)Values(dialog).Single().Parent!;
+    Check(AutomationProperties.GetName(conditionRow.Children.OfType<Button>().Single(button => button is not CheckBox)) == "Удалить условие",
+        "the condition row shows only its remove button");
+    var rowMenu = conditionRow.ContextMenu!;
+    var checkboxPoint = Center(conditionRow.Children.OfType<CheckBox>().Single());
+    dialog.MouseMove(checkboxPoint);
+    dialog.MouseDown(checkboxPoint, MouseButton.Right, RawInputModifiers.None);
+    dialog.MouseUp(checkboxPoint, MouseButton.Right, RawInputModifiers.None);
+    Wait(() => rowMenu.IsOpen);
+    rowMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Дублировать условие"))
+        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    rowMenu.Close();
+    Check(Values(dialog).Length == 2 && Values(dialog)[1].Text == "/alpha",
+        "the row context menu can still duplicate a condition");
+    var duplicate = (Grid)Values(dialog)[1].Parent!;
+    duplicate.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Удалить условие")
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Press(dialog, "Добавить условие");
     Values(dialog)[1].Text = "/beta";
     var titleEditor = dialog.GetVisualDescendants().OfType<TextBox>()
@@ -634,9 +651,24 @@ static void CheckJournalFilterEditor(MainWindow owner)
         "cancelling a preset switch restores the previous selection and keeps the edited conditions");
     var managePreset = dialog.GetVisualDescendants().OfType<Button>()
         .Single(button => AutomationProperties.GetName(button) == "Действия с набором");
-    var restorePreset = ((MenuFlyout)managePreset.Flyout!).Items.OfType<MenuItem>()
-        .Single(item => Equals(item.Header, "Восстановить условия набора"));
-    restorePreset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    var presetCommands = ((MenuFlyout)managePreset.Flyout!).Items.OfType<MenuItem>();
+    void PressPresetCommand(string label) => presetCommands.Single(item => Equals(item.Header, label))
+        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Check(Equals(ToolTip.GetTip(managePreset), "Действия с набором «API»"),
+        "the preset actions tooltip identifies the selected preset");
+    PressPresetCommand("Переименовать набор…");
+    var renamePreset = dialog.OwnedWindows.Single(window => window.Title == "Переименовать набор");
+    Check(HasText(renamePreset, "Текущее название — «API»") && HasText(renamePreset, "Новое название набора"),
+        "renaming identifies the current preset separately from the new name field");
+    Press(renamePreset, "Отмена");
+    Wait(() => !renamePreset.IsVisible);
+    PressPresetCommand("Удалить набор…");
+    var deletePreset = dialog.OwnedWindows.Single(window => window.Title == "Удалить набор");
+    Check(HasText(deletePreset, "Удалить сохранённый набор «API»?"),
+        "deletion names the selected saved preset");
+    Press(deletePreset, "Отмена");
+    Wait(() => !deletePreset.IsVisible);
+    PressPresetCommand("Восстановить условия набора");
     replace = dialog.OwnedWindows.Single(window => window.Title == "Заменить текущие условия?");
     Press(replace, "Загрузить набор");
     Wait(() => !replace.IsVisible && Chip(dialog, "5xx").IsChecked == true);
