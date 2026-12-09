@@ -148,7 +148,7 @@ def add_mac_metadata(contents, version):
             "CFBundleVersion": numeric_version, "CFBundleShortVersionString": numeric_version,
             "NSHighResolutionCapable": True,
         }, file)
-    ico = (ROOT / "src/TraceDesk.Desktop/TraceDesk.ico").read_bytes()
+    ico = (ROOT / "src" / PROJECT / "Assets" / "TraceDesk.ico").read_bytes()
     for entry in range(struct.unpack_from("<H", ico, 4)[0]):
         width, height, _, _, _, _, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + 16 * entry)
         png = ico[offset:offset + size]

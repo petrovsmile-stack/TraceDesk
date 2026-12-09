@@ -24,16 +24,6 @@ internal static class JournalMcp
     private static string ProfileKey(string profile) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile)).AsSpan(0, 16));
 
-    private static string DesktopPipeName
-    {
-        get
-        {
-            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-            using var identity = WindowsIdentity.GetCurrent();
-            return "TraceDesk-mcp-" + identity.User!.Value;
-        }
-    }
-
     internal static async Task ServeAvalonia(string profileDirectory,
         Func<McpRequest, CancellationToken, Task<McpReply>> dispatch, CancellationToken stop)
     {
@@ -52,11 +42,8 @@ internal static class JournalMcp
                 (File.GetUnixFileMode(socketDirectory) & ~ownerOnly) != 0)
                 throw new IOException("Каталог сокета MCP должен быть доступен только текущему пользователю.");
         }
-        await Serve(dispatch, stop, pipe);
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Worker(dispatch, pipe, stop)));
     }
-
-    internal static Task Serve(Func<McpRequest, CancellationToken, Task<McpReply>> dispatch, CancellationToken stop, string? pipeName = null)
-        => Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Worker(dispatch, pipeName ?? DesktopPipeName, stop)));
 
     private static async Task Worker(Func<McpRequest, CancellationToken, Task<McpReply>> dispatch, string pipeName, CancellationToken stop)
     {
@@ -81,9 +68,9 @@ internal static class JournalMcp
         }
     }
 
-    internal static async Task<McpReply> Call(McpRequest request, CancellationToken token, string? pipeName = null)
+    internal static async Task<McpReply> Call(McpRequest request, CancellationToken token, string pipeName)
     {
-        using var pipe = new NamedPipeClientStream(".", pipeName ?? DesktopPipeName, PipeDirection.InOut,
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(9));
@@ -118,7 +105,7 @@ internal static class JournalMcp
         return JsonSerializer.Deserialize<T>(body, McpReply.Json) ?? throw new JsonException();
     }
 
-    internal static async Task RunStdio(string? pipeName = null)
+    internal static async Task RunStdio(string pipeName)
     {
         using var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8);
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };

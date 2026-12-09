@@ -9,7 +9,7 @@ description: Дизайн-ревью настольного интерфейса
 
 ## Как воспроизвести
 
-- Сопоставь изображение с конкретным экраном, темой, размером окна и масштабом. Уточни по коду, какое из приложений открыто: `src/TraceDesk.Avalonia` и `src/TraceDesk.Desktop` используют разные UI-стеки. Для журнала начни с `MainWindow.axaml` и `JournalChromeStyles.axaml`, для панелей запроса и ответа — с `PacketInspector.axaml` и `PacketInspectorStyles.axaml`. Некоторые диалоги строятся в C#, например `MainWindow.FilterEditor.cs`.
+- Сопоставь изображение с конкретным экраном, темой, размером окна и масштабом. Исходники интерфейса находятся в `src/TraceDesk.Avalonia`. Для журнала начни с `MainWindow.axaml` и `JournalChromeStyles.axaml`, для панелей запроса и ответа — с `PacketInspector.axaml` и `PacketInspectorStyles.axaml`. Некоторые диалоги строятся в C#, например `MainWindow.FilterEditor.cs`.
 - Для проверки интерактивного сценария запусти `dotnet run --project src/TraceDesk.Avalonia`. Для воспроизводимой проверки используй `dotnet run --project tests/TraceDesk.AvaloniaChecks -c Release`. Найди ближайший сценарий в `tests/TraceDesk.AvaloniaChecks/Program.cs`; там есть примеры смены темы при открытом окне и получения кадра через `CaptureRenderedFrame()`. Для отчёта выбирай тестовые данные с длинными URL и правдоподобными ответами.
 
 ## На что смотреть

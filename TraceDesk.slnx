@@ -2,8 +2,6 @@
   <Project Path="src/TraceDesk.Core/TraceDesk.Core.csproj" />
   <Project Path="src/TraceDesk.Avalonia/TraceDesk.Avalonia.csproj" />
   <Project Path="src/TraceDesk.Updater/TraceDesk.Updater.csproj" />
-  <Project Path="src/TraceDesk.Desktop/TraceDesk.Desktop.csproj" />
   <Project Path="tests/TraceDesk.Fixture/TraceDesk.Fixture.csproj" />
   <Project Path="tests/TraceDesk.AvaloniaChecks/TraceDesk.AvaloniaChecks.csproj" />
-  <Project Path="tests/TraceDesk.DesktopChecks/TraceDesk.DesktopChecks.csproj" />
 </Solution>

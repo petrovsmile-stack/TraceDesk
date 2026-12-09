@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <Version>0.1.0-alpha.5</Version>
-    <ApplicationIcon>../TraceDesk.Desktop/TraceDesk.ico</ApplicationIcon>
+    <ApplicationIcon>Assets/TraceDesk.ico</ApplicationIcon>
     <AvaloniaVersion>11.3.13</AvaloniaVersion>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
@@ -18,7 +18,6 @@
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <PackageReference Include="YamlDotNet" Version="18.1.1" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="TraceDesk.WindowIcon" />
-    <EmbeddedResource Include="../TraceDesk.Desktop/Themes/*.xaml" LogicalName="TraceDesk.Palette.%(Filename)" />
-    <EmbeddedResource Include="SignalPalette.xaml" LogicalName="TraceDesk.Palette.Signal" />
+    <EmbeddedResource Include="Palettes/*.xaml" LogicalName="TraceDesk.Palette.%(Filename)" />
   </ItemGroup>
 </Project>
