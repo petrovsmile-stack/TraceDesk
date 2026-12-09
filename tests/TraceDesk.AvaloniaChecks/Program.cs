@@ -2640,16 +2640,26 @@ static void CheckJournalInspector(MainWindow owner)
     var inspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var tabs = inspector.FindControl<TabControl>("Tabs")!;
     Check(!tabs.Items.OfType<TabItem>().Any(item => Equals(item.Header, "Поиск")), "journal response omits query tab");
-    CheckInspectorFind(owner, owner.FindControl<PacketInspector>("RequestInspector")!, "Host");
+    var requestInspector = owner.FindControl<PacketInspector>("RequestInspector")!;
+    CheckInspectorFind(owner, requestInspector, "Host");
     CheckInspectorFind(owner, inspector, "Set-Cookie");
+    requestInspector.FindControl<TabControl>("Tabs")!.SelectedItem = requestInspector.FindControl<TabItem>("HeadersTab");
     tabs.SelectedItem = inspector.FindControl<TabItem>("HeadersTab");
+    var requestRows = requestInspector.FindControl<ItemsControl>("HeaderRows")!;
     var rows = inspector.FindControl<ItemsControl>("HeaderRows")!;
-    Wait(() => rows.GetVisualDescendants().OfType<HeaderValue>().Count() == 2);
+    Wait(() => requestRows.GetVisualDescendants().OfType<HeaderValue>().Count() == 1 &&
+        rows.GetVisualDescendants().OfType<HeaderValue>().Count() == 2);
+    var requestValue = requestRows.GetVisualDescendants().OfType<HeaderValue>().Single();
     var values = rows.GetVisualDescendants().OfType<HeaderValue>().ToArray();
+    Check(values.Prepend(requestValue).All(value => value.FindAncestorOfType<Border>()!.Bounds.Height == 22),
+        "request and response header rows are 22 pixels high while collapsed");
     Check(values.Select(h => h.Text).SequenceEqual([longValue, "b=2"]),
         "journal displays repeated headers in wire order");
     values[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
-    Check(values[0].TextWrapping == Avalonia.Media.TextWrapping.Wrap, "long header value expands in place");
+    owner.UpdateLayout();
+    Check(values[0].TextWrapping == Avalonia.Media.TextWrapping.Wrap &&
+        values[0].FindAncestorOfType<Border>()!.Bounds.Height > 22 && values[1].FindAncestorOfType<Border>()!.Bounds.Height == 22,
+        "long header value expands in place without resizing other rows");
     Check(owner.FindControl<UrlPreview>("ExchangeUrl")!.Text == url, "inspector keeps complete selectable URL");
     tabs.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
     var transform = inspector.FindControl<Button>("TransformButton")!;
