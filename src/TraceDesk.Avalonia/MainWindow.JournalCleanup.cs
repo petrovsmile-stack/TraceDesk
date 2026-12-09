@@ -84,7 +84,8 @@ public sealed partial class MainWindow
             }
 
             var dialog = new JournalCleanupWindow(session, anchor,
-                restrictions.Length > 0 || viewedReproductionStep != null ? CreateFilter() : null, scope, restrictions);
+                restrictions.Length > 0 || viewedReproductionStep != null ? CreateFilter(throwOnExpired: true) : null,
+                scope, restrictions, allowOutsideFilter: viewedReproductionStep == null);
             if (anchor != null) Journal.ScrollIntoView(anchor, null);
             if (Bounds.Width > 670)
             {

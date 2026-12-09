@@ -124,20 +124,12 @@ public sealed partial class MainWindow
         var labels = new ToggleButton { Content = Row(labelsIcon, labelsText), Classes = { "filterLabels" } };
         AutomationProperties.SetName(labels, "Метки условий");
         ToolTip.SetTip(labels, "Показывать поля для меток условий в журнале");
-        var expression = Note();
-        expression.Classes.Add("filterExpression");
-        expression.MaxLines = 3;
-        expression.TextTrimming = TextTrimming.CharacterEllipsis;
         var result = Note();
         result.Classes.Add("filterResult");
         result.MaxWidth = 205;
         result.VerticalAlignment = VerticalAlignment.Center;
         result.TextWrapping = TextWrapping.Wrap;
-        var resultHint = Note();
-        var meter = new ProgressBar { Height = 5, Minimum = 0, Maximum = 1 };
-        var check = new Button { Content = "Пересчитать", Classes = { "tool" } };
         var apply = new Button { Classes = { "tool", "primary" }, Content = "Применить к журналу", IsDefault = true };
-        ToolTip.SetTip(check, "Посчитать совпадения с учётом поиска по URL и выбора хостов и приложений.");
         CancellationTokenSource? counting = null;
         bool loading = false;
         bool closed = false;
@@ -178,35 +170,27 @@ public sealed partial class MainWindow
             if (loading || closed) return;
             var draft = Read();
             apply.IsEnabled = !draft.HasInvalidDuration;
-            string description = DescribeFilter(draft);
-            expression.Text = description.Length == 0 ? "Любой метод, протокол, статус и тип ресурса." : description;
-            ToolTip.SetTip(expression, expression.Text);
             refreshPreset?.Invoke();
-            _ = Preview(deferred: true);
+            _ = UpdateResult(draft);
         }
-        async Task Preview(bool deferred = false)
+        async Task UpdateResult(JournalFilterSet draft)
         {
-            if (closed) return;
             counting?.Cancel();
-            var draft = Read();
             result.Classes.Remove("noMatches");
             result.Classes.Remove("error");
-            resultHint.IsVisible = false;
+            ToolTip.SetTip(result, null);
             if (draft.HasInvalidDuration)
             {
                 result.Classes.Add("error");
                 result.Text = "Введите целое число миллисекунд ≥ 0";
-                meter.IsIndeterminate = false;
-                meter.Value = 0;
                 return;
             }
             using var work = new CancellationTokenSource();
             counting = work;
             result.Text = "Подсчёт…";
-            meter.IsIndeterminate = true;
             try
             {
-                if (deferred) await Task.Delay(180, work.Token);
+                await Task.Delay(180, work.Token);
                 var matches = CreateFilter(draft);
                 var snapshot = entries.Values.ToArray();
                 int count = await Task.Run(() => snapshot.Count(row =>
@@ -217,11 +201,6 @@ public sealed partial class MainWindow
                 if (work.IsCancellationRequested) return;
                 result.Text = $"Будет показано {count:N0} из {snapshot.Length:N0}";
                 result.Classes.Set("noMatches", count == 0 && snapshot.Length != 0);
-                meter.IsIndeterminate = false;
-                meter.Maximum = Math.Max(1, snapshot.Length);
-                meter.Value = count;
-                resultHint.IsVisible = count == 0;
-                resultHint.Text = snapshot.Length == 0 ? "В журнале пока нет записей." : "Нет совпадений. Ослабьте условия или проверьте значения.";
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
             catch (Exception ex)
@@ -229,14 +208,10 @@ public sealed partial class MainWindow
                 if (work.IsCancellationRequested) return;
                 result.Classes.Add("error");
                 result.Text = "Не удалось подсчитать";
-                meter.IsIndeterminate = false;
-                meter.Value = 0;
-                resultHint.Text = ex.Message;
-                resultHint.IsVisible = true;
+                ToolTip.SetTip(result, ex.Message);
             }
             finally { if (counting == work) counting = null; }
         }
-        check.Click += async (_, _) => await Preview();
         window.Closed += (_, _) => { closed = true; counting?.Cancel(); };
 
         void SyncGroupJoin()
@@ -355,13 +330,11 @@ public sealed partial class MainWindow
         var conditionsHeading = FilterSectionHeader("Условия фильтрации", "Filter", labels);
         conditionsHeading.Classes.Add("filterConditionsHeader");
         var conditions = new StackPanel { Spacing = 10, Children = { conditionsHeading, groupSwitch, groups, groupActions } };
-        var preview = new StackPanel { Spacing = 7, Children = { Footer(expression, check), meter, resultHint } };
         var body = new StackPanel { Spacing = 12, Margin = new Thickness(18, 14), Children =
         {
             FilterSection("Быстрые фильтры", "Play", basic, resetQuick),
             conditions,
-            presets,
-            FilterSection("Предпросмотр результата", "Eye", preview)
+            presets
         }};
         void Apply()
         {

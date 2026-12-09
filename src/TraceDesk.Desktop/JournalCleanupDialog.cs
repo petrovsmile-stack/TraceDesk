@@ -26,11 +26,13 @@ internal static class JournalCleanupDialog
         var all = Option("Все записи", "CleanupMode");
         var before = Option("Записи старше даты и времени", "CleanupMode");
         var beforeAnchor = Option("Записи старше выделенной", "CleanupMode");
+        var outsideFilter = Option("Записи вне текущих фильтров", "CleanupMode");
         var current = Option("По текущим фильтрам", "CleanupScope");
         var whole = Option("Весь журнал", "CleanupScope");
         beforeAnchor.IsEnabled = anchor != null;
         (anchor == null ? before : beforeAnchor).IsChecked = true;
         current.Visibility = matches == null ? Visibility.Collapsed : Visibility.Visible;
+        outsideFilter.Visibility = current.Visibility;
         current.IsChecked = matches != null;
         whole.IsChecked = matches == null;
 
@@ -43,21 +45,34 @@ internal static class JournalCleanupDialog
         Ui.Field(dateFields, "Время (ЧЧ:ММ:СС)", time);
         var anchorInfo = Ui.HelpText(anchor == null ? "" :
             $"№{anchor.Id} · {anchor.Request.Method} {anchor.Path}\n{anchor.Started.ToLocalTime():dd.MM.yyyy HH:mm:ss.fff}");
-        var scopeInfo = Ui.HelpText(restrictions);
-        scopeInfo.MaxHeight = 48;
-        scopeInfo.TextTrimming = TextTrimming.CharacterEllipsis;
-        scopeInfo.ToolTip = restrictions;
+        TextBlock RestrictionInfo()
+        {
+            var detail = Ui.HelpText(restrictions);
+            detail.MaxHeight = 48;
+            detail.TextTrimming = TextTrimming.CharacterEllipsis;
+            detail.ToolTip = restrictions;
+            return detail;
+        }
+        var scopeInfo = RestrictionInfo();
+        var outsideFilterInfo = RestrictionInfo();
+        outsideFilterInfo.Visibility = Visibility.Collapsed;
+        var scopeOptions = new StackPanel();
         var form = new StackPanel();
         Ui.Field(form, "Что удалить", all);
+        form.Children.Add(outsideFilter);
+        form.Children.Add(outsideFilterInfo);
         form.Children.Add(before);
         form.Children.Add(beforeAnchor);
         if (anchor == null) form.Children.Add(Ui.HelpText("Выделите одну запись в журнале."));
         form.Children.Add(dateFields);
         form.Children.Add(anchorInfo);
-        Ui.Field(form, "Область", current);
-        form.Children.Add(scopeInfo);
-        form.Children.Add(whole);
+        Ui.Field(scopeOptions, "Область", current);
+        scopeOptions.Children.Add(scopeInfo);
+        scopeOptions.Children.Add(whole);
+        form.Children.Add(scopeOptions);
         var summary = Ui.HelpText("");
+        var wholeJournalWarning = Ui.HelpText("Ни одна запись не подходит под фильтры. Будут удалены все записи журнала на момент подсчёта.");
+        wholeJournalWarning.Visibility = Visibility.Collapsed;
         var pinned = Ui.HelpText("");
         var error = Ui.HelpText("");
 
@@ -71,17 +86,21 @@ internal static class JournalCleanupDialog
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Children = { cancel, delete } };
         Ui.Dock(layout, buttons, Dock.Bottom);
-        layout.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content =
-            new StackPanel { Children = { form, summary, pinned, error } } });
+        Ui.Dock(layout, new StackPanel { Children = { summary, wholeJournalWarning, pinned, error } }, Dock.Bottom);
+        layout.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = form });
 
         async Task Refresh(string message = "")
         {
             loading?.Cancel();
             preview = null;
             delete.IsEnabled = false;
+            bool outside = outsideFilter.IsChecked == true;
             dateFields.Visibility = before.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             anchorInfo.Visibility = beforeAnchor.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            scopeOptions.Visibility = outside ? Visibility.Collapsed : Visibility.Visible;
             scopeInfo.Visibility = current.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            outsideFilterInfo.Visibility = outside ? Visibility.Visible : Visibility.Collapsed;
+            wholeJournalWarning.Visibility = Visibility.Collapsed;
             pinned.Visibility = Visibility.Collapsed;
             error.Text = message;
             error.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -100,11 +119,13 @@ internal static class JournalCleanupDialog
             summary.Text = "Подсчёт записей…";
             try
             {
-                var result = await JournalCleanupPreview.PrepareAsync(session, cutoff,
-                    current.IsChecked == true ? matches : null, operation.Token);
+                var result = outside
+                    ? await JournalCleanupPreview.PrepareOutsideFilterAsync(session, matches!, operation.Token)
+                    : await JournalCleanupPreview.PrepareAsync(session, cutoff, current.IsChecked == true ? matches : null, operation.Token);
                 if (operation.IsCancellationRequested || closed) return;
                 preview = result;
-                summary.Text = $"Будет удалено: {result.Ids.Length:N0}";
+                summary.Text = result.Ids.Length == 0 ? "Нет записей для удаления" : $"Будет удалено: {result.Ids.Length:N0}";
+                wholeJournalWarning.Visibility = outside && result.IncludesEntireJournal ? Visibility.Visible : Visibility.Collapsed;
                 pinned.Visibility = result.PinnedCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 pinned.Text = $"В том числе закреплённых: {result.PinnedCount:N0}";
                 delete.IsEnabled = result.Ids.Length > 0;
@@ -120,7 +141,7 @@ internal static class JournalCleanupDialog
             finally { if (ReferenceEquals(loading, operation)) loading = null; }
         }
 
-        foreach (var option in new[] { all, before, beforeAnchor, current, whole })
+        foreach (var option in new[] { all, before, beforeAnchor, outsideFilter, current, whole })
             option.Checked += async (_, _) => await Refresh();
         date.TextChanged += async (_, _) => await Refresh();
         time.TextChanged += async (_, _) => await Refresh();

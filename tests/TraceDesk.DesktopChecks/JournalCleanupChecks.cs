@@ -46,11 +46,36 @@ internal static partial class Program
                     throw new Exception("WPF cleanup must remove only the confirmed preview without resetting its filter");
             }
             finally { if (dialog?.IsLoaded == true) dialog.Close(); }
+
+            session.Import([Entry("skip/new", cutoff.AddSeconds(1))]);
+            session.Annotate(session.Snapshot().Single(row => row.Path == "/skip/old"), true, "", "");
+            open = window.Dispatcher.InvokeAsync(() => options.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
+            try
+            {
+                await WaitUntil(() => (dialog = window.OwnedWindows.Cast<Window>().FirstOrDefault(w => w.Title == "Выборочная очистка")) != null);
+                dialog!.Opacity = 0;
+                var outside = Children<RadioButton>(dialog).Single(button => Equals(button.Content, "Записи вне текущих фильтров"));
+                var whole = Children<RadioButton>(dialog).Single(button => Equals(button.Content, "Весь журнал"));
+                var delete = FindButton(dialog, "Удалить");
+                bool Shows(string text) => Children<TextBlock>(dialog).Any(block => block.IsVisible && block.Text == text);
+                outside.IsChecked = true;
+                await WaitUntil(() => delete.IsEnabled && Shows("Будет удалено: 2") &&
+                    Shows("В том числе закреплённых: 1") && Shows("Поиск: «/keep/»") && !whole.IsVisible);
+
+                session.Import([Entry("skip/late", cutoff.AddSeconds(-4))]);
+                delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await open.Task;
+                if (!session.Snapshot().Select(row => row.Path).Order().SequenceEqual(new[] { "/keep/anchor", "/keep/late", "/skip/late" }) ||
+                    search.Text != "/keep/")
+                    throw new Exception("WPF inverse cleanup must preserve matching rows, rows added after preview and the active search");
+            }
+            finally { if (dialog?.IsLoaded == true) dialog.Close(); }
+
             clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await WaitUntil(() => clear.IsEnabled && journal.Items.Count == 0);
             if (session.Snapshot().Length != 0 || window.OwnedWindows.Count != 0)
                 throw new Exception("WPF clear icon must immediately remove every entry");
-            Console.WriteLine("PASS WPF split cleanup icon and modal, filtered selection and fixed preview");
+            Console.WriteLine("PASS WPF split cleanup icon and modal, filtered and inverse selection, fixed preview");
         }
         finally
         {

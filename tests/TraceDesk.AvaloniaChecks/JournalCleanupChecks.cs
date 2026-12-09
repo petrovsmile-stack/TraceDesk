@@ -8,11 +8,15 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using CalendarIcon = Avalonia.Controls.Shapes.Path;
 using Avalonia.VisualTree;
+using System.Reflection;
 using TraceDesk.Avalonia;
 using TraceDesk.Core;
 
 internal static class JournalCleanupChecks
 {
+    private const string OutsideFilters = "Записи вне текущих фильтров";
+    private const string WholeJournalWarning = "Ни одна запись не подходит под фильтры. Будут удалены все записи журнала на момент подсчёта.";
+
     internal static void Run(MainWindow owner, TraceSession session, Action<Func<bool>> wait)
     {
         var localCutoff = DateTime.Today.AddHours(12).AddMinutes(34).AddSeconds(27);
@@ -48,6 +52,23 @@ internal static class JournalCleanupChecks
             throw new Exception("The confirmed preview must leave filtered, new and boundary entries in place");
 
         CheckEmptyPreviewAndCancel(owner, session, wait);
+        session.Import([Entry("skip/new", cutoff.AddSeconds(1))]);
+        session.Annotate(session.Snapshot().Single(row => row.Path == "/skip/old"), true, "", "");
+        options.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        dialog = owner.OwnedWindows.Single(window => window.Title == "Выборочная очистка");
+        Choice(dialog, OutsideFilters).IsChecked = true;
+        delete = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Удалить"));
+        wait(() => delete.IsEnabled && HasText(dialog, "Будет удалено: 2") &&
+            HasText(dialog, "В том числе закреплённых: 1") && HasText(dialog, "Поиск: «/keep/»"));
+        if (HasText(dialog, WholeJournalWarning)) throw new Exception("A partial cleanup must not claim to remove the entire journal");
+        session.Import([Entry("skip/late", cutoff.AddSeconds(-4))]);
+        delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        wait(() => !dialog.IsVisible);
+        if (!session.Snapshot().Select(row => row.Path).Order().SequenceEqual(new[] { "/keep/anchor", "/keep/late", "/skip/late" }) ||
+            search.Text != "/keep/" || !session.ReadReproductionSteps().SequenceEqual([step]))
+            throw new Exception("Inverse cleanup must remove only previewed nonmatches regardless of their age and preserve the search and steps");
+
+        CheckOutsideFilterAvailability(owner, search, options, step, wait);
 
         var clear = owner.FindControl<Button>("ClearJournalButton")!;
         clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -148,6 +169,7 @@ internal static class JournalCleanupChecks
         RadioButton Choice(string label) => choices.Single(choice => Equals(choice.Content, label));
         var filtered = Choice("По текущим фильтрам");
         var whole = Choice("Весь журнал");
+        var outside = Choice(OutsideFilters);
         var delete = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить"));
         var previewScope = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Name == "CleanupPreviewScope");
         var app = (App)Application.Current!;
@@ -177,8 +199,12 @@ internal static class JournalCleanupChecks
             ChooseWithKeyboard(filtered);
             wait(() => HasText(dialog, "Будет удалено: 1") && HasText(dialog, "В том числе закреплённых: 1") &&
                 previewScope.Text == "По текущим фильтрам");
+            ChooseWithKeyboard(outside);
+            wait(() => HasText(dialog, "Будет удалено: 1") && HasText(dialog, "Поиск: «/keep/»") &&
+                previewScope.Text == OutsideFilters && !whole.IsEffectivelyVisible && !filtered.IsEffectivelyVisible);
             ChooseWithKeyboard(Choice("Все записи"));
-            wait(() => HasText(dialog, "Будет удалено: 2"));
+            wait(() => HasText(dialog, "Будет удалено: 2") && whole.IsEffectivelyVisible &&
+                filtered.IsEffectivelyVisible && filtered.IsChecked == true);
             ChooseWithKeyboard(Choice("Записи старше выделенной"));
             wait(() => HasText(dialog, "Будет удалено: 1"));
         }
@@ -189,12 +215,12 @@ internal static class JournalCleanupChecks
     private static void CheckEmptyPreviewAndCancel(MainWindow owner, TraceSession session, Action<Func<bool>> wait)
     {
         var restriction = "Хост: " + new string('л', 280);
-        var dialog = new JournalCleanupWindow(session, null, _ => false, "Записи текущего шага", restriction);
+        var dialog = new JournalCleanupWindow(session, null, _ => false, "Записи текущего шага", restriction, allowOutsideFilter: false);
         _ = WindowChrome.ShowDialog<int?>(dialog, owner, "Clear");
         var cancel = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Отмена"));
         var delete = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить"));
         wait(() => cancel.IsFocused && HasText(dialog, "Нет записей для удаления"));
-        var scope = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == restriction);
+        var scope = dialog.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == restriction && text.IsEffectivelyVisible);
         if (delete.IsEnabled || delete.IsDefault || scope.MaxLines > 3 || !Equals(ToolTip.GetTip(scope), restriction))
             throw new Exception("An empty preview disables deletion and a long scope remains readable in its tooltip");
         PressKey(dialog, Key.Escape, PhysicalKey.Escape);
@@ -203,7 +229,7 @@ internal static class JournalCleanupChecks
 
         const string failure = "Проверка ошибки предпросмотра.";
         var failingDialog = new JournalCleanupWindow(session, null, _ => throw new InvalidOperationException(failure),
-            "По текущим фильтрам", "Проверочный фильтр");
+            "По текущим фильтрам", "Проверочный фильтр", allowOutsideFilter: true);
         _ = WindowChrome.ShowDialog<int?>(failingDialog, owner, "Clear");
         failingDialog.GetVisualDescendants().OfType<RadioButton>().Single(b => Equals(b.Content, "Все записи")).IsChecked = true;
         wait(() => HasText(failingDialog, "Не удалось подсчитать записи.") && HasText(failingDialog, failure));
@@ -213,6 +239,57 @@ internal static class JournalCleanupChecks
         wait(() => !failingDialog.IsVisible);
         Console.WriteLine("PASS empty preview, long scope tooltip, safe initial focus and Escape");
     }
+
+    private static void CheckOutsideFilterAvailability(MainWindow owner, TextBox search, Button options,
+        ReproductionStep step, Action<Func<bool>> wait)
+    {
+        Window Open()
+        {
+            options.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            return owner.OwnedWindows.Single(window => window.Title == "Выборочная очистка");
+        }
+        void Cancel(Window dialog)
+        {
+            PressKey(dialog, Key.Escape, PhysicalKey.Escape);
+            wait(() => !dialog.IsVisible);
+        }
+
+        search.Text = "example.test";
+        var dialog = Open();
+        Choice(dialog, OutsideFilters).IsChecked = true;
+        wait(() => HasText(dialog, "Нет записей для удаления"));
+        if (dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Удалить")).IsEnabled ||
+            HasText(dialog, WholeJournalWarning))
+            throw new Exception("Matching every row leaves nothing to delete outside the filter");
+        Cancel(dialog);
+
+        search.Text = "/missing/";
+        dialog = Open();
+        Choice(dialog, OutsideFilters).IsChecked = true;
+        wait(() => HasText(dialog, "Будет удалено: 3") && HasText(dialog, WholeJournalWarning));
+        Choice(dialog, "Все записи").IsChecked = true;
+        Choice(dialog, "Весь журнал").IsChecked = true;
+        wait(() => HasText(dialog, "Будет удалено: 3") && !HasText(dialog, WholeJournalWarning));
+        Cancel(dialog);
+
+        var showStep = typeof(MainWindow).GetMethod("ShowReproductionStep", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        showStep.Invoke(owner, [step]);
+        dialog = Open();
+        if (Choice(dialog, OutsideFilters).IsEffectivelyVisible || !Choice(dialog, "Записи текущего шага").IsEffectivelyVisible)
+            throw new Exception("The current step must offer its own scope with no inverse-filter mode");
+        Cancel(dialog);
+        showStep.Invoke(owner, [null]);
+
+        search.Clear();
+        dialog = Open();
+        if (Choice(dialog, OutsideFilters).IsEffectivelyVisible)
+            throw new Exception("Without an active filter there is no inverse-filter mode");
+        Cancel(dialog);
+        Console.WriteLine("PASS inverse cleanup availability, full-removal warning and empty preview");
+    }
+
+    private static RadioButton Choice(Window dialog, string label) => dialog.GetVisualDescendants().OfType<RadioButton>()
+        .Single(choice => Equals(choice.Content, label));
 
     private static bool HasText(Window dialog, string text) => dialog.GetVisualDescendants().OfType<TextBlock>()
         .Any(block => block.Text == text && block.IsEffectivelyVisible);

@@ -20,10 +20,11 @@ internal sealed class JournalCleanupWindow : Window
     private readonly TraceSession session;
     private readonly Exchange? anchor;
     private readonly Func<Exchange, bool>? matches;
-    private readonly StackPanel form = new() { Spacing = 14 }, anchorInfo;
+    private readonly StackPanel form = new() { Spacing = 14 }, anchorInfo, scopeOptions;
     private readonly RadioButton all = Option("Все записи", "CleanupMode");
     private readonly RadioButton before = Option("Записи старше даты и времени", "CleanupMode");
     private readonly RadioButton beforeAnchor = Option("Записи старше выделенной", "CleanupMode");
+    private readonly RadioButton outsideFilter = Option("Записи вне текущих фильтров", "CleanupMode");
     private readonly RadioButton current = Option("По текущим фильтрам", "CleanupScope");
     private readonly RadioButton whole = Option("Весь журнал", "CleanupScope");
     private readonly CalendarDatePicker date = new()
@@ -39,7 +40,9 @@ internal sealed class JournalCleanupWindow : Window
     };
     private readonly WrapPanel dateFields;
     private readonly TextBlock summary = new() { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-        pinned = Note(), error = Note(), scopeInfo, previewScope = new() { Name = "CleanupPreviewScope", Classes = { "muted" } };
+        pinned = Note(), error = Note(), scopeInfo, outsideFilterInfo,
+        wholeJournalWarning = Note("Ни одна запись не подходит под фильтры. Будут удалены все записи журнала на момент подсчёта."),
+        previewScope = new() { Name = "CleanupPreviewScope", Classes = { "muted" } };
     private readonly Button cancel = Button("Отмена", null), delete = Button("Удалить", null);
     private CancellationTokenSource? loading;
     private JournalCleanupPreview? preview;
@@ -82,7 +85,8 @@ internal sealed class JournalCleanupWindow : Window
         });
     }
 
-    internal JournalCleanupWindow(TraceSession session, Exchange? anchor, Func<Exchange, bool>? matches, string scope, string restrictions)
+    internal JournalCleanupWindow(TraceSession session, Exchange? anchor, Func<Exchange, bool>? matches,
+        string scope, string restrictions, bool allowOutsideFilter)
     {
         this.session = session;
         this.anchor = anchor;
@@ -175,11 +179,19 @@ internal sealed class JournalCleanupWindow : Window
                 anchorPath, Note(anchor == null ? "" : $"{anchor.Started.ToLocalTime():dd.MM.yyyy HH:mm:ss.fff}")
             }
         };
-        scopeInfo = Note(restrictions);
-        scopeInfo.MaxLines = 3;
-        scopeInfo.TextTrimming = TextTrimming.CharacterEllipsis;
-        scopeInfo.Margin = optionDetail;
-        ToolTip.SetTip(scopeInfo, restrictions);
+        TextBlock RestrictionInfo()
+        {
+            var detail = Note(restrictions);
+            detail.MaxLines = 3;
+            detail.TextTrimming = TextTrimming.CharacterEllipsis;
+            detail.Margin = optionDetail;
+            ToolTip.SetTip(detail, restrictions);
+            return detail;
+        }
+        scopeInfo = RestrictionInfo();
+        outsideFilterInfo = RestrictionInfo();
+        outsideFilterInfo.IsVisible = wholeJournalWarning.IsVisible = false;
+        outsideFilter.IsVisible = allowOutsideFilter && matches != null;
         current.Content = scope;
         current.IsVisible = matches != null;
         current.IsChecked = matches != null;
@@ -190,9 +202,10 @@ internal sealed class JournalCleanupWindow : Window
         {
             SectionTitle("Какие записи"), before, dateFields, beforeAnchor,
             new TextBlock { Text = "Выделите одну запись в журнале.", Classes = { "muted" }, IsVisible = anchor == null, Margin = optionDetail },
-            anchorInfo, all
+            anchorInfo, all, outsideFilter, outsideFilterInfo
         } });
-        form.Children.Add(new StackPanel { Spacing = 2, Children = { SectionTitle("Где удалить"), current, scopeInfo, whole } });
+        scopeOptions = new StackPanel { Spacing = 2, Children = { SectionTitle("Где удалить"), current, scopeInfo, whole } };
+        form.Children.Add(scopeOptions);
         AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
         error.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Error"));
         delete.IsEnabled = false;
@@ -203,14 +216,15 @@ internal sealed class JournalCleanupWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) };
         var footer = new StackPanel
         {
-            Spacing = 10, Children = { Panel(new StackPanel { Spacing = 4, Children = { previewScope, summary, pinned, error } }), buttons }
+            Spacing = 10, Children = { Panel(new StackPanel
+                { Spacing = 4, Children = { previewScope, summary, wholeJournalWarning, pinned, error } }), buttons }
         };
         DockPanel.SetDock(footer, Dock.Bottom);
         root.Children.Add(footer);
         root.Children.Add(new ScrollViewer { Margin = new Thickness(0, 0, 0, 12), Content = form });
         Content = root;
 
-        foreach (var option in new[] { all, before, beforeAnchor, current, whole })
+        foreach (var option in new[] { all, before, beforeAnchor, outsideFilter, current, whole })
             option.IsCheckedChanged += async (_, _) => await Refresh();
         date.SelectedDateChanged += async (_, _) => await Refresh();
         time.SelectedTimeChanged += async (_, _) => await Refresh();
@@ -226,10 +240,14 @@ internal sealed class JournalCleanupWindow : Window
         loading?.Cancel();
         preview = null;
         delete.IsEnabled = false;
+        bool outside = outsideFilter.IsChecked == true;
         dateFields.IsVisible = before.IsChecked == true;
         anchorInfo.IsVisible = beforeAnchor.IsChecked == true;
+        scopeOptions.IsVisible = !outside;
         scopeInfo.IsVisible = current.IsChecked == true && !string.IsNullOrWhiteSpace(scopeInfo.Text);
-        previewScope.Text = current.IsChecked == true ? current.Content as string : whole.Content as string;
+        outsideFilterInfo.IsVisible = outside;
+        previewScope.Text = (outside ? outsideFilter : current.IsChecked == true ? current : whole).Content as string;
+        wholeJournalWarning.IsVisible = false;
         pinned.IsVisible = false;
         ShowError(message);
         DateTimeOffset? cutoff = anchorInfo.IsVisible ? anchor?.Started : null;
@@ -252,11 +270,13 @@ internal sealed class JournalCleanupWindow : Window
         summary.Text = "Подсчёт записей…";
         try
         {
-            var result = await JournalCleanupPreview.PrepareAsync(session, cutoff,
-                current.IsChecked == true ? matches : null, operation.Token);
+            var result = outside
+                ? await JournalCleanupPreview.PrepareOutsideFilterAsync(session, matches!, operation.Token)
+                : await JournalCleanupPreview.PrepareAsync(session, cutoff, current.IsChecked == true ? matches : null, operation.Token);
             if (operation.IsCancellationRequested || closed) return;
             preview = result;
             summary.Text = result.Ids.Length == 0 ? "Нет записей для удаления" : $"Будет удалено: {result.Ids.Length:N0}";
+            wholeJournalWarning.IsVisible = outside && result.IncludesEntireJournal;
             pinned.IsVisible = result.PinnedCount != 0;
             pinned.Text = $"В том числе закреплённых: {result.PinnedCount:N0}";
             delete.IsEnabled = result.Ids.Length > 0;

@@ -488,7 +488,7 @@ public sealed partial class MainWindow : Window
         return previous == 0 || next == 0;
     }
 
-    private Func<Exchange, bool> CreateFilter(JournalFilterSet? draft = null)
+    private Func<Exchange, bool> CreateFilter(JournalFilterSet? draft = null, bool throwOnExpired = false)
     {
         if (draft == null && viewedReproductionStep is { } step) return step.Contains;
 
@@ -524,7 +524,7 @@ public sealed partial class MainWindow : Window
                     (resourceTypes.Length == 0 || resourceTypes.Contains(item.ResourceType)) &&
                     (groups.Length == 0 || (anyGroup ? groups.Any(group => group.Matches(item)) : groups.All(group => group.Matches(item))));
             }
-            catch (JournalEntryExpiredException) { return false; }
+            catch (JournalEntryExpiredException) when (!throwOnExpired) { return false; }
         };
     }
 

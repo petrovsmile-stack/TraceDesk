@@ -528,7 +528,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса").SelectedItem = "POST";
     Press(dialog, "Добавить группу условий");
     Values(dialog)[2].Text = "filter-preview.test";
-    Wait(() => HasText(dialog, "POST И (URL содержит «/alpha» ИЛИ URL содержит «/beta») И URL содержит «filter-preview.test»"));
     Chip(dialog, "4xx").IsChecked = true;
     Chip(dialog, "5xx").IsChecked = true;
     Chip(dialog, "WS").IsChecked = true;
@@ -536,13 +535,14 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var prospectiveCount = dialog.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("filterResult"));
     Check(prospectiveCount.Text == $"Будет показано 2 из {session.Snapshot().Length:N0}" &&
         prospectiveCount.Parent is Grid footer && footer.Children.OfType<Button>().Any(b => Equals(b.Content, "Применить к журналу")),
-        "the live preview has one count beside the apply action");
+        "the filter result has one count beside the apply action");
+    Check(!HasText(dialog, "Предпросмотр результата") &&
+        !dialog.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Пересчитать")),
+        "the filter editor has no separate preview section");
     Chip(dialog, "HTTPS").IsChecked = true;
-    Press(dialog, "Пересчитать");
     Wait(() => HasText(dialog, "Будет показано 4 из"));
     Chip(dialog, "WS").IsChecked = false;
     int before = journal.ItemsSource.Cast<Exchange>().Count();
-    Press(dialog, "Пересчитать");
     Wait(() => HasText(dialog, "Будет показано 2 из"));
     Check(before > 2 && before == journal.ItemsSource.Cast<Exchange>().Count(), "filter preview uses draft groups without changing the journal");
     var expander = dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true);
@@ -846,7 +846,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Values(dialog).Single().Text = "filter-preview.test/alpha";
     Press(dialog, "Добавить группу условий");
     Values(dialog)[1].Text = "filter-preview.test/beta";
-    Wait(() => HasText(dialog, "Будет показано 0 из") && HasText(dialog, "Нет совпадений"));
+    Wait(() => HasText(dialog, "Будет показано 0 из"));
     Press(dialog, "Добавить группу условий");
     var groupOptions = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().ToArray();
     var groupAll = groupOptions.Single(b => AutomationProperties.GetName(b) == "Группы: все (И)");
@@ -1092,7 +1092,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     foreach (var (operation, expected) in new[] { (">", 3), ("≤", 3), ("<", 2), ("=", 1), ("≥", 4) })
     {
         comparison.SelectedItem = operation;
-        Press(dialog, "Пересчитать");
         Wait(() => HasText(dialog, $"Будет показано {expected} из"));
     }
 

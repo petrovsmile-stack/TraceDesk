@@ -173,10 +173,6 @@
     <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
     <Setter Property="Opacity" Value="0.88" />
   </Style>
-  <Style Selector="TextBlock.filterExpression">
-    <Setter Property="FontFamily" Value="{DynamicResource CodeFont}" />
-    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
-  </Style>
   <Style Selector="TextBlock.filterResult">
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
