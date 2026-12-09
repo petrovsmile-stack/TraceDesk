@@ -682,8 +682,20 @@ static void CheckJournalFilterEditor(MainWindow owner)
     app.ApplyTheme(originalTheme);
     pausedEye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
+    var filterLabel = owner.FindControl<TextBlock>("FilterLabel")!;
+    var filterBadge = owner.FindControl<Border>("FilterBadge")!;
+    var filterSets = owner.FindControl<Button>("FilterSetsButton")!;
+    var searchShortcut = owner.FindControl<Border>("SearchShortcutBadge")!;
+    double labeledFilterWidth = filterButton.Bounds.Width;
     owner.Width = owner.MinWidth;
     Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
+    Wait(() => !filterLabel.IsEffectivelyVisible && filterButton.Bounds.Width < labeledFilterWidth);
+    Check(filterBadge.IsEffectivelyVisible && filterSets.IsEffectivelyVisible &&
+        filterButton.GetVisualDescendants().OfType<IconGlyph>().Any(icon => icon.Kind == "Filter" && icon.IsEffectivelyVisible) &&
+        AutomationProperties.GetName(filterButton) == "Фильтры журнала",
+        "the narrow filter button hides its label and keeps the icon, count, presets and accessible name");
+    Check(searchBox.IsEffectivelyVisible && !searchShortcut.IsEffectivelyVisible,
+        "the narrow toolbar keeps the search box and hides its shortcut hint");
     var tags = owner.FindControl<StackPanel>("FilterTags")!;
     strip.Offset = default;
     owner.UpdateLayout();
@@ -728,6 +740,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => strip.Offset.X > 0 &&
         Position(lastFilterAction).X + lastFilterAction.Bounds.Width <= Position(strip).X + strip.Viewport.Width + 1);
     owner.Width = width;
+    Wait(() => filterLabel.IsEffectivelyVisible && searchShortcut.IsEffectivelyVisible);
     dialog = Open();
     Press(dialog, "Сбросить условия");
     Press(dialog, "Применить к журналу");
@@ -1050,8 +1063,85 @@ static void CheckJournalFilterEditor(MainWindow owner)
         "reset clears the resource type chips");
     Press(dialog, "Применить к журналу");
     Wait(() => RowCount() == 6);
+
+    JournalImport.Entry Duration(string path, long milliseconds) => new(
+        new Packet { Url = "https://duration-filter.test" + path }, new Packet { Status = 200 },
+        DateTimeOffset.Now, milliseconds);
+    session.Import([Duration("/zero", 0), Duration("/below", 999), Duration("/lower", 1000),
+        Duration("/upper", 2150), Duration("/above", 2151)]);
+    session.Import([Duration("/no-time", 0), Duration("/unknown", -1), Duration("/imported", 1500)], "duration.har");
+    Call(owner, "RefreshJournal");
+    search.Text = "duration-filter.test";
+    Wait(() => RowCount() == 8);
+    dialog = Open();
+    ComboBox[] DurationFields(string label) => dialog.GetVisualDescendants().OfType<ComboBox>()
+        .Where(control => AutomationProperties.GetName(control) == label).ToArray();
+    var lower = Values(dialog).Single();
+    DurationFields("Поле")[0].SelectedItem = "Длительность";
+    var comparison = DurationFields("Сравнение")[0];
+    Check(Equals(comparison.SelectedItem, ">") && comparison.ItemsSource!.Cast<string>().SequenceEqual([">", "≥", "<", "≤", "="]) &&
+        lower.Watermark?.Contains("мс") == true, "duration offers five comparison symbols and a milliseconds hint");
+    lower.Text = "-1";
+    var applyDuration = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    Wait(() => !applyDuration.IsEnabled && HasText(dialog, "Введите целое число миллисекунд"));
+    dialog.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+    dialog.KeyRelease(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
+    Check(dialog.IsVisible && RowCount() == 8, "invalid durations cannot be applied with the keyboard");
+
+    lower.Text = "1000";
+    foreach (var (operation, expected) in new[] { (">", 3), ("≤", 3), ("<", 2), ("=", 1), ("≥", 4) })
+    {
+        comparison.SelectedItem = operation;
+        Press(dialog, "Пересчитать");
+        Wait(() => HasText(dialog, $"Будет показано {expected} из"));
+    }
+
+    Chip(dialog, "И").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Press(dialog, "Добавить условие");
+    DurationFields("Поле")[1].SelectedItem = "Длительность";
+    DurationFields("Сравнение")[1].SelectedItem = "≤";
+    Values(dialog)[1].Text = "2150";
+    Wait(() => HasText(dialog, "Будет показано 3 из"));
+    Press(dialog, "Сохранить как новый набор…");
+    var durationNaming = dialog.OwnedWindows.Single();
+    Wait(() => durationNaming.GetVisualDescendants().OfType<TextBox>().Any());
+    durationNaming.GetVisualDescendants().OfType<TextBox>().Single().Text = "Диапазон";
+    Press(durationNaming, "Сохранить");
+    Wait(() => !durationNaming.IsVisible && HasText(dialog, "Набор «Диапазон» сохранён"));
+    Press(dialog, "Отмена");
+    ChoosePreset("Диапазон");
+    Wait(() => RowCount() == 3);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.DurationMs).Order().SequenceEqual([1000L, 1500L, 2150L]),
+        "a saved duration range includes both boundaries and positive HAR durations");
+    FilterAction("Приостановить условие «≥ 1000 мс»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 5);
+    FilterAction("Возобновить «≥ 1000 мс»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+
+    dialog = Open();
+    Check(DurationFields("Сравнение").Select(control => control.SelectedItem).SequenceEqual(["≥", "≤"]),
+        "the editor restores saved operators as symbols");
+    DurationFields("Сравнение")[0].SelectedItem = ">";
+    Values(dialog)[0].Text = "2000";
+    DurationFields("Сравнение")[1].SelectedItem = "<";
+    Values(dialog)[1].Text = "2151";
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 1 && journal.ItemsSource.Cast<Exchange>().Single().DurationMs == 2150);
+    FilterAction("Приостановить условие «> 2с»");
+    var upperTag = FilterAction("Приостановить условие «< 2,15с»");
+    Check(AutomationProperties.GetName(upperTag)!.Contains("2151 мс"),
+        "unnamed tags trim seconds while their descriptions retain the precise threshold");
+
+    dialog = Open();
+    Chip(dialog, "Метки условий").IsChecked = true;
+    dialog.GetVisualDescendants().OfType<TextBox>()
+        .First(control => AutomationProperties.GetName(control) == "Метка условия в журнале").Text = "Медленные";
+    Press(dialog, "Применить к журналу");
+    Check(FilterAction("Приостановить условие «Медленные»").IsEffectivelyVisible, "a custom label replaces the generated duration tag");
+    ChoosePreset("Сбросить условия");
+    Wait(() => RowCount() == 8);
     search.Clear();
-    Wait(() => RowCount() == total + 6);
+    Wait(() => RowCount() == total + 14);
 }
 
 static void CheckPhoneCertificateUi(MainWindow owner)
@@ -2630,6 +2720,7 @@ static void CheckJournalInspector(MainWindow owner)
         "empty WebSocket filter clears the previous selection and preview");
     history.Append(outgoing);
     inspector.RefreshSocket();
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([outgoing]));
     Check(socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([outgoing]) && Equals(socket.SelectedItem, outgoing),
         "live WebSocket events respect the active filter");
     direction.SelectedIndex = 0;
@@ -2638,6 +2729,7 @@ static void CheckJournalInspector(MainWindow owner)
     var capturedPong = new SocketMessage(DateTimeOffset.Now, "От сервера", "pong", 3, [0x00, 0xFF, 0x41]);
     history.Append(capturedPong);
     inspector.RefreshSocket();
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().Contains(capturedPong));
     socket.SelectedItem = capturedPong;
     Check(capturedPong.Sample.Contains("pong · 3 Б") && socketEditor.Text == "00FF41",
         "WebSocket inspector opens saved control frame bytes as hex");
@@ -2728,9 +2820,55 @@ static void CheckJournalInspector(MainWindow owner)
     var binaryFrame = new SocketMessage(DateTimeOffset.Now, "От сервера", "binary", (ulong)binaryPreview.Length, binaryPreview);
     history.Append(binaryFrame);
     inspector.RefreshSocket();
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().Contains(binaryFrame));
     socket.SelectedItem = binaryFrame;
     Check(!socketEditor.WordWrap && socketEditor.Text == Convert.ToHexString(binaryPreview),
         "large WebSocket frames preserve contiguous, searchable hex without wrapping");
+
+    void ShowSocket(SocketHistory frames) => inspector.Show(new Exchange
+    {
+        Request = new Packet { Url = "wss://a.test/frames" }, Response = new Packet { Status = 101 }, Socket = frames
+    });
+
+    using var reading = new ManualResetEventSlim();
+    using var releaseRead = new ManualResetEventSlim();
+    int readThread = 0;
+    var pending = new SocketHistory(1, _ =>
+    {
+        readThread = Environment.CurrentManagedThreadId;
+        reading.Set();
+        if (!releaseRead.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Test WebSocket read was not released");
+        return (1, 0, [binaryFrame]);
+    }, SocketConnectionState.Closed);
+    var nextMatch = receivedMatch with { Time = receivedMatch.Time.AddTicks(1) };
+    var lastMatch = sentMatch with { Time = sentMatch.Time.AddTicks(2) };
+    var stored = new SocketHistory(3, previous => previous < 0
+        ? (3, 0, [receivedMatch, outgoing, sentMatch])
+        : (6, 2, [nextMatch, incoming, lastMatch]), SocketConnectionState.Closed);
+    try
+    {
+        ShowSocket(pending);
+        Wait(() => reading.IsSet);
+        Check(readThread != Environment.CurrentManagedThreadId, "stored WebSocket history is read off the UI thread");
+        ShowSocket(stored);
+    }
+    finally { releaseRead.Set(); }
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch, outgoing, sentMatch]));
+    Check(!socket.ItemsSource.Cast<SocketMessage>().Contains(binaryFrame), "switching connections discards an older in-flight read");
+
+    OpenFrameSearch();
+    socketSearch.Text = "сигнал";
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([receivedMatch, sentMatch]));
+    socket.SelectedItem = sentMatch;
+    var framesView = (System.Collections.Specialized.INotifyCollectionChanged)socket.ItemsSource;
+    int notifications = 0;
+    framesView.CollectionChanged += (_, _) => notifications++;
+    stored.SetDiskTotal(6);
+    inspector.RefreshSocket();
+    Wait(() => socket.ItemsSource.Cast<SocketMessage>().SequenceEqual([sentMatch, nextMatch, lastMatch]));
+    Check(ReferenceEquals(socket.SelectedItem, sentMatch) && socketCount.Text?.StartsWith("Найдено: 3") == true
+        && socketCount.Text.EndsWith(": 2") && notifications <= 2,
+        "batched WebSocket eviction and live search keep frame order, selection and dropped count");
     inspector.ClearValue(Control.MaxWidthProperty);
     var composer = new PacketInspector();
     composer.Configure(true);

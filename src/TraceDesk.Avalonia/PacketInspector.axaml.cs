@@ -44,7 +44,7 @@ public sealed partial class PacketInspector : UserControl
         AttachEditor(RawHost, raw, json: false);
         raw.Options.EnableHyperlinks = false;
         raw.Options.EnableEmailHyperlinks = false;
-        socketView = new DataGridCollectionView(socketRows);
+        socketView = new DataGridCollectionView(socketFrames);
         SetupPreviews();
         Tabs.SelectionChanged += (_, e) =>
         {

@@ -136,6 +136,7 @@ public sealed partial class MainWindow
         var resultHint = Note();
         var meter = new ProgressBar { Height = 5, Minimum = 0, Maximum = 1 };
         var check = new Button { Content = "Пересчитать", Classes = { "tool" } };
+        var apply = new Button { Classes = { "tool", "primary" }, Content = "Применить к журналу", IsDefault = true };
         ToolTip.SetTip(check, "Посчитать совпадения с учётом поиска по URL и выбора хостов и приложений.");
         CancellationTokenSource? counting = null;
         bool loading = false;
@@ -175,7 +176,9 @@ public sealed partial class MainWindow
         void Changed()
         {
             if (loading || closed) return;
-            string description = DescribeFilter(Read());
+            var draft = Read();
+            apply.IsEnabled = !draft.HasInvalidDuration;
+            string description = DescribeFilter(draft);
             expression.Text = description.Length == 0 ? "Любой метод, протокол, статус и тип ресурса." : description;
             ToolTip.SetTip(expression, expression.Text);
             refreshPreset?.Invoke();
@@ -185,17 +188,26 @@ public sealed partial class MainWindow
         {
             if (closed) return;
             counting?.Cancel();
-            using var work = new CancellationTokenSource();
-            counting = work;
+            var draft = Read();
             result.Classes.Remove("noMatches");
             result.Classes.Remove("error");
+            resultHint.IsVisible = false;
+            if (draft.HasInvalidDuration)
+            {
+                result.Classes.Add("error");
+                result.Text = "Введите целое число миллисекунд ≥ 0";
+                meter.IsIndeterminate = false;
+                meter.Value = 0;
+                return;
+            }
+            using var work = new CancellationTokenSource();
+            counting = work;
             result.Text = "Подсчёт…";
             meter.IsIndeterminate = true;
-            resultHint.IsVisible = false;
             try
             {
                 if (deferred) await Task.Delay(180, work.Token);
-                var matches = CreateFilter(Read());
+                var matches = CreateFilter(draft);
                 var snapshot = entries.Values.ToArray();
                 int count = await Task.Run(() => snapshot.Count(row =>
                 {
@@ -351,8 +363,11 @@ public sealed partial class MainWindow
             presets,
             FilterSection("Предпросмотр результата", "Eye", preview)
         }};
-        var apply = new Button { Classes = { "tool", "primary" }, Content = "Применить к журналу", IsDefault = true };
-        apply.Click += (_, _) => window.Close(true);
+        void Apply()
+        {
+            if (apply.IsEnabled) window.Close(true);
+        }
+        apply.Click += (_, _) => Apply();
         var cancel = new Button { Classes = { "tool" }, Content = "Отмена", IsCancel = true };
         cancel.Click += (_, _) => window.Close(false);
         var reset = Button("Сбросить условия", () => { draftPreset = null; clearPreset(); Load(new(0, 0, [])); });
@@ -370,7 +385,7 @@ public sealed partial class MainWindow
         {
             if (key.Key != Key.Enter || key.KeyModifiers != KeyModifiers.Control) return;
             key.Handled = true;
-            window.Close(true);
+            Apply();
         }, RoutingStrategies.Tunnel);
         window.Content = layout;
         Load(CurrentFilter());
@@ -513,13 +528,15 @@ public sealed partial class MainWindow
             var enabled = new CheckBox { IsChecked = c.Enabled, Classes = { "filterEnabled" } };
             AutomationProperties.SetName(enabled, "Учитывать условие");
             var field = Choices(FilterFields, c.Field, "Поле");
-            var op = Choices(FilterOperators, c.Operator, "Сравнение");
+            string[] Operators() => Equals(field.SelectedItem, DurationFilterField) ? DurationFilterOperators : FilterOperators;
+            var op = Choices(Operators(), c.OperatorLabel, "Сравнение");
             field.HorizontalAlignment = op.HorizontalAlignment = HorizontalAlignment.Stretch;
             var value = Input(c.Value, "Значение условия");
             void Hint() => value.Watermark = field.SelectedItem switch
             {
                 "URL" or "Путь" => "Например, /orders", "Хост" => "Например, api.test",
-                "Статус" => "Например, 404", "Метод" => "Например, POST", _ => "Введите значение"
+                "Статус" => "Например, 404", "Метод" => "Например, POST",
+                DurationFilterField => "Например, 500 мс", _ => "Введите значение"
             };
             Hint();
             var label = Input(c.Name, "Метка условия в журнале");
@@ -529,8 +546,15 @@ public sealed partial class MainWindow
             ToolTip.SetTip(enabled, "Учитывать это условие при фильтрации.");
             var row = NewRow();
             SizeLabelColumn(row);
-            JournalCondition ReadRow() => new(label.Text ?? "", (string)field.SelectedItem!, (string)op.SelectedItem!,
-                value.Text ?? "", enabled.IsChecked == true);
+            JournalCondition ReadRow()
+            {
+                string selectedField = (string)field.SelectedItem!;
+                string selectedOperator = (string)op.SelectedItem!;
+                if (selectedField == DurationFilterField)
+                    selectedOperator = DurationComparisons.FirstOrDefault(option => option.Symbol == selectedOperator).Operator
+                        ?? DurationComparisons[0].Operator;
+                return new(label.Text ?? "", selectedField, selectedOperator, value.Text ?? "", enabled.IsChecked == true);
+            }
             int Position() => conditions.FindIndex(item => item.View == row);
             void Move(int offset)
             {
@@ -585,8 +609,18 @@ public sealed partial class MainWindow
             enabled.IsCheckedChanged += (_, _) => changed();
             value.TextChanged += (_, _) => changed();
             label.TextChanged += (_, _) => changed();
-            field.SelectionChanged += (_, _) => { Hint(); changed(); };
-            op.SelectionChanged += (_, _) => changed();
+            field.SelectionChanged += (_, _) =>
+            {
+                var operators = Operators();
+                if (!ReferenceEquals(op.ItemsSource, operators))
+                {
+                    op.ItemsSource = operators;
+                    op.SelectedIndex = 0;
+                }
+                Hint();
+                changed();
+            };
+            op.SelectionChanged += (_, _) => { if (op.SelectedItem != null) changed(); };
             if (focus)
             {
                 value.Focus();
@@ -606,11 +640,15 @@ public sealed partial class MainWindow
         var expander = new Expander { HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = true };
         var loadDraft = Button("Загрузить в черновик", null);
         var update = Button("Обновить набор", null);
+        var create = new Button { Content = "Сохранить как новый набор…", Classes = { "tool" } };
         void RefreshDraft()
         {
+            var draft = read();
             loadDraft.IsEnabled = names.SelectedItem is string;
-            update.IsEnabled = names.SelectedItem is string key && StringComparer.OrdinalIgnoreCase.Equals(draftName(), key) &&
-                sets.TryGetValue(key, out var saved) && !SameFilterSet(read(), saved);
+            create.IsEnabled = !draft.HasInvalidDuration;
+            update.IsEnabled = create.IsEnabled && names.SelectedItem is string key &&
+                StringComparer.OrdinalIgnoreCase.Equals(draftName(), key) &&
+                sets.TryGetValue(key, out var saved) && !SameFilterSet(draft, saved);
         }
         refreshDraft = RefreshDraft;
         void Refresh(string? selected)
@@ -662,8 +700,7 @@ public sealed partial class MainWindow
             sets[name] = value;
             Save(name, $"Набор «{name}» сохранён.");
         }
-        var create = new Button { Content = "Сохранить как новый набор…", Classes = { "tool" } };
-        create.Click += async (_, _) => await NameSet(false);
+        create.Click += async (_, _) => { if (create.IsEnabled) await NameSet(false); };
         loadDraft.Click += (_, _) =>
         {
             if (names.SelectedItem is not string key) return;

@@ -51,7 +51,9 @@
 .\artifacts\TraceDesk-win-x64\TraceDesk.exe
 ```
 
-Скрипт публикует клиент на Avalonia вместе со средой выполнения и jq 1.8.2. Предыдущая сборка сохраняется в `artifacts` под именем `.TraceDesk-win-x64.previous-<идентификатор>`. Скрипт автоматически использует SDK из `.tools\dotnet`, если он есть. Другой SDK можно указать через `-Dotnet`. Для разработки доступны `dotnet build TraceDesk.slnx -c Release` и `dotnet run --project src/TraceDesk.Avalonia`.
+Скрипт публикует клиент Avalonia со средой выполнения, jq 1.8.2 и обновлятором, затем устанавливает готовую папку. Для повторных локальных сборок используйте `.\Build-TraceDesk-Fast.ps1`. Он ставит сборку в ту же папку и переиспользует результаты компиляции из `.tools\avc`. Если рабочий TraceDesk открыт, добавьте `-StopRunningTraceDesk`.
+
+Оба скрипта используют SDK из `.tools\dotnet`, если он есть. Другой SDK можно указать через `-Dotnet`. Для разработки доступны `dotnet build TraceDesk.slnx -c Release` и `dotnet run --project src/TraceDesk.Avalonia`.
 
 Для сборки WPF используйте `.\Publish-TraceDesk.ps1`. Исполняемый файл находится в `artifacts\TraceDesk-WPF-win-x64\TraceDesk.exe`.
 

@@ -87,6 +87,9 @@ public sealed partial class MainWindow
 
     private void ForgetJournalColor(long id) => journalColorMatches.Remove(id);
 
+    private bool NeedsJournalColor(Exchange row) =>
+        !journalColorMatches.ContainsKey(row.Id) && !TryJournalColor(row.Color, out _);
+
     private void ScheduleJournalColorWork()
     {
         if (closing || journalColorScheduled || journalColorWork != null || !journalColorMatcher.HasRules) return;
@@ -98,7 +101,7 @@ public sealed partial class MainWindow
             // Only realized rows need a color. Reading every saved body on rule changes can contend with the journal writer.
             var batch = Journal.GetVisualDescendants().OfType<DataGridRow>()
                 .Select(container => container.DataContext).OfType<Exchange>()
-                .Where(row => !journalColorMatches.ContainsKey(row.Id) && ReferenceEquals(entries.GetValueOrDefault(row.Id), row))
+                .Where(row => NeedsJournalColor(row) && ReferenceEquals(entries.GetValueOrDefault(row.Id), row))
                 .DistinctBy(row => row.Id).ToArray();
             if (batch.Length == 0) return;
             var operation = journalColorWork = new();
@@ -123,10 +126,14 @@ public sealed partial class MainWindow
                 return result;
             }, token);
             if (token.IsCancellationRequested || closing) return;
+            HashSet<long>? changed = null;
             foreach (var (row, rule) in matches)
-                if (ReferenceEquals(entries.GetValueOrDefault(row.Id), row))
-                    journalColorMatches[row.Id] = rule;
-            if (matches.Any(match => match.Rule != null)) RefreshJournalColorVisuals();
+            {
+                if (!ReferenceEquals(entries.GetValueOrDefault(row.Id), row) || !NeedsJournalColor(row)) continue;
+                journalColorMatches[row.Id] = rule;
+                if (rule != null) (changed ??= []).Add(row.Id);
+            }
+            if (changed != null) RefreshJournalColorVisuals(changed);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -151,10 +158,11 @@ public sealed partial class MainWindow
         RefreshJournalColorVisuals();
     }
 
-    private void RefreshJournalColorVisuals()
+    private void RefreshJournalColorVisuals(HashSet<long>? changed = null)
     {
         foreach (var row in Journal.GetVisualDescendants().OfType<DataGridRow>())
-            UpdateJournalColorVisual(row);
+            if (changed is null || row.DataContext is Exchange exchange && changed.Contains(exchange.Id))
+                UpdateJournalColorVisual(row);
     }
 
     private void UpdateJournalColorVisual(DataGridRow visual)
@@ -239,8 +247,10 @@ public sealed partial class MainWindow
         Run(() =>
         {
             session.Annotate(row, row.Pinned, row.Comment, color);
+            ForgetJournalColor(row.Id);
             RefreshJournal();
-            RefreshJournalColorVisuals();
+            RefreshJournalColorVisuals([row.Id]);
+            if (NeedsJournalColor(row)) ScheduleJournalColorWork();
         });
     }
 

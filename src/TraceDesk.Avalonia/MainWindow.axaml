@@ -113,7 +113,7 @@
     <Border Grid.Row="2" x:Name="JournalToolbarBand" Background="{DynamicResource JournalToolbarSurface}"
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
       <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="6,0,14,0" ColumnSpacing="8"
-            SizeChanged="UpdateCaptureButtonLayout">
+            SizeChanged="UpdateJournalToolbarLayout">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="3*" MaxWidth="420" />
@@ -167,7 +167,7 @@
           <Button x:Name="ReproductionStepsButton" Classes="tool command" Content="Шаги" Click="OpenReproductionStepCommands"
                   ToolTip.Tip="Шаги воспроизведения" AutomationProperties.Name="Шаги воспроизведения" />
         </StackPanel>
-        <Grid Grid.Column="1" x:Name="JournalSearchRegion" Classes="journalSearchBox" SizeChanged="UpdateSearchShortcutBadge">
+        <Grid Grid.Column="1" x:Name="JournalSearchRegion" Classes="journalSearchBox" SizeChanged="UpdateJournalToolbarLayout">
           <TextBox x:Name="UrlSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL, методу, статусу…" Padding="2,0"
                    VerticalContentAlignment="Center"
                    AutomationProperties.Name="Поиск по URL, методу, статусу" TextChanged="UrlSearchChanged">

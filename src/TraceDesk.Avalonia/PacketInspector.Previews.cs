@@ -9,7 +9,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using SkiaSharp;
-using System.Collections.ObjectModel;
 using System.Text.Json;
 using TraceDesk.Core;
 
@@ -17,13 +16,18 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class PacketInspector
 {
-    private readonly ObservableCollection<SocketMessage> socketRows = [];
+    private readonly List<SocketMessage> socketRows = [];
+    private readonly SocketFrameView socketFrames = new();
     private readonly DataGridCollectionView socketView;
     private readonly ToolTextEditor socketBody = new("Данные сообщения WebSocket", editable: false);
     private Exchange? previewExchange;
     private bool rawPending;
     private SocketHistory? socketHistory;
     private long socketTotal = -1;
+    private Task? socketRead;
+    private bool socketUpdatesStopped;
+    private bool socketReadFailed;
+    private bool updatingSocketTable;
     private Exchange? imageExchange;
     private bool imagePending;
     private bool decodingImage;
@@ -44,7 +48,10 @@ public sealed partial class PacketInspector
             Header = "Данные", Width = new(1, DataGridLengthUnitType.Star), Binding = new Binding(nameof(SocketMessage.Sample))
         });
         SocketTable.ItemsSource = socketView;
-        SocketTable.SelectionChanged += (_, _) => ShowSocketMessage();
+        SocketTable.SelectionChanged += (_, _) =>
+        {
+            if (!updatingSocketTable) ShowSocketMessage();
+        };
         SetupSocketSearch();
         socketBody.Padding = new Thickness(9, 7);
         socketBody.UseInspectorSearch();
@@ -53,6 +60,7 @@ public sealed partial class PacketInspector
         {
             RefreshSocket();
             if (SocketSearch.Text is { Length: > 0 } query && query != appliedSocketQuery) RestartSocketSearch();
+            else StartSocketSearch();
             RenderImage();
         };
         DetachedFromVisualTree += (_, _) =>
@@ -123,40 +131,88 @@ public sealed partial class PacketInspector
     {
         if (ReferenceEquals(history, socketHistory)) return false;
         socketHistory = history;
+        socketReadFailed = false;
         socketTotal = -1;
         socketRows.Clear();
-        socketMatches = null;
+        appliedSocketQuery = null;
+        searchedSocketTotal = 0;
+        UpdateSocketTable(() => socketFrames.Update(0, [], replace: true));
         RestartSocketSearch();
         return true;
     }
 
-    internal void RefreshSocket()
+    private bool SocketTabVisible => Tabs.SelectedItem == SocketTab && IsEffectivelyVisible && this.IsAttachedToVisualTree();
+
+    internal async void RefreshSocket()
     {
-        if (Tabs.SelectedItem != SocketTab || !IsEffectivelyVisible ||
-            socketHistory?.ReadDelta(socketTotal) is not { } snapshot) return;
-        long dropped = snapshot.Dropped;
-        int retained = (int)Math.Clamp(socketTotal - dropped, 0, socketRows.Count);
-        if (retained == 0)
+        if (socketUpdatesStopped || socketRead != null || !SocketTabVisible ||
+            socketHistory is not { } history || !history.HasChangesSince(socketTotal)) return;
+        long previous = socketTotal;
+        var read = Task.Run(() => history.ReadDelta(previous));
+        socketRead = read;
+        (long Total, long Dropped, SocketMessage[] Messages)? delta;
+        try { delta = await read; }
+        catch (Exception ex)
         {
-            socketRows.Clear();
-            socketMatches?.Clear();
-            pendingSocketMatches.Clear();
+            if (!socketUpdatesStopped && ReferenceEquals(history, socketHistory) && !socketReadFailed)
+            {
+                socketReadFailed = true;
+                SocketCount.Text = "Не удалось прочитать события WebSocket.";
+                AppDiagnostics.Error("Чтение событий WebSocket", ex);
+            }
+            return;
         }
-        else while (socketRows.Count > retained)
+        finally { socketRead = null; }
+        if (socketUpdatesStopped || !SocketTabVisible) return;
+        if (!ReferenceEquals(history, socketHistory))
         {
-            var expired = socketRows[0];
-            socketRows.RemoveAt(0);
-            socketMatches?.Remove(expired);
-            pendingSocketMatches.Remove(expired);
+            RefreshSocket();
+            return;
         }
-        foreach (var message in snapshot.Messages) socketRows.Add(message);
+        if (delta is not { } snapshot) return;
+        socketReadFailed = false;
+        bool reset = snapshot.Total < previous;
+        int retained = reset ? 0 : (int)Math.Clamp(previous - snapshot.Dropped, 0, socketRows.Count);
+        socketRows.RemoveRange(0, socketRows.Count - retained);
+        socketRows.AddRange(snapshot.Messages);
         socketTotal = snapshot.Total;
-        if (SocketSearch.Text is { Length: > 0 })
+        if (reset)
         {
-            pendingSocketMatches.UnionWith(snapshot.Messages);
-            StartSocketSearch();
+            CancelSocketSearch();
+            appliedSocketQuery = null;
+            searchedSocketTotal = 0;
         }
-        UpdateSocketRows();
+        var added = appliedSocketQuery is null ? IndexSocketFrames(snapshot.Messages, socketTotal - snapshot.Messages.LongLength) : [];
+        UpdateSocketTable(() => socketFrames.Update(snapshot.Dropped, added, replace: reset));
+        StartSocketSearch();
+    }
+
+    internal async Task StopSocketUpdates()
+    {
+        socketUpdatesStopped = true;
+        CancelSocketSearch();
+        if (socketRead is { } read)
+            await read.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    private static IEnumerable<(long Index, SocketMessage Message)> IndexSocketFrames(IEnumerable<SocketMessage> messages, long start)
+    {
+        foreach (var message in messages) yield return (start++, message);
+    }
+
+    private void UpdateSocketTable(Action change)
+    {
+        var selected = SocketTable.SelectedItem;
+        updatingSocketTable = true;
+        try
+        {
+            change();
+            if (selected is not null && !ReferenceEquals(selected, SocketTable.SelectedItem) && socketView.Contains(selected))
+                SocketTable.SelectedItem = selected;
+            UpdateSocketRows();
+        }
+        finally { updatingSocketTable = false; }
+        if (!ReferenceEquals(selected, SocketTable.SelectedItem)) ShowSocketMessage();
     }
 
     private void UpdateSocketRows()

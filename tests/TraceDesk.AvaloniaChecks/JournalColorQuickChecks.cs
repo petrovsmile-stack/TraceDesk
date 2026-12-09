@@ -182,15 +182,14 @@ internal static partial class JournalColorChecks
 
         private void CheckNarrowSearch(string? screenshots)
         {
-            var searchRegion = Find<Grid>(owner, "JournalSearchRegion");
             var search = Find<TextBox>(owner, "UrlSearch");
             var journal = Find<DataGrid>(owner, "Journal");
             var shortcut = Find<Border>(owner, "SearchShortcutBadge");
             var clear = Find<Button>(owner, "ClearUrlSearchButton");
             var history = Find<Button>(owner, "UrlHistoryButton");
             var presenter = Find<TextPresenter>(search, "PART_TextPresenter");
-            Check(shortcut.IsEffectivelyVisible == (searchRegion.Bounds.Width >= 170) && history.IsEffectivelyVisible,
-                "the shortcut hint follows the search width and history stays visible at the minimum window width");
+            Check(!shortcut.IsEffectivelyVisible && history.IsEffectivelyVisible,
+                "the narrow toolbar hides the search shortcut hint and keeps history visible");
 
             void TypeStatus()
             {

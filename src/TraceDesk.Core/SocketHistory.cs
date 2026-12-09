@@ -62,6 +62,7 @@ public sealed class SocketHistory : INotifyPropertyChanged
     }
 
     internal void SetDiskTotal(long value) => Interlocked.Exchange(ref total, value);
+    internal bool HasChangesSince(long previousTotal) => Interlocked.Read(ref total) != previousTotal;
     internal long Bytes { get { lock (messages) return bytes; } }
 
     internal void Append(SocketMessage message)
@@ -78,7 +79,7 @@ public sealed class SocketHistory : INotifyPropertyChanged
 
     public (long Total, SocketMessage[] Messages)? ReadSince(long previousTotal)
     {
-        if (Interlocked.Read(ref total) == previousTotal) return null;
+        if (!HasChangesSince(previousTotal)) return null;
         var snapshot = ReadDelta(-1);
         return snapshot is { } data ? (data.Total, data.Messages) : null;
     }
@@ -87,9 +88,7 @@ public sealed class SocketHistory : INotifyPropertyChanged
     {
         if (loadMessages != null)
         {
-            long count = Interlocked.Read(ref total);
-            if (count == previousTotal) return null;
-            return loadMessages(previousTotal);
+            return HasChangesSince(previousTotal) ? loadMessages(previousTotal) : null;
         }
         lock (messages)
         {

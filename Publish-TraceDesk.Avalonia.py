@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Publish self-contained TraceDesk Avalonia ZIPs with third-party notices."""
+"""Publish self-contained TraceDesk Avalonia bundles with third-party notices."""
 
 import argparse
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -49,7 +50,7 @@ PACKAGE_NOTICES = {
 
 
 def publish(args, rid, stage, project=PROJECT, options=()):
-    build = stage / "build"
+    build = stage / "build" if args.build_cache is None else args.build_cache / project
     output = stage / "publish"
     command = [
         args.dotnet, "publish", str(ROOT / "src" / project), "-c", "Release", "-r", rid,
@@ -218,6 +219,19 @@ def build(args, rid, stage):
     install_manifest = bundle if rid == "win-x64" else bundle / "Contents" / "Resources"
     files = sorted(path.relative_to(bundle).as_posix() for path in bundle.rglob("*") if path.is_file())
     (install_manifest / ".tracedesk-install-files").write_text("\n".join(files) + "\n", encoding="utf-8")
+    if args.bundle_directory is not None:
+        destination = args.bundle_directory.absolute()
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            return bundle.rename(destination)
+        except OSError as error:
+            if error.errno != errno.EXDEV and getattr(error, "winerror", None) != 17:
+                raise
+        # A custom installation directory may be on another volume.
+        shutil.copytree(bundle, destination)
+        return destination
     archive_path = stage / f"TraceDesk-{version}-{rid}.zip"
     write_zip(bundle, archive_path, executable, licenses)
     return archive_path
@@ -229,7 +243,17 @@ def main():
     parser.add_argument("--rid", action="append", choices=RIDS, help="Build this target. Defaults to all three.")
     parser.add_argument("--source", action="append", default=[], help="Optional NuGet source for restore.")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts", help="Destination for the ZIP archives.")
+    parser.add_argument("--bundle-directory", type=Path,
+                        help="Publish win-x64 to a new directory without creating an archive.")
+    parser.add_argument("--build-cache", type=Path,
+                        help="Reuse intermediate MSBuild files for a local Windows build.")
     args = parser.parse_args()
+    if args.bundle_directory is not None and args.rid != ["win-x64"]:
+        parser.error("--bundle-directory requires --rid win-x64")
+    if args.build_cache is not None:
+        if args.bundle_directory is None:
+            parser.error("--build-cache requires --bundle-directory")
+        args.build_cache = args.build_cache.resolve()
     dotnet = shutil.which(args.dotnet)
     if dotnet is None:
         parser.error(f".NET SDK not found: {args.dotnet}")
@@ -238,15 +262,17 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".avalonia-publish-", dir=args.output) as temporary:
         staging = Path(temporary)
-        archives = []
+        outputs = []
         for rid in dict.fromkeys(args.rid or RIDS):
             stage = staging / rid
             stage.mkdir()
-            archives.append(build(args, rid, stage))
-        for archive in archives:
-            destination = args.output / archive.name
-            archive.replace(destination)
-            print(destination, flush=True)
+            outputs.append(build(args, rid, stage))
+        for output in outputs:
+            if args.bundle_directory is None:
+                destination = args.output / output.name
+                output.replace(destination)
+                output = destination
+            print(output, flush=True)
 
 
 if __name__ == "__main__":

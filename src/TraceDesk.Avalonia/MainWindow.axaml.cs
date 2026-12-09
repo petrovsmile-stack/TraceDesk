@@ -245,6 +245,7 @@ public sealed partial class MainWindow : Window
         filterWork?.Cancel();
         incrementalFilterWork?.Cancel();
         await StopJournalColors();
+        await ResponseInspector.StopSocketUpdates();
         urlDebounce.Stop();
         StopRuleTools();
         foreach (var tab in workTabs.ToArray()) CloseWorkspace(tab.Page);
@@ -316,8 +317,12 @@ public sealed partial class MainWindow : Window
     private string? NetworkProxyAddress => session.Running && session.NetworkAddress is { } address
         ? $"{address}:{session.Port}" : null;
 
-    private void UpdateCaptureButtonLayout(object? sender, SizeChangedEventArgs e) =>
-        CaptureLabel.IsVisible = e.NewSize.Width >= 980;
+    private void UpdateJournalToolbarLayout(object? sender, SizeChangedEventArgs e)
+    {
+        bool showLabels = JournalToolbar.Bounds.Width >= 980;
+        CaptureLabel.IsVisible = FilterLabel.IsVisible = showLabels;
+        SearchShortcutBadge.IsVisible = showLabels && JournalSearchRegion.Bounds.Width >= 170;
+    }
 
     private void UpdateCaptureStatus()
     {

@@ -4,7 +4,9 @@ Builds and installs the self-contained TraceDesk Windows x64 bundle.
 .DESCRIPTION
 Requires PowerShell, Python 3.11+ and the .NET 10 SDK. By default the bundle
 is installed in artifacts\TraceDesk-win-x64 relative to this script.
-An existing bundle is kept as a backup beside the new one.
+An existing bundle is replaced after the new package has been built and checked.
+.PARAMETER Incremental
+Reuses MSBuild outputs and intermediate files from .tools\avc.
 .PARAMETER StopRunningTraceDesk
 Closes the TraceDesk window gracefully and stops its MCP helper before
 replacing the bundle. Applies only to processes running from the destination.
@@ -15,6 +17,7 @@ param(
     [string]$Dotnet,
     [string]$Python = 'python',
     [string[]]$Source,
+    [switch]$Incremental,
     [switch]$StopRunningTraceDesk
 )
 
@@ -78,9 +81,11 @@ $target = Join-Path $artifacts.FullName $name
 $id = [guid]::NewGuid().ToString('N').Substring(0, 12)
 # Keep the publisher's nested MSBuild paths short, regardless of the destination.
 $publishStage = Join-Path $toolsDirectory.FullName "avp-$id"
-$extractStage = Join-Path $artifacts.FullName ".avx-$id"
-$backup = Join-Path $artifacts.FullName ".$name.previous-$id"
+$installStage = Join-Path $artifacts.FullName ".avi-$id"
+$rollbackPath = Join-Path $installStage 'rollback'
+$restorePending = $false
 $lock = [IO.File]::Open((Join-Path $artifacts.FullName ".$name.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
+$cacheLock = $null
 $savedCliHome = $env:DOTNET_CLI_HOME
 $savedPackages = $env:NUGET_PACKAGES
 $savedNodeReuse = $env:MSBUILDDISABLENODEREUSE
@@ -94,6 +99,12 @@ try {
     }
 
     [IO.Directory]::CreateDirectory($publishStage) | Out-Null
+    $installation = [IO.Directory]::CreateDirectory($installStage)
+    if (($installation.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $installation.FullName -ne $installStage) {
+        throw 'The installation staging directory is invalid.'
+    }
+    $bundlePath = Join-Path $installation.FullName $name
     if (-not $env:DOTNET_CLI_HOME) { $env:DOTNET_CLI_HOME = $tools }
     if (-not $env:NUGET_PACKAGES -and (Test-Path -LiteralPath $localPackages -PathType Container)) {
         $env:NUGET_PACKAGES = $localPackages
@@ -101,22 +112,23 @@ try {
     $env:MSBUILDDISABLENODEREUSE = '1'
     $env:UseSharedCompilation = 'false'
     $publishArgs = @((Join-Path $PSScriptRoot 'Publish-TraceDesk.Avalonia.py'),
-        '--rid', 'win-x64', '--dotnet', $dotnetExe, '--output', $publishStage)
+        '--rid', 'win-x64', '--dotnet', $dotnetExe, '--output', $publishStage, '--bundle-directory', $bundlePath)
+    if ($Incremental) {
+        $cacheLock = [IO.File]::Open((Join-Path $toolsDirectory.FullName 'avc.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        $publishArgs += @('--build-cache', (Join-Path $toolsDirectory.FullName 'avc'))
+    }
     foreach ($feed in $Source) { $publishArgs += @('--source', $feed) }
     & $pythonExe @publishArgs
     if ($LASTEXITCODE -ne 0) { throw "Avalonia publish failed (exit code $LASTEXITCODE)." }
 
-    $archives = @(Get-ChildItem -LiteralPath $publishStage -File -Filter 'TraceDesk-*-win-x64.zip')
-    if ($archives.Count -ne 1) { throw 'Expected one Windows x64 archive from the publisher.' }
-    Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $extractStage
-    $bundlePath = Join-Path $extractStage $name
     $bundle = Get-Item -LiteralPath $bundlePath
     if (!$bundle.PSIsContainer -or ($bundle.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $bundle.FullName -ne $bundlePath) {
-        throw 'The extracted application directory is invalid.'
+        throw 'The published application directory is invalid.'
     }
     $appHostName = 'TraceDesk.Avalonia.exe'
-    foreach ($file in @($appHostName, 'TraceDesk.Avalonia.dll', 'coreclr.dll', 'jq.exe', 'licenses\THIRD-PARTY-NOTICES.txt')) {
+    foreach ($file in @($appHostName, 'TraceDesk.Avalonia.dll', 'TraceDesk.Updater.exe', 'coreclr.dll', 'jq.exe',
+            '.tracedesk-install-files', 'licenses\THIRD-PARTY-NOTICES.txt')) {
         if (!(Test-Path -LiteralPath (Join-Path $bundle.FullName $file) -PathType Leaf)) {
             throw "Missing application file: $file"
         }
@@ -127,8 +139,13 @@ try {
     $executable = Join-Path $target $executableName
     if ($previous) {
         if ($StopRunningTraceDesk) { Stop-TraceDeskInBundle $target }
+        $previous.Refresh()
+        if (!$previous.Exists -or ($previous.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "The bundle destination changed during the build: $target"
+        }
         try {
-            [IO.Directory]::Move($target, $backup)
+            [IO.Directory]::Move($target, $rollbackPath)
+            $restorePending = $true
         }
         catch [IO.IOException] {
             $code = $_.Exception.GetBaseException().HResult -band 0xffff
@@ -143,13 +160,16 @@ try {
         [IO.Directory]::Move($bundle.FullName, $target)
         $installed = $true
         if ((Get-FileHash -LiteralPath $executable).Hash -ne $hash) { throw 'The installed executable hash differs from the package.' }
+        $restorePending = $false
     }
     catch {
         if ($installed) { [IO.Directory]::Move($target, $bundle.FullName) }
-        if ($previous) { [IO.Directory]::Move($backup, $target) }
+        if ($restorePending) {
+            [IO.Directory]::Move($rollbackPath, $target)
+            $restorePending = $false
+        }
         throw
     }
-    if ($previous) { Write-Host "Previous build: $backup" }
     Write-Output $executable
 }
 finally {
@@ -157,8 +177,13 @@ finally {
     $env:NUGET_PACKAGES = $savedPackages
     $env:MSBUILDDISABLENODEREUSE = $savedNodeReuse
     $env:UseSharedCompilation = $savedSharedCompilation
+    if ($cacheLock) { $cacheLock.Dispose() }
     $lock.Dispose()
-    foreach ($path in @($publishStage, $extractStage)) {
+    foreach ($path in @($publishStage, $installStage)) {
+        if ($path -eq $installStage -and $restorePending) {
+            Write-Warning "Could not restore the previous build. It is still available at $rollbackPath"
+            continue
+        }
         $stageDirectory = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
         if ($stageDirectory -and $stageDirectory.PSIsContainer -and $stageDirectory.FullName -eq $path -and
                 $stageDirectory.Parent.FullName -eq [IO.Path]::GetDirectoryName($path) -and

@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using System.Globalization;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -15,8 +16,12 @@ namespace TraceDesk.Avalonia;
 public sealed partial class MainWindow
 {
     private static readonly string[] FilterFields = ["URL", "Хост", "Путь", "Метод", "Статус", "Алиас",
-        "Тело запроса", "Тело ответа", "Заголовки запроса", "Заголовки ответа", "Всё"];
+        "Тело запроса", "Тело ответа", "Заголовки запроса", "Заголовки ответа", DurationFilterField, "Всё"];
     private static readonly string[] FilterOperators = ["содержит", "не содержит", "равно", "не равно"];
+    private const string DurationFilterField = "Длительность";
+    private static readonly (string Symbol, string Operator)[] DurationComparisons =
+        [(">", "больше"), ("≥", "не меньше"), ("<", "меньше"), ("≤", "не больше"), ("=", "равно")];
+    private static readonly string[] DurationFilterOperators = DurationComparisons.Select(option => option.Symbol).ToArray();
     private static readonly string[] FilterMethods = ["Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS"];
     private static readonly string[] FilterStatuses = ["Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx"];
     private static readonly Dictionary<JournalResourceType, (string Caption, string Hint)> FilterResourceTypes = new()
@@ -44,11 +49,41 @@ public sealed partial class MainWindow
     }
     private sealed record JournalCondition(string Name, string Field, string Operator, string Value, bool Enabled)
     {
+        private readonly long durationThreshold = Field == DurationFilterField &&
+            long.TryParse(Value.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long ms) ? ms : -1;
+
         internal bool Active => Enabled && !string.IsNullOrWhiteSpace(Value);
+        internal bool HasInvalidDuration => Field == DurationFilterField && !string.IsNullOrWhiteSpace(Value) && durationThreshold < 0;
+        private string ConditionValue => Field == DurationFilterField ? $"{Value.Trim()} мс" : $"«{Value}»";
+        private string DurationTagValue => durationThreshold > 1000
+            ? (durationThreshold / 1000m).ToString("0.##", CultureInfo.GetCultureInfo("ru-RU")) + "с"
+            : ConditionValue;
+        internal string OperatorLabel => Field == DurationFilterField
+            ? DurationComparisons.FirstOrDefault(option => option.Operator == Operator).Symbol ?? Operator
+            : Operator;
+        internal string Description => $"{Field} {OperatorLabel} {ConditionValue}";
+        internal string TagCaption => !string.IsNullOrWhiteSpace(Name) ? Name :
+            Field == DurationFilterField ? $"{OperatorLabel} {DurationTagValue}" : Value;
         internal bool ReadsPayload => Active && Field is "Тело запроса" or "Тело ответа" or
             "Заголовки запроса" or "Заголовки ответа" or "Всё";
         internal bool Matches(Exchange row)
         {
+            if (Field == DurationFilterField)
+            {
+                long duration = row.DurationMs;
+                // HAR entries without a time are stored as zero milliseconds.
+                if (durationThreshold < 0 || duration < 0 || (duration == 0 && row.ImportedFileName != null)) return false;
+                return Operator switch
+                {
+                    "больше" => duration > durationThreshold,
+                    "не меньше" => duration >= durationThreshold,
+                    "меньше" => duration < durationThreshold,
+                    "не больше" => duration <= durationThreshold,
+                    "равно" => duration == durationThreshold,
+                    _ => false
+                };
+            }
+
             bool exact = Operator is "равно" or "не равно";
             bool Test(string value) => exact ? value.Equals(Value, StringComparison.OrdinalIgnoreCase)
                 : value.Contains(Value, StringComparison.OrdinalIgnoreCase);
@@ -79,6 +114,7 @@ public sealed partial class MainWindow
         int[]? StatusClasses = null, bool MatchAnyGroup = false, string[]? DisabledQuickFilters = null,
         JournalResourceType[]? ResourceTypes = null)
     {
+        internal bool HasInvalidDuration => Groups.Any(group => group.Conditions.Any(condition => condition.HasInvalidDuration));
         internal int[] ReadStatuses() => (StatusClasses ?? [Status]).Where(s => s is >= 1 and <= 5).Distinct().Order().ToArray();
         internal int ActiveMethod => Method > 0 && Method < FilterMethods.Length && QuickEnabled(FilterMethods[Method]) ? Method : 0;
         internal int[] ReadActiveStatuses() => ReadStatuses().Where(status => QuickEnabled(FilterStatuses[status])).ToArray();
@@ -162,8 +198,7 @@ public sealed partial class MainWindow
                 int index = conditionIndex;
                 var condition = conditions[index];
                 if (string.IsNullOrWhiteSpace(condition.Value)) continue;
-                string caption = string.IsNullOrWhiteSpace(condition.Name) ? condition.Value : condition.Name;
-                AddFilterTag(caption, condition.Enabled, $"{groupCaption}: {condition.Field} {condition.Operator} «{condition.Value}»",
+                AddFilterTag(condition.TagCaption, condition.Enabled, $"{groupCaption}: {condition.Description}",
                     () => ChangeCondition(group, index, remove: true), () => ChangeCondition(group, index, remove: false));
             }
         }
@@ -286,11 +321,6 @@ public sealed partial class MainWindow
         ClearFiltersButton.IsEnabled = viewedReproductionStep == null && HasJournalConditions;
     }
 
-    private void UpdateSearchShortcutBadge(object? sender, SizeChangedEventArgs e)
-    {
-        SearchShortcutBadge.IsVisible = e.NewSize.Width >= 170;
-    }
-
     private static JournalFilterSet NormalizeFilterSet(JournalFilterSet set)
     {
         var statuses = set.ReadStatuses();
@@ -332,7 +362,7 @@ public sealed partial class MainWindow
         var groups = new List<string>();
         foreach (var group in set.Groups)
         {
-            var active = group.Conditions.Where(c => c.Active).Select(c => $"{c.Field} {c.Operator} «{c.Value}»").ToArray();
+            var active = group.Conditions.Where(c => c.Active).Select(c => c.Description).ToArray();
             if (active.Length > 0) groups.Add(active.Length == 1 ? active[0] :
                 "(" + string.Join(group.RequireAll ? " И " : " ИЛИ ", active) + ")");
         }

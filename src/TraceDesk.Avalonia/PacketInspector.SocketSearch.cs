@@ -9,14 +9,15 @@ namespace TraceDesk.Avalonia;
 public sealed partial class PacketInspector
 {
     private readonly DispatcherTimer socketSearchDebounce = new() { Interval = TimeSpan.FromMilliseconds(120) };
-    private readonly HashSet<SocketMessage> pendingSocketMatches = new(ReferenceEqualityComparer.Instance);
     private CancellationTokenSource? socketSearchWork;
-    private HashSet<SocketMessage>? socketMatches;
     private string? appliedSocketQuery;
+    private long searchedSocketTotal;
+
+    private long FirstRetainedSocketIndex => Math.Max(0, socketTotal - socketRows.Count);
 
     private void SetupSocketSearch()
     {
-        SocketDirectionFilter.SelectionChanged += (_, _) => ApplySocketFilters();
+        SocketDirectionFilter.SelectionChanged += (_, _) => ApplySocketDirection();
         SocketSearch.TextChanged += (_, _) => RestartSocketSearch();
         CloseSocketSearchButton.Click += (_, _) => CloseSocketSearch(focusTable: true);
         socketSearchDebounce.Tick += (_, _) =>
@@ -47,8 +48,6 @@ public sealed partial class PacketInspector
         socketSearchDebounce.Stop();
         socketSearchWork?.Cancel();
         socketSearchWork = null;
-        pendingSocketMatches.Clear();
-        appliedSocketQuery = null;
     }
 
     private void RestartSocketSearch()
@@ -56,8 +55,14 @@ public sealed partial class PacketInspector
         CancelSocketSearch();
         if (string.IsNullOrEmpty(SocketSearch.Text))
         {
-            socketMatches = null;
-            ApplySocketFilters();
+            if (appliedSocketQuery is null) UpdateSocketRows();
+            else
+            {
+                appliedSocketQuery = null;
+                searchedSocketTotal = 0;
+                long first = FirstRetainedSocketIndex;
+                UpdateSocketTable(() => socketFrames.Update(first, IndexSocketFrames(socketRows, first), replace: true));
+            }
         }
         else
         {
@@ -68,27 +73,26 @@ public sealed partial class PacketInspector
 
     private async void StartSocketSearch()
     {
-        if (socketSearchWork != null || socketSearchDebounce.IsEnabled || SocketSearch.Text is not { Length: > 0 } query) return;
+        if (socketUpdatesStopped || !SocketTabVisible || socketSearchWork != null || socketSearchDebounce.IsEnabled ||
+            SocketSearch.Text is not { Length: > 0 } query) return;
         bool rebuild = query != appliedSocketQuery;
-        if (!rebuild && pendingSocketMatches.Count == 0) return;
+        long first = FirstRetainedSocketIndex;
+        long start = rebuild ? first : Math.Max(first, searchedSocketTotal);
+        long end = Math.Max(0, socketTotal);
+        if (!rebuild && start == end) return;
 
         using var operation = new CancellationTokenSource();
         socketSearchWork = operation;
-        long observedTotal = socketTotal;
-        var candidates = rebuild ? socketRows.ToArray() : pendingSocketMatches.ToArray();
-        pendingSocketMatches.Clear();
+        var candidates = new SocketMessage[(int)(end - start)];
+        socketRows.CopyTo((int)(start - first), candidates, 0, candidates.Length);
         try
         {
-            var matches = await Task.Run(() => FindSocketMatches(candidates, query, operation.Token), operation.Token);
-            if (operation.IsCancellationRequested || query != SocketSearch.Text) return;
-
-            // A live update can evict candidates while the background search is running.
-            if (observedTotal != socketTotal)
-                matches.IntersectWith(new HashSet<SocketMessage>(socketRows, ReferenceEqualityComparer.Instance));
-            if (rebuild) socketMatches = matches;
-            else socketMatches!.UnionWith(matches);
+            var matches = await Task.Run(() => FindSocketMatches(candidates, start, query, operation.Token), operation.Token);
+            if (operation.IsCancellationRequested || query != SocketSearch.Text || !SocketTabVisible) return;
+            long retained = FirstRetainedSocketIndex;
+            searchedSocketTotal = end;
             appliedSocketQuery = query;
-            ApplySocketFilters();
+            UpdateSocketTable(() => socketFrames.Update(retained, matches.Where(frame => frame.Index >= retained), replace: rebuild));
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         finally
@@ -96,36 +100,29 @@ public sealed partial class PacketInspector
             if (ReferenceEquals(socketSearchWork, operation))
             {
                 socketSearchWork = null;
-                if (pendingSocketMatches.Count != 0) StartSocketSearch();
+                if (socketTotal > end && query == appliedSocketQuery) StartSocketSearch();
             }
         }
     }
 
-    private void ApplySocketFilters()
+    private void ApplySocketDirection()
     {
         string? direction = (SocketDirectionFilter.SelectedItem as ComboBoxItem)?.Tag as string;
-        var matches = socketMatches;
-        var selected = SocketTable.SelectedItem as SocketMessage;
-        socketView.Filter = direction is null && matches is null ? null : item =>
-        {
-            var message = (SocketMessage)item;
-            return (direction is null || message.Direction == direction) && (matches is null || matches.Contains(message));
-        };
-        if (selected is not null && socketView.Contains(selected)) SocketTable.SelectedItem = selected;
-        UpdateSocketRows();
+        UpdateSocketTable(() => socketView.Filter = direction is null ? null : item => ((SocketMessage)item).Direction == direction);
     }
 
-    private static HashSet<SocketMessage> FindSocketMatches(SocketMessage[] candidates, string query, CancellationToken token)
+    private static List<(long Index, SocketMessage Message)> FindSocketMatches(
+        SocketMessage[] candidates, long start, string query, CancellationToken token)
     {
-        var matches = new HashSet<SocketMessage>(ReferenceEqualityComparer.Instance);
+        var matches = new List<(long, SocketMessage)>();
         var hex = HexSocketSearch.Parse(query);
-        foreach (var message in candidates)
+        foreach (var (index, message) in IndexSocketFrames(candidates, start))
         {
             token.ThrowIfCancellationRequested();
             if (message.Preview.Length == 0) continue;
             bool found = message.Kind == "text" ? ContainsSocketText(message.Preview, query)
                 : hex != null && hex.Contains(message.Preview);
-            if (found) matches.Add(message);
+            if (found) matches.Add((index, message));
         }
         return matches;
     }

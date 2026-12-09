@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         Journal.LoadingRow += (_, e) =>
         {
             UpdateJournalColorVisual(e.Row);
-            if (e.Row.DataContext is Exchange row && !journalColorMatches.ContainsKey(row.Id))
+            if (e.Row.DataContext is Exchange row && NeedsJournalColor(row))
                 ScheduleJournalColorWork();
         };
         Journal.AddHandler(PointerPressedEvent, (_, e) =>
