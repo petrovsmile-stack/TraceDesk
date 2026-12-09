@@ -209,13 +209,7 @@
           </Button>
           <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
                   AutomationProperties.Name="Применить набор…" ToolTip.Tip="Применить набор…">
-            <StackPanel Orientation="Horizontal" Spacing="3">
-              <StackPanel x:Name="AppliedFilterSetLabelPanel" IsVisible="False" VerticalAlignment="Center">
-                <TextBlock x:Name="AppliedFilterSetLabel" MaxWidth="110" TextTrimming="CharacterEllipsis" FontSize="11" />
-                <TextBlock x:Name="AppliedFilterSetChanged" Text="изменён" IsVisible="False" Classes="muted" FontSize="10" />
-              </StackPanel>
-              <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
-            </StackPanel>
+            <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
           </Button>
           <Button x:Name="ClearFiltersButton" Classes="tool command" Click="ClearSimpleFilters" IsEnabled="False"
                   AutomationProperties.Name="Сбросить условия" ToolTip.Tip="Сбросить условия">

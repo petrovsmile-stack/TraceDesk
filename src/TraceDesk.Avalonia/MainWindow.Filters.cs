@@ -171,7 +171,7 @@ public sealed partial class MainWindow
 
     private void UpdateFilterLabel()
     {
-        UpdateAppliedFilterSetLabel();
+        UpdateFilterSetsButtonHint();
         int count = filterGroups.Sum(group => group.Conditions.Count(condition => condition.Active)) +
             (selectedMethod > 0 ? 1 : 0) + selectedStatuses.Length + selectedProtocols.Length +
             selectedResourceTypes.Length - disabledQuickFilters.Length;
@@ -206,16 +206,12 @@ public sealed partial class MainWindow
         UpdateSearchCommands();
     }
 
-    private void UpdateAppliedFilterSetLabel()
+    private void UpdateFilterSetsButtonHint()
     {
         string? name = journalConfig.AppliedFilterSetName;
         bool modified = name != null && journalConfig.FilterSets.TryGetValue(name, out var saved) &&
             !SameFilterSet(CurrentFilter(), saved);
-        string? label = name == null ? null : $"Набор: {name}";
-        AppliedFilterSetLabel.Text = label;
-        AppliedFilterSetLabelPanel.IsVisible = label != null;
-        AppliedFilterSetChanged.IsVisible = modified;
-        string action = label == null ? "Применить набор…" : $"Применить набор… · {label}" + (modified ? " · изменён" : "");
+        string action = name == null ? "Применить набор…" : $"Применить набор… · Набор: {name}" + (modified ? " · изменён" : "");
         AutomationProperties.SetName(FilterSetsButton, action);
         ToolTip.SetTip(FilterSetsButton, action);
     }

@@ -285,17 +285,15 @@ static void CheckJournalFilterAppearance(MainWindow owner)
         app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
         dialog.Width = dialog.MinWidth;
         dialog.Height = dialog.MinHeight;
-        Wait(() => dialog.ClientSize.Width == dialog.MinWidth && method.FontSize == 20 &&
-            Position(status).Y > Position(method).Y + method.Bounds.Height);
+        Wait(() => dialog.ClientSize.Width == dialog.MinWidth && method.FontSize == 20);
+        dialog.UpdateLayout();
         var selected = method.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "Все методы");
         var glyph = method.GetVisualDescendants().OfType<PathIcon>().Single(icon => icon.Name == "DropDownGlyph");
         var measurement = new FormattedText(selected.Text!, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface(selected.FontFamily, selected.FontStyle, selected.FontWeight, selected.FontStretch), selected.FontSize, selected.Foreground);
         Check(Position(selected).X + measurement.Width <= Position(glyph).X &&
             Position(status).X + status.Bounds.Width <= dialog.ClientSize.Width - 16,
-            "at minimum width and font 20 the method is readable and the status chips wrap inside the dialog");
-        Check(Math.Abs(status.Bounds.Height - method.Bounds.Height) <= 1,
-            $"wrapped status chips still match the request method height at font 20 ({status.Bounds.Height} and {method.Bounds.Height})");
+            "at minimum width and font 20 the method and status chips fit inside the dialog");
     }
     finally
     {
@@ -489,13 +487,17 @@ static void CheckJournalFilterEditor(MainWindow owner)
         "closing filter settings discards the draft and returns focus to the journal filter button");
     var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса");
     var quickChips = new[] { "HTTP", "HTTPS", "WS", "1xx", "2xx", "3xx", "4xx", "5xx" }.Select(label => Chip(dialog, label)).ToArray();
+    double originalWidth = dialog.Width;
+    dialog.Width = 736;
+    Wait(() => Math.Abs(dialog.ClientSize.Width - 736) <= 1);
+    dialog.UpdateLayout();
     Wait(() => method.Bounds.Height > 0 && quickChips.All(chip => chip.Bounds.Height > 0));
-    Check(!method.FindAncestorOfType<WrapPanel>()!.GetVisualDescendants().OfType<TextBlock>().Any(label =>
-        label.IsEffectivelyVisible && label.Text is "Метод запроса" or "Протокол" or "Статус ответа"),
-        "quick filters have no visible captions above their controls");
-    Check(quickChips.All(chip => chip.Bounds.Height == method.Bounds.Height &&
-        chip.TranslatePoint(default, dialog)!.Value.Y == method.TranslatePoint(default, dialog)!.Value.Y),
-        "protocol and status chips align with the request method");
+    Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, dialog)!.Value;
+    Check(quickChips.Skip(3).All(chip => Math.Abs(Center(chip).Y - Center(method).Y) <= 1) &&
+        quickChips.Take(3).All(chip => Center(chip).Y > Center(method).Y) &&
+        Math.Abs(Center(Chip(dialog, "Fetch/XHR")).Y - Center(quickChips[0]).Y) <= 1,
+        "at 736 DIP quick filters pair method with status and protocol with resource");
+    dialog.Width = originalWidth;
 
     var labels = Chip(dialog, "Метки условий");
     var conditionLabel = dialog.GetVisualDescendants().OfType<TextBox>()
@@ -545,43 +547,123 @@ static void CheckJournalFilterEditor(MainWindow owner)
     int before = journal.ItemsSource.Cast<Exchange>().Count();
     Wait(() => HasText(dialog, "Будет показано 2 из"));
     Check(before > 2 && before == journal.ItemsSource.Cast<Exchange>().Count(), "filter preview uses draft groups without changing the journal");
-    var expander = dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true);
-    expander.IsExpanded = true;
+    SelectingItemsControl PresetSelector(Window editor) => editor.GetVisualDescendants().OfType<SelectingItemsControl>()
+        .Single(control => control.IsEffectivelyVisible &&
+            AutomationProperties.GetName(control) is "Сохранённый набор" or "Сохранённые наборы");
+    static Button SaveMenu(Window editor) => editor.GetVisualDescendants().OfType<Button>()
+        .Single(button => AutomationProperties.GetName(button) == "Сохранить набор…");
+    static MenuItem SaveCommand(Window editor, string label) =>
+        ((MenuFlyout)SaveMenu(editor).Flyout!).Items.OfType<MenuItem>().Single(item => Equals(item.Header, label));
+    static void PressSaveCommand(Window editor, string label)
+    {
+        var trigger = SaveMenu(editor);
+        var menu = (MenuFlyout)trigger.Flyout!;
+        menu.ShowAt(trigger);
+        var item = SaveCommand(editor, label);
+        Check(item.IsEffectivelyVisible && item.IsEnabled, $"save action is available ({label})");
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Hide();
+    }
+    void UpdatePreset(Window editor)
+    {
+        PressSaveCommand(editor, "Обновить набор…");
+        var confirm = editor.OwnedWindows.Single(w => w.IsVisible);
+        Press(confirm, "Обновить набор");
+        Wait(() => !confirm.IsVisible);
+    }
+    var picker = PresetSelector(dialog);
+    Check(picker.ItemCount == 0 && HasText(dialog, "Без набора"),
+        "the editor identifies custom conditions even before the first preset is saved");
     var app = (App)Application.Current!;
     foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
     {
         app.ApplyTheme(theme);
-        var header = expander.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().First();
-        Wait(() => Equals(header.Background, app.Resources["SurfaceAlt"]) &&
-            expander.GetVisualDescendants().OfType<Border>().Any(b => b.TemplatedParent == expander && Equals(b.Background, app.Resources["Surface"])));
-        Check(Equals(header.Foreground, app.Resources["Ink"]), $"saved filter presets use the active palette ({theme})");
+        var sidebar = dialog.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("filterPresetSidebar"));
+        Wait(() => Equals(sidebar.Background, app.Resources["FilterGroupSurface"]));
+        Check(Equals(sidebar.BorderBrush, app.Resources["Line"]), $"saved filter sidebar uses the active palette ({theme})");
     }
-    Press(dialog, "Сохранить как новый набор…");
-    var naming = dialog.OwnedWindows.Single();
-    Wait(() => naming.GetVisualDescendants().OfType<TextBox>().Any());
-    naming.GetVisualDescendants().OfType<TextBox>().Single().Text = "API";
-    Press(naming, "Сохранить");
-    Wait(() => !naming.IsVisible && HasText(dialog, "Набор «API» сохранён"));
-    Check(owner.OwnedWindows.Single(w => w.Title == dialog.Title && w.IsVisible) == dialog,
-        "saving a filter preset leaves a single filter editor open");
+    void CreatePreset(Window editor, string name)
+    {
+        PressSaveCommand(editor, "Сохранить как новый…");
+        var naming = editor.OwnedWindows.Single(w => w.IsVisible);
+        Wait(() => naming.GetVisualDescendants().OfType<TextBox>().Any());
+        naming.GetVisualDescendants().OfType<TextBox>().Single().Text = name;
+        Press(naming, "Сохранить");
+        Wait(() => !naming.IsVisible && HasText(editor, $"Набор «{name}» сохранён"));
+    }
+    CreatePreset(dialog, "API");
+    string copyName = "Копия набора с длинным именем для проверки размеров панели фильтров";
+    CreatePreset(dialog, copyName);
+    Check(Equals(picker.SelectedItem, copyName) && journal.ItemsSource.Cast<Exchange>().Count() == before,
+        "saving a copy selects the new preset and leaves both the editor and the journal in place");
+    double filterWidth = dialog.Width;
+    dialog.Width = dialog.MinWidth;
+    Wait(() => dialog.ClientSize.Width <= dialog.MinWidth + 1);
+    dialog.UpdateLayout();
+    var compactPicker = (ComboBox)PresetSelector(dialog);
+    var saveMenu = SaveMenu(dialog);
+    var applyPreset = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Применить к журналу"));
+    Check(compactPicker.TranslatePoint(default, dialog)!.Value.Y < method.TranslatePoint(default, dialog)!.Value.Y &&
+        compactPicker.Bounds.Width > 150 && Equals(ToolTip.GetTip(compactPicker), copyName),
+        $"the selector is above the quick filters and fits a long name at minimum width ({compactPicker.Bounds.Width:F0} DIP)");
+    var savePosition = saveMenu.TranslatePoint(default, dialog)!.Value;
+    var applyPosition = applyPreset.TranslatePoint(default, dialog)!.Value;
+    Check(Math.Abs(savePosition.Y - applyPosition.Y) <= 1 &&
+        applyPosition.X + applyPreset.Bounds.Width <= dialog.ClientSize.Width + 1,
+        $"save and apply actions fit side by side at minimum width (save {savePosition}, apply {applyPosition}, width {applyPreset.Bounds.Width})");
+    dialog.Width = filterWidth;
     Press(dialog, "Отмена");
     dialog = Open();
     Check(Values(dialog).Single().Text is null or "", "cancel discards filter edits");
-    dialog.GetVisualDescendants().OfType<Expander>().Single(e => e.Header?.ToString()?.StartsWith("Сохранённые наборы") == true).IsExpanded = true;
-    Wait(() => dialog.GetVisualDescendants().OfType<ComboBox>().Any(b => AutomationProperties.GetName(b) == "Сохранённый набор" && b.IsEffectivelyVisible));
-    dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Сохранённый набор").SelectedItem = "API";
-    Check(Values(dialog).Single().Text is null or "", "selecting a preset waits for the draft load command");
-    Press(dialog, "Загрузить в черновик");
-    Check(journal.ItemsSource.Cast<Exchange>().Count() == before, "loading the preset into the draft leaves the journal unchanged");
+    picker = PresetSelector(dialog);
+    picker.SelectedItem = "API";
+    Wait(() => Values(dialog).Any(field => field.Text == "filter-preview.test"));
+    Check(journal.ItemsSource.Cast<Exchange>().Count() == before, "selecting a preset loads its conditions without changing the journal");
     Check(HasText(dialog, "Заявки"), "the preset restores the group name as a heading");
     Check(Chip(dialog, "HTTPS").IsChecked == true && Chip(dialog, "4xx").IsChecked == true && Chip(dialog, "5xx").IsChecked == true &&
         Chip(dialog, "WS").IsChecked == false, "quick filter chips survive saving and loading a preset");
-    var update = dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Обновить набор"));
+    var update = SaveCommand(dialog, "Обновить набор…");
     Check(!update.IsEnabled, "unchanged filter preset cannot be updated");
     Chip(dialog, "5xx").IsChecked = false;
-    Check(update.IsEnabled, "changing filter conditions enables the preset update");
+    Check(update.IsEnabled && HasText(dialog, "Есть несохранённые изменения"), "editing a preset enables saving and shows its unsaved status");
+    picker.SelectedItem = copyName;
+    var replace = dialog.OwnedWindows.Single(window => window.Title == "Заменить текущие условия?");
+    Press(replace, "Отмена");
+    Wait(() => !replace.IsVisible);
+    Check(Equals(picker.SelectedItem, "API") && Chip(dialog, "5xx").IsChecked == false,
+        "cancelling a preset switch restores the previous selection and keeps the edited conditions");
+    var managePreset = dialog.GetVisualDescendants().OfType<Button>()
+        .Single(button => AutomationProperties.GetName(button) == "Действия с набором");
+    var restorePreset = ((MenuFlyout)managePreset.Flyout!).Items.OfType<MenuItem>()
+        .Single(item => Equals(item.Header, "Восстановить условия набора"));
+    restorePreset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    replace = dialog.OwnedWindows.Single(window => window.Title == "Заменить текущие условия?");
+    Press(replace, "Загрузить набор");
+    Wait(() => !replace.IsVisible && Chip(dialog, "5xx").IsChecked == true);
+    Check(Equals(picker.SelectedItem, "API") && !update.IsEnabled && journal.ItemsSource.Cast<Exchange>().Count() == before,
+        "restoring the selected preset returns its saved values without applying them");
+    Chip(dialog, "5xx").IsChecked = false;
+    var configTemp = Path.Combine(Field<string>(owner, "directory"), "journal-ui.json.tmp");
+    Directory.CreateDirectory(configTemp);
+    try
+    {
+        UpdatePreset(dialog);
+        Check(HasText(dialog, "Не удалось сохранить набор") && update.IsEnabled && Equals(picker.SelectedItem, "API") &&
+            Chip(dialog, "5xx").IsChecked == false,
+            "a write failure does not discard the edited preset or report a successful save");
+    }
+    finally { Directory.Delete(configTemp); }
+    UpdatePreset(dialog);
+    Wait(() => HasText(dialog, "Набор «API» сохранён"));
+    Check(!update.IsEnabled && journal.ItemsSource.Cast<Exchange>().Count() == before,
+        "saving the edited preset leaves the journal unchanged");
+    picker.SelectedItem = copyName;
+    Check(Chip(dialog, "5xx").IsChecked == true, "saving changes to the opened preset leaves its copy intact");
+    picker.SelectedItem = "API";
+    Check(Chip(dialog, "5xx").IsChecked == false, "reopening the preset loads its saved edits");
     Chip(dialog, "5xx").IsChecked = true;
-    Check(!update.IsEnabled, "restoring filter conditions disables the preset update");
+    UpdatePreset(dialog);
+    Check(!update.IsEnabled, "saving makes the selected preset clean again");
     Press(dialog, "Применить к журналу");
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 2);
     Check(journal.ItemsSource.Cast<Exchange>().All(e => e.Request.Url.StartsWith("https://filter-preview.test/") && e.Response.Status is 404 or 503),
@@ -742,7 +824,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     owner.Width = width;
     Wait(() => filterLabel.IsEffectivelyVisible && searchShortcut.IsEffectivelyVisible);
     dialog = Open();
-    Press(dialog, "Сбросить условия");
+    Press(dialog, "Очистить все фильтры");
     Press(dialog, "Применить к журналу");
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before);
 
@@ -853,11 +935,12 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var groupAny = groupOptions.Single(b => AutomationProperties.GetName(b) == "Группы: любая (ИЛИ)");
     Check(groupAll.IsEffectivelyVisible && groupAll.IsChecked == true && groupAny.IsEffectivelyVisible && groupAny.IsChecked == false,
         "one global group switch shows both operators with AND selected by default");
-    Check(groupAny.Focus(NavigationMethod.Tab), "the global OR option can receive keyboard focus");
-    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Check(groupAll.Focus(NavigationMethod.Tab), "the selected segment can receive keyboard focus");
+    dialog.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+    dialog.KeyRelease(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
     Wait(() => HasText(dialog, $"Будет показано {samples.Length} из"));
-    Check(groupAll.IsChecked == false && groupAny.IsChecked == true, "the global operator applies to every group");
+    Check(groupAll.IsChecked == false && groupAny.IsChecked == true && groupAny.IsFocused,
+        "the right arrow selects and focuses the OR segment and updates the global operator");
     groupAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => HasText(dialog, "Будет показано 0 из"));
     Press(dialog, "Отмена");
@@ -896,7 +979,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
         Wait(() => started.IsSet);
         Check(!readOnUi, "incremental body filter reads new responses off the UI thread");
         dialog = Open();
-        Press(dialog, "Сбросить условия");
+        Press(dialog, "Очистить все фильтры");
         Chip(dialog, "2xx").IsChecked = true;
         Press(dialog, "Применить к журналу");
         Wait(() => journal.ItemsSource.Cast<Exchange>().Any());
@@ -907,13 +990,15 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(journal.ItemsSource.Cast<Exchange>().All(row => row.StatusClass == 2),
         "an obsolete body filter cannot insert results after another filter has been applied");
     dialog = Open();
-    Press(dialog, "Сбросить условия");
+    Press(dialog, "Очистить все фильтры");
     Press(dialog, "Применить к журналу");
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == before + 1);
 
     var presetButton = owner.FindControl<Button>("FilterSetsButton")!;
-    var presetName = owner.FindControl<TextBlock>("AppliedFilterSetLabel")!;
-    var presetChanged = owner.FindControl<TextBlock>("AppliedFilterSetChanged")!;
+    double presetButtonWidth = presetButton.Bounds.Width;
+    string PresetHint() => (string)ToolTip.GetTip(presetButton)!;
+    bool HasAppliedPreset() => PresetHint().Contains("Набор: API", StringComparison.Ordinal);
+    bool PresetIsModified() => PresetHint().EndsWith(" · изменён", StringComparison.Ordinal);
     void ChoosePreset(string text)
     {
         presetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -935,11 +1020,67 @@ static void CheckJournalFilterEditor(MainWindow owner)
         menu.Close();
     }
     ChoosePreset("API");
-    Wait(() => RowCount() == 2 && presetName.IsEffectivelyVisible && presetName.Text == "Набор: API");
-    Check(!presetChanged.IsVisible, "the toolbar applies the named preset immediately and shows its identity");
+    Wait(() => RowCount() == 2 && HasAppliedPreset());
+    Check(presetButton.Content is IconGlyph { Kind: "ChevronDown" } && presetButton.Bounds.Width == presetButtonWidth &&
+        !PresetIsModified(), "the applied preset button stays icon-only at the same width and names the preset in its tooltip");
+
+    dialog = Open();
+    Values(dialog)[0].Text = "/temporary";
+    Press(dialog, "Оставить условия без набора");
+    picker = PresetSelector(dialog);
+    Check(picker.SelectedItem == null && HasText(dialog, "Без набора") &&
+        Values(dialog)[0].Text == "/temporary" && Values(dialog)[1].Text == "/beta" &&
+        !SaveCommand(dialog, "Обновить набор…").IsVisible,
+        "detaching keeps in-progress conditions and prevents overwriting the original preset");
+    picker.SelectedItem = "API";
+    replace = dialog.OwnedWindows.Single(w => w.Title == "Заменить текущие условия?");
+    Press(replace, "Отмена");
+    Wait(() => !replace.IsVisible);
+    Check(picker.SelectedItem == null && Values(dialog)[0].Text == "/temporary",
+        "cancelling replacement keeps the custom draft after detaching");
+    Press(dialog, "Отмена");
+    Wait(() => !dialog.IsVisible && HasAppliedPreset() && RowCount() == 2);
+
+    dialog = Open();
+    var clearGroup = dialog.GetVisualDescendants().OfType<Button>().First(button =>
+        Equals(button.Content, "Очистить группу") && button.IsEffectivelyVisible);
+    clearGroup.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(Values(dialog).Length == 2 && string.IsNullOrEmpty(Values(dialog)[0].Text) &&
+        Values(dialog)[1].Text == "filter-preview.test" && Chip(dialog, "4xx").IsChecked == true,
+        "clearing one group preserves the other group and quick filters");
+    Press(dialog, "Очистить условия");
+    Check(Values(dialog).Length == 1 && string.IsNullOrEmpty(Values(dialog)[0].Text) &&
+        Chip(dialog, "4xx").IsChecked == true && Equals(PresetSelector(dialog).SelectedItem, "API"),
+        "clearing all groups leaves quick filters and the selected draft preset in place");
+    Press(dialog, "Очистить все фильтры");
+    Check(PresetSelector(dialog).SelectedItem == null && Chip(dialog, "4xx").IsChecked == false,
+        "resetting all filters also clears quick filters and detaches the draft");
+    Press(dialog, "Отмена");
+    Wait(() => !dialog.IsVisible && HasAppliedPreset() && RowCount() == 2);
+
+    dialog = Open();
+    Press(dialog, "Оставить условия без набора");
+    Press(dialog, "Применить к журналу");
+    Wait(() => !dialog.IsVisible && !HasAppliedPreset() && RowCount() == 2);
+    dialog = Open();
+    Check(PresetSelector(dialog).SelectedItem == null && Values(dialog)[0].Text == "/alpha",
+        "reopening the applied custom filter keeps the original conditions without relinking the identical preset");
+    Values(dialog)[1].Text = "/alpha";
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 1 && !HasAppliedPreset());
+    ChoosePreset("API");
+    Wait(() => RowCount() == 2 && HasAppliedPreset() && !PresetIsModified());
+
+    dialog = Open();
+    Chip(dialog, "5xx").IsChecked = false;
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 1 && !HasAppliedPreset());
+    ChoosePreset("API");
+    Wait(() => RowCount() == 2 && HasAppliedPreset() && !PresetIsModified());
+
     foreach (string value in new[] { "POST", "HTTPS", "4xx" })
         FilterAction($"Приостановить условие «{value}»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    Wait(() => presetChanged.IsVisible && journal.ItemsSource.Cast<Exchange>().All(row => row.StatusClass == 5));
+    Wait(() => PresetIsModified() && journal.ItemsSource.Cast<Exchange>().All(row => row.StatusClass == 5));
     var pausedRows = journal.ItemsSource.Cast<Exchange>().Select(row => row.Id).ToArray();
     dialog = Open();
     var pausedMethod = dialog.GetVisualDescendants().OfType<ComboBox>()
@@ -967,8 +1108,8 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(Chip(dialog, "HTTPS").IsChecked == false, "removing the paused protocol disengages it without activating it");
     Press(dialog, "Применить к журналу");
     Wait(() => !dialog.IsVisible && Field<string[]>(owner, "selectedProtocols").Length == 0);
-    Check(presetChanged.IsVisible && Field<string[]>(owner, "disabledQuickFilters").ToHashSet().SetEquals(["POST", "4xx"]),
-        "applying the edited preset drops the removed condition and retains the other pauses");
+    Check(!HasAppliedPreset() && Field<string[]>(owner, "disabledQuickFilters").ToHashSet().SetEquals(["POST", "4xx"]),
+        "applying a draft detaches the edited preset while preserving the other pauses");
 
     var sourceHosts = Field<HashSet<string>>(owner, "hosts");
     var sourcePaths = Field<HashSet<(string Host, string Path)>>(owner, "selectedPaths");
@@ -992,29 +1133,30 @@ static void CheckJournalFilterEditor(MainWindow owner)
         "the empty journal names the search, applied conditions and source restrictions");
     EmptyAction("ResetEmptyJournalSearch");
     Wait(() => string.IsNullOrEmpty(search.Text));
-    Check(sourceHosts.Count == 1 && sourcePaths.Count == 1 && sourceApps.Count == 1 && presetChanged.IsVisible,
+    Check(sourceHosts.Count == 1 && sourcePaths.Count == 1 && sourceApps.Count == 1 &&
+        Field<string[]>(owner, "disabledQuickFilters").ToHashSet().SetEquals(["POST", "4xx"]),
         "clearing the empty journal search preserves the conditions and all sources");
     search.Text = absent;
     EmptyAction("ResetEmptyJournalFilters");
     Check(search.Text == absent && sourceHosts.Count == 1 && sourcePaths.Count == 1 && sourceApps.Count == 1 &&
-        Field<string[]>(owner, "disabledQuickFilters").Length == 0 && !presetName.IsEffectivelyVisible,
+        Field<string[]>(owner, "disabledQuickFilters").Length == 0 && !HasAppliedPreset(),
         "resetting conditions removes pauses and preset identity while preserving search and sources");
     ChoosePreset("API");
     EmptyAction("ResetEmptyJournalSources");
-    Check(search.Text == absent && presetName.IsEffectivelyVisible && sourceHosts.Count == 0 && sourcePaths.Count == 0 && sourceApps.Count == 0,
+    Check(search.Text == absent && HasAppliedPreset() && sourceHosts.Count == 0 && sourcePaths.Count == 0 && sourceApps.Count == 0,
         "resetting sources preserves the search and named preset");
     SelectSources();
     var capturePolicy = session.IncludeInJournal;
     int total = session.Snapshot().Length;
     EmptyAction("EmptyJournalAction");
     Wait(() => RowCount() == total && !empty.IsVisible);
-    Check(string.IsNullOrEmpty(search.Text) && !presetName.IsEffectivelyVisible && sourceHosts.Count == 0 && sourcePaths.Count == 0 &&
+    Check(string.IsNullOrEmpty(search.Text) && !HasAppliedPreset() && sourceHosts.Count == 0 && sourcePaths.Count == 0 &&
         sourceApps.Count == 0 && session.Snapshot().Length == total && ReferenceEquals(capturePolicy, session.IncludeInJournal),
         "showing the entire journal clears all three layers and preserves traffic and capture policy");
     ChoosePreset("API");
     Wait(() => RowCount() == 2);
     ChoosePreset("Сбросить условия");
-    Wait(() => RowCount() == total && !presetName.IsEffectivelyVisible);
+    Wait(() => RowCount() == total && !HasAppliedPreset());
 
     JournalImport.Entry Resource(string path, int status, Header[] request, Header[] response) => new(
         new Packet { Url = "https://resource-filter.test" + path, Headers = [.. request] },
@@ -1058,7 +1200,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(!dialog.GetVisualDescendants().OfType<Button>().Any(button =>
             button.Content is string caption && caption.EndsWith(" · на паузе…", StringComparison.Ordinal)),
         "paused quick filters have no separate action links");
-    Press(dialog, "Сбросить быстрые");
+    Press(dialog, "Очистить быстрые фильтры");
     Check(new[] { "Fetch/XHR", "JS", "Img" }.All(label => Chip(dialog, label).IsChecked == false),
         "reset clears the resource type chips");
     Press(dialog, "Применить к журналу");
@@ -1101,7 +1243,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     DurationFields("Сравнение")[1].SelectedItem = "≤";
     Values(dialog)[1].Text = "2150";
     Wait(() => HasText(dialog, "Будет показано 3 из"));
-    Press(dialog, "Сохранить как новый набор…");
+    PressSaveCommand(dialog, "Сохранить как новый…");
     var durationNaming = dialog.OwnedWindows.Single();
     Wait(() => durationNaming.GetVisualDescendants().OfType<TextBox>().Any());
     durationNaming.GetVisualDescendants().OfType<TextBox>().Single().Text = "Диапазон";
