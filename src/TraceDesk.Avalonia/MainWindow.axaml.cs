@@ -23,6 +23,9 @@ public sealed partial class MainWindow : Window
     private readonly TraceSession session;
     private readonly SystemProxyConnection? systemProxy;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer journalSizeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly TextBlock journalDiskSizeTip = new() { Text = "На диске: —" };
+    private bool refreshingJournalSize;
     private readonly Dictionary<long, Exchange> entries = [];
     private readonly Dictionary<string, int> hostCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<JournalSource, int> appCounts = new(JournalSource.Comparer);
@@ -142,10 +145,14 @@ public sealed partial class MainWindow : Window
             RefreshJournal();
             ResponseInspector.RefreshSocket();
         };
+        ToolTip.SetTip(SizeLabel, journalDiskSizeTip);
+        journalSizeTimer.Tick += (_, _) => _ = RefreshJournalSize();
         ready = true;
         RefreshJournal();
+        _ = RefreshJournalSize();
         ArrangeInspector();
         timer.Start();
+        journalSizeTimer.Start();
         Closing += CloseSession;
     }
 
@@ -242,6 +249,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         timer.Stop();
+        journalSizeTimer.Stop();
         filterWork?.Cancel();
         incrementalFilterWork?.Cancel();
         await StopJournalColors();
@@ -616,8 +624,26 @@ public sealed partial class MainWindow : Window
         UpdateReproductionStepRows();
         UpdateEmptyJournal();
         AllHostsCount.Text = entries.Count.ToString("N0");
-        long length = FileLength(session.JournalPath) + FileLength(session.JournalPath + "-wal");
-        SizeLabel.Text = $"{JournalFormat.FormatBytes(length)} / {session.JournalLimits.Megabytes:N0} МБ";
+    }
+
+    private async Task RefreshJournalSize()
+    {
+        if (closing || refreshingJournalSize) return;
+        refreshingJournalSize = true;
+        try
+        {
+            var (usedBytes, diskBytes, limitMegabytes) = await Task.Run(session.ReadJournalStorage);
+            if (closing) return;
+            SizeLabel.Text = $"{JournalFormat.FormatBytes(usedBytes)} / {limitMegabytes:N0} МБ";
+            journalDiskSizeTip.Text = $"На диске: {JournalFormat.FormatBytes(diskBytes)}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            if (closing) return;
+            SizeLabel.Text = $"— / {session.JournalLimits.Megabytes:N0} МБ";
+            journalDiskSizeTip.Text = "На диске: —";
+        }
+        finally { refreshingJournalSize = false; }
     }
 
     private void UpdateEmptyJournal()
@@ -672,12 +698,6 @@ public sealed partial class MainWindow : Window
             ApplyFilterSet(new(0, 0, []));
             Journal.Focus(NavigationMethod.Tab);
         }
-    }
-
-    private static long FileLength(string path)
-    {
-        try { return new FileInfo(path).Length; }
-        catch (FileNotFoundException) { return 0; }
     }
 
     private void RefreshSources() => RefreshSources(incremental: false);

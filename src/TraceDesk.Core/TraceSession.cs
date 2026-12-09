@@ -27,6 +27,7 @@ public sealed class TraceSession : IAsyncDisposable
 
     public JournalLimits JournalLimits => journal.Limits;
     public string JournalPath => journal.Path;
+    public (long UsedBytes, long DiskBytes, int LimitMegabytes) ReadJournalStorage() => journal.ReadStorage();
     public event Action<string>? JournalWriteFailed;
     private long sequence;
     private readonly string hostsFile;

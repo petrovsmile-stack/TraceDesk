@@ -40,6 +40,22 @@ internal sealed class DiskJournal : IDisposable
     internal long LastId { get; }
     internal string Path { get; }
 
+    internal (long UsedBytes, long DiskBytes, int LimitMegabytes) ReadStorage()
+    {
+        lock (db)
+        {
+            long usedBytes = OccupiedPages(db.Number("PRAGMA page_count")) * pageSize;
+            long diskBytes = FileLength(Path) + FileLength(Path + "-wal");
+            return (usedBytes, diskBytes, Limits.Megabytes);
+        }
+    }
+
+    private static long FileLength(string path)
+    {
+        try { return new FileInfo(path).Length; }
+        catch (FileNotFoundException) { return 0; }
+    }
+
     internal DiskJournal(string directory)
     {
         Path = System.IO.Path.Combine(directory, "journal.sqlite");
@@ -371,7 +387,7 @@ internal sealed class DiskJournal : IDisposable
         long allocated = db.Number("PRAGMA page_count");
         if (allocated <= maxPages) return removed;
 
-        while (count>0 && allocated-db.Number("PRAGMA freelist_count")>maxPages)
+        while (count>0 && OccupiedPages(allocated)>maxPages)
         {
             long id=db.Number("SELECT id FROM entries ORDER BY pinned,ordinal LIMIT 1");
             db.Execute("DELETE FROM entries WHERE id=?",id);
@@ -382,6 +398,9 @@ internal sealed class DiskJournal : IDisposable
         db.Execute($"PRAGMA incremental_vacuum({allocated-maxPages})");
         return removed;
     }
+
+    private long OccupiedPages(long allocated) => allocated - db.Number("PRAGMA freelist_count");
+
     internal List<long> Annotate(Exchange row,bool pinned,string comment,string color)
     {
         lock(db) return db.Write(() =>

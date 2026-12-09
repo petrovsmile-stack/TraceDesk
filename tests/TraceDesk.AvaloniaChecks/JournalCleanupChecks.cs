@@ -19,6 +19,7 @@ internal static class JournalCleanupChecks
 
     internal static void Run(MainWindow owner, TraceSession session, Action<Func<bool>> wait)
     {
+        CheckStorageStatus(owner, session, wait);
         var localCutoff = DateTime.Today.AddHours(12).AddMinutes(34).AddSeconds(27);
         var cutoff = new DateTimeOffset(localCutoff, TimeZoneInfo.Local.GetUtcOffset(localCutoff));
         var step = new ReproductionStep("Шаг", cutoff.AddMinutes(-2), cutoff.AddMinutes(2), null);
@@ -76,6 +77,43 @@ internal static class JournalCleanupChecks
         if (session.Snapshot().Length != 0 || !session.ReadReproductionSteps().SequenceEqual([step]) || owner.OwnedWindows.Count != 0)
             throw new Exception("The icon must immediately clear all records while retaining reproduction steps");
         Console.WriteLine("PASS Avalonia split cleanup icon and modal, filtered selection and fixed preview");
+    }
+
+    private static void CheckStorageStatus(MainWindow owner, TraceSession session, Action<Func<bool>> wait)
+    {
+        JournalImport.Entry Entry(string path, int bytes) =>
+            new(new Packet { Url = "https://example.test/" + path, Method = "GET" },
+                new Packet { Status = 200, Body = new byte[bytes] }, DateTimeOffset.UtcNow, 0);
+
+        var limits = session.JournalLimits;
+        var smallLimit = limits with { Megabytes = 1 };
+        session.Import([Entry("old", 850_000)]);
+        session.ConfigureJournal(smallLimit);
+        session.Import([Entry("recent", 450_000)]);
+
+        long baseBytes = new FileInfo(session.JournalPath).Length;
+        long walBytes = new FileInfo(session.JournalPath + "-wal").Length;
+        var storage = session.ReadJournalStorage();
+        if (storage.UsedBytes > 1_000_000 || storage.DiskBytes != baseBytes + walBytes ||
+            storage.DiskBytes <= 1_000_000 || session.Snapshot().Single().Path != "/recent")
+            throw new Exception("The journal can stay within its cleanup quota while its database and WAL exceed it");
+
+        var size = owner.FindControl<TextBlock>("SizeLabel")!;
+        string expectedLabel = $"{JournalFormat.FormatBytes(storage.UsedBytes)} / 1 МБ";
+        string expectedTip = $"На диске: {JournalFormat.FormatBytes(baseBytes + walBytes)}";
+        wait(() => size.Text == expectedLabel && size.Bounds.Width > 0);
+        owner.MouseMove(size.TranslatePoint(new Rect(size.Bounds.Size).Center, owner)!.Value);
+        wait(() => ToolTip.GetIsOpen(size) && ToolTip.GetTip(size) is TextBlock tip && tip.Text == expectedTip);
+        owner.MouseMove(default);
+        wait(() => !ToolTip.GetIsOpen(size));
+
+        session.Remove(session.Snapshot().Single().Id);
+        var empty = session.ReadJournalStorage();
+        if (empty.UsedBytes >= storage.UsedBytes || empty.DiskBytes < empty.UsedBytes)
+            throw new Exception("Freed journal pages no longer count toward the quota");
+        wait(() => size.Text == $"{JournalFormat.FormatBytes(empty.UsedBytes)} / 1 МБ");
+        session.ConfigureJournal(limits);
+        Console.WriteLine("PASS Avalonia journal quota, physical size on hover and refresh after removal");
     }
 
     private static void CheckDateTimeSelection(Window dialog, DateTime openedAt, DateTime cutoff, Action<Func<bool>> wait)
