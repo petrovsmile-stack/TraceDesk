@@ -1,0 +1,96 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using TraceDesk.Core;
+using static TraceDesk.Avalonia.ToolEditorUi;
+
+namespace TraceDesk.Avalonia;
+
+internal sealed partial class JournalColorRulesWindow
+{
+    private sealed record ModeChoice(JournalColorMode Mode, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private static readonly ModeChoice[] HighlightModes =
+    [
+        new(JournalColorMode.RowAndMarker, "Фон и полоса"),
+        new(JournalColorMode.RowBackground, "Фон строки"),
+        new(JournalColorMode.LeftMarker, "Полоса слева"),
+        new(JournalColorMode.CellBackground, "Фон ячеек"),
+        new(JournalColorMode.CellText, "Цвет текста")
+    ];
+
+    private ComboBox BuildModePicker(JournalColorRule rule, SolidColorBrush swatch)
+    {
+        const string cellScope = "Фон ячеек и цвет текста применяются к видимым колонкам URL, Путь и Алиас. " +
+            "Если они скрыты, включите нужную колонку в журнале.";
+        var picker = new ComboBox
+        {
+            Name = "JournalColorMode", ItemsSource = HighlightModes,
+            SelectedIndex = Array.FindIndex(HighlightModes, choice => choice.Mode == rule.EffectiveMode),
+            ItemTemplate = new FuncDataTemplate<ModeChoice>((choice, _) =>
+                choice != null ? Row(ModeSample(choice.Mode, swatch), Label(choice.Label)) : null)
+        };
+        ToolTip.SetTip(picker, cellScope);
+        AutomationProperties.SetHelpText(picker, cellScope);
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is not ModeChoice choice || Selected is not { } current || current.Id != rule.Id) return;
+            rules[selectedIndex] = current with { Mode = choice.Mode };
+            UpdateSave();
+        };
+        return picker;
+    }
+
+    private static Border ModeSample(JournalColorMode mode, IBrush swatch)
+    {
+        var sample = new Grid { ColumnDefinitions = new("*,*,*,*"), IsHitTestVisible = false };
+        if (mode is JournalColorMode.RowAndMarker or JournalColorMode.RowBackground)
+            sample.Children.Add(new Border { Background = swatch, Opacity = .38, [Grid.ColumnSpanProperty] = 4 });
+
+        for (int i = 0; i < 4; i++)
+        {
+            bool endpoint = i < 3;
+            if (endpoint && mode == JournalColorMode.CellBackground)
+                Add(sample, new Border { Background = swatch, Opacity = .38 }, 0, i);
+            if (endpoint && mode == JournalColorMode.CellText)
+            {
+                var letters = new TextBlock
+                {
+                    Text = "Aa", Foreground = swatch, FontSize = 9,
+                    FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Add(sample, letters, 0, i);
+            }
+            else
+            {
+                var dash = new Border
+                {
+                    Width = 8, Height = 2, CornerRadius = new(1),
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                };
+                dash.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Muted"));
+                Add(sample, dash, 0, i);
+            }
+        }
+
+        if (mode is JournalColorMode.RowAndMarker or JournalColorMode.LeftMarker)
+            sample.Children.Add(new Border { Background = swatch, Width = 3, HorizontalAlignment = HorizontalAlignment.Left });
+
+        var frame = new Border
+        {
+            Width = 72, Height = 18, VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new(3), BorderThickness = new(1), Child = sample, ClipToBounds = true
+        };
+        frame.Bind(Border.BorderBrushProperty, new DynamicResourceExtension("Line"));
+        AutomationProperties.SetAccessibilityView(frame, AccessibilityView.Raw);
+        return frame;
+    }
+}

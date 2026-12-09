@@ -51,7 +51,10 @@ public sealed partial class App
     private void ScaleContent(Window window)
     {
         if (window.Content is not Control content) return;
-        if (content is not LayoutTransformControl { Tag: "TraceDeskInterfaceScale" } layout)
+        LayoutTransformControl layout;
+        if (content is WindowChrome chrome) layout = chrome.Body;
+        else if (content is LayoutTransformControl { Tag: "TraceDeskInterfaceScale" } existing) layout = existing;
+        else
         {
             window.Content = null;
             layout = new LayoutTransformControl { Child = content, Tag = "TraceDeskInterfaceScale" };

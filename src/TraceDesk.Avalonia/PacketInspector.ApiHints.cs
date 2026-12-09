@@ -66,7 +66,7 @@ public sealed partial class PacketInspector
             ToolEditorUi.Add(panel, new ScrollViewer { Content = content }, 0);
             ToolEditorUi.Add(panel, close, 1);
             dialog.Content = panel;
-            await dialog.ShowDialog(owner);
+            await WindowChrome.ShowDialog(dialog, owner, "Help");
         };
     }
 

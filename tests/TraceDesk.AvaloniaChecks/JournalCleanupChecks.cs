@@ -114,7 +114,7 @@ internal static class JournalCleanupChecks
     private static void CheckPickerLayout(Window dialog, CalendarDatePicker date, TimePicker time)
     {
         var app = (App)Application.Current!;
-        var layout = (LayoutTransformControl)dialog.Content!;
+        var layout = dialog.Content is WindowChrome chrome ? chrome.Body : (LayoutTransformControl)dialog.Content!;
         var originalTransform = layout.LayoutTransform;
         var dateFrame = date.FindAncestorOfType<Border>()!;
         var timeFrame = time.FindAncestorOfType<Border>()!;
@@ -190,7 +190,7 @@ internal static class JournalCleanupChecks
     {
         var restriction = "Хост: " + new string('л', 280);
         var dialog = new JournalCleanupWindow(session, null, _ => false, "Записи текущего шага", restriction);
-        _ = dialog.ShowDialog<int?>(owner);
+        _ = WindowChrome.ShowDialog<int?>(dialog, owner, "Clear");
         var cancel = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Отмена"));
         var delete = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить"));
         wait(() => cancel.IsFocused && HasText(dialog, "Нет записей для удаления"));
@@ -204,7 +204,7 @@ internal static class JournalCleanupChecks
         const string failure = "Проверка ошибки предпросмотра.";
         var failingDialog = new JournalCleanupWindow(session, null, _ => throw new InvalidOperationException(failure),
             "По текущим фильтрам", "Проверочный фильтр");
-        _ = failingDialog.ShowDialog<int?>(owner);
+        _ = WindowChrome.ShowDialog<int?>(failingDialog, owner, "Clear");
         failingDialog.GetVisualDescendants().OfType<RadioButton>().Single(b => Equals(b.Content, "Все записи")).IsChecked = true;
         wait(() => HasText(failingDialog, "Не удалось подсчитать записи.") && HasText(failingDialog, failure));
         if (failingDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить")).IsEnabled)

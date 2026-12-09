@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Avalonia;
@@ -36,6 +37,8 @@ public sealed partial class ExchangeComparison : UserControl
     private CancellationTokenSource? pending;
     private ExchangeDiff? comparison;
     private ComparisonSyntax leftSyntax = ComparisonSyntax.Empty, rightSyntax = ComparisonSyntax.Empty;
+    private IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> inlineChanges =
+        FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
     private GridLength candidateHeight = new(110);
     private bool? showCandidates;
     private string summaryColor = "Muted";
@@ -202,7 +205,7 @@ public sealed partial class ExchangeComparison : UserControl
         string label = Side.SelectedIndex == 1 ? "Тело ответа" : "Тело запроса";
         var dialog = new ArrayKeyEditor($"{label} · {path}", arrays, owner.GetComparisonArrayKeys(scope),
             rules => owner.SaveComparisonArrayKeys(scope, rules));
-        if (!await dialog.ShowDialog<bool>(owner)) return;
+        if (!await WindowChrome.ShowDialog<bool>(dialog, owner, "JsonBraces")) return;
         if (owner.GetComparisonArrayKeys(scope) is { Count: > 0 })
         {
             IgnoreJsonOrder.IsChecked = true;
@@ -217,6 +220,7 @@ public sealed partial class ExchangeComparison : UserControl
         pending?.Cancel();
         comparison = null;
         leftSyntax = rightSyntax = ComparisonSyntax.Empty;
+        inlineChanges = FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
         expandedFolds.Clear();
         DisplayRows();
         ScheduleSearch();
@@ -255,13 +259,14 @@ public sealed partial class ExchangeComparison : UserControl
         SetSummary("Сравнение…");
         try
         {
-            var (result, a, b, leases) = await Task.Run(() =>
+            var (result, a, b, changes, leases) = await Task.Run(() =>
             {
                 var leases = (Left: leftLease ?? left.RetainDetails(), Right: rightLease ?? right.RetainDetails());
                 token.ThrowIfCancellationRequested();
                 var result = ExchangeDiff.Build(left, right, options, keys, token);
                 return (result, body ? ComparisonSyntax.Scan(result.Rows, false, result.Folds, token) : ComparisonSyntax.Empty,
-                    body ? ComparisonSyntax.Scan(result.Rows, true, result.Folds, token) : ComparisonSyntax.Empty, leases);
+                    body ? ComparisonSyntax.Scan(result.Rows, true, result.Folds, token) : ComparisonSyntax.Empty,
+                    InlineComparison.Build(result.Rows, token), leases);
             }, token);
             token.ThrowIfCancellationRequested();
             retainedDetails[left.Id] = leases.Left;
@@ -269,6 +274,7 @@ public sealed partial class ExchangeComparison : UserControl
             comparison = result;
             leftSyntax = a;
             rightSyntax = b;
+            inlineChanges = changes;
             ArrayKeys.IsVisible = result.Arrays != null;
             int changed = result.Rows.Count(row => row.Changed);
             string status = changed != 0 ? ""

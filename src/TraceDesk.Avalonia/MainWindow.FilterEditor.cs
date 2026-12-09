@@ -357,21 +357,15 @@ public sealed partial class MainWindow
         cancel.Click += (_, _) => window.Close(false);
         var reset = Button("Сбросить условия", () => { draftPreset = null; clearPreset(); Load(new(0, 0, [])); });
         reset.Classes.Add("filterDanger");
-        var layout = new Grid { RowDefinitions = new("Auto,*,Auto") };
-        var close = IconButton("Close", "Закрыть фильтры", () => window.Close(false));
-        Add(layout, new Border
-        {
-            Classes = { "filterEditorHeader" },
-            Child = FilterSectionHeader("Фильтры журнала", "Filter", close)
-        }, 0);
-        Add(layout, new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 1);
+        var layout = new Grid { RowDefinitions = new("*,Auto") };
+        Add(layout, new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, 0);
         var actions = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 9 };
         Add(actions, reset, 0);
         cancel.HorizontalAlignment = HorizontalAlignment.Right;
         Add(actions, cancel, 0, 1);
         Add(actions, result, 0, 2);
         Add(actions, apply, 0, 3);
-        Add(layout, new Border { Classes = { "filterEditorFooter" }, Child = actions }, 2);
+        Add(layout, new Border { Classes = { "filterEditorFooter" }, Child = actions }, 1);
         window.AddHandler(KeyDownEvent, (_, key) =>
         {
             if (key.Key != Key.Enter || key.KeyModifiers != KeyModifiers.Control) return;
@@ -383,7 +377,7 @@ public sealed partial class MainWindow
         FilterScrim.IsVisible = true;
         try
         {
-            if (await window.ShowDialog<bool>(this))
+            if (await WindowChrome.ShowDialog<bool>(window, this, "Filter"))
             {
                 ApplyFilterSet(Read(), draftPreset);
                 Feedback.Text = "Фильтр применён";

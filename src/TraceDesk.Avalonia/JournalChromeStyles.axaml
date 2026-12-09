@@ -23,6 +23,21 @@
         <Setter Property="BorderBrush" Value="{DynamicResource JournalOutline}" />
       </Style>
     </ControlTheme>
+    <ControlTheme x:Key="JournalEndpointCellTheme" TargetType="DataGridCell" BasedOn="{StaticResource JournalCellTheme}">
+      <Setter Property="Background" Value="{Binding (local:JournalColorPaint.CellBackground), RelativeSource={RelativeSource Self}}" />
+    </ControlTheme>
+    <ControlTheme x:Key="JournalColorQuickToggleTheme" TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter Name="PART_ContentPresenter" Background="Transparent"
+                            Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            Padding="{TemplateBinding Padding}" Foreground="{TemplateBinding Foreground}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="Center" />
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
   </Styles.Resources>
   <Style Selector="DataGrid.compactJournal">
     <Setter Property="CellTheme" Value="{StaticResource JournalCellTheme}" />
@@ -49,6 +64,9 @@
     <Setter Property="RadiusY" Value="6" />
     <Setter Property="Opacity" Value="1" />
     <Setter Property="Margin" Value="0,1" />
+  </Style>
+  <Style Selector="DataGrid.compactJournal DataGridRow.journalColorRowBackground:selected /template/ Rectangle#BackgroundRectangle">
+    <Setter Property="Fill" Value="{Binding (local:JournalColorPaint.SelectedBackground), RelativeSource={RelativeSource Self}}" />
   </Style>
   <Style Selector="Border.journalBadge">
     <Setter Property="HorizontalAlignment" Value="Left" />
@@ -145,6 +163,22 @@
   <Style Selector="Button.tool.command.active">
     <Setter Property="Background" Value="{DynamicResource Selection}" />
     <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Button.journalColorChooseRule /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.journalColorRemoveRule /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Grid.journalColorEditorRule Button.journalColorRemoveRule">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
+  <Style Selector="Grid.journalColorEditorRule:pointerover Button.journalColorRemoveRule,
+                   Button.journalColorRemoveRule:focus-visible">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
+  <Style Selector="ToggleButton.journalColorQuickRule">
+    <Setter Property="Theme" Value="{StaticResource JournalColorQuickToggleTheme}" />
   </Style>
   <Style Selector="Button.tool.command.inline">
     <Setter Property="MinWidth" Value="23" />
@@ -273,6 +307,16 @@
   </Style>
   <Style Selector="Grid.journalSearchBox TextBox.journalSearch">
     <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="Border.windowCaption">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WindowCaptionDivider}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+  </Style>
+  <Style Selector="TextBlock.windowCaptionTitle">
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
   </Style>
   <Style Selector="Button.captionAction">
     <Setter Property="Width" Value="44" />

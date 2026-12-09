@@ -74,7 +74,7 @@ internal sealed class ToolScriptPreview
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
             finally { if (!token.IsCancellationRequested) run.IsEnabled = true; }
         };
-        await dialog.ShowDialog(owner);
+        await WindowChrome.ShowDialog(dialog, owner, "Script");
     }
 
     private static void ShowResult(MessageView view, Packet packet, string startLine)

@@ -65,8 +65,7 @@ public sealed class JournalFormat : IValueConverter
         ("SocketOpen", _) => value is SocketConnectionState.Open,
         ("SocketClosed", _) => value is SocketConnectionState.Closed,
         ("DurationBrush", Exchange entry) => DurationPalette.Indicator(entry),
-        ("EndpointColor", Exchange entry) => entry.EndpointColor.Length == 7 && Color.TryParse(entry.EndpointColor, out var color)
-            ? new SolidColorBrush(color) : ink,
+        ("DefaultTextBrush", _) => ink,
         ("Pinned", Exchange entry) => entry.Pinned,
         _ => null
     };

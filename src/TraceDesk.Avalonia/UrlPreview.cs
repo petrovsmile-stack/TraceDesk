@@ -101,6 +101,6 @@ public sealed class UrlPreview : UserControl
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         Add(panel, buttons, 1);
         window.Content = panel;
-        await window.ShowDialog(owner);
+        await WindowChrome.ShowDialog(window, owner);
     }
 }

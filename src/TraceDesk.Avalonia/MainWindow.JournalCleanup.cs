@@ -91,7 +91,7 @@ public sealed partial class MainWindow
                 dialog.WindowStartupLocation = WindowStartupLocation.Manual;
                 dialog.Position = this.PointToScreen(new Point(Bounds.Width - dialog.Width - 20, 72));
             }
-            if (await dialog.ShowDialog<int?>(this) is int count)
+            if (await WindowChrome.ShowDialog<int?>(dialog, this, "Clear") is int count)
             {
                 RefreshJournal();
                 Feedback.Text = $"Удалено записей: {count:N0}";

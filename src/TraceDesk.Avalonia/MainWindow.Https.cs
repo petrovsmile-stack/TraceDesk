@@ -82,11 +82,22 @@ public sealed partial class MainWindow
     private MenuItem InspectHostCommand(string host)
     {
         bool enabled = session.InspectHosts.Contains(host);
-        return Command(enabled ? "Выключить просмотр HTTPS для хоста" : "Включить просмотр HTTPS для хоста", () => Run(() =>
-        {
-            session.SetInspectHost(host, !session.InspectHosts.Contains(host));
-        }), enabled ? "Lock" : "Unlock");
+        return Command(enabled ? "Выключить просмотр HTTPS для хоста" : "Включить просмотр HTTPS для хоста",
+            () => ToggleHostInspection(host), enabled ? "Lock" : "Unlock");
     }
+
+    private MenuItem CreateJournalInspectHostMenu(string host)
+    {
+        var toggle = new MenuItem
+        {
+            Header = "Просмотр HTTPS", ToggleType = MenuItemToggleType.CheckBox,
+            IsChecked = session.InspectHosts.Contains(host)
+        };
+        toggle.Click += (_, _) => ToggleHostInspection(host);
+        return Submenu("HTTPS для хоста", "Lock", new MenuItem { Header = host, IsEnabled = false }, toggle);
+    }
+
+    private void ToggleHostInspection(string host) => Run(() => session.SetInspectHost(host, !session.InspectHosts.Contains(host)));
 
     private async void OpenHttpsCertificates(object? sender, RoutedEventArgs e)
     {

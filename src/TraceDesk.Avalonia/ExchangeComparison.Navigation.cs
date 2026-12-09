@@ -242,8 +242,8 @@ public sealed partial class ExchangeComparison
         syncingEditors = true;
         try
         {
-            LeftEditor.SetRows(visible, leftSyntax);
-            RightEditor.SetRows(visible, rightSyntax);
+            LeftEditor.SetRows(visible, leftSyntax, inlineChanges);
+            RightEditor.SetRows(visible, rightSyntax, inlineChanges);
         }
         finally { syncingEditors = false; }
         UpdateDifferenceNavigation();

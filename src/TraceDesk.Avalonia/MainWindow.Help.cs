@@ -133,7 +133,7 @@ public sealed partial class MainWindow
                 else { step++; Refresh(); }
             };
             Refresh();
-            await tour.ShowDialog(this);
+            await WindowChrome.ShowDialog(tour, this, "Help");
             journalConfig = journalConfig with { TourSeen = true };
             SaveJournalConfiguration();
 

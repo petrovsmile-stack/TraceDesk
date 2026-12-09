@@ -40,6 +40,7 @@ public sealed partial class MainWindow
         public Dictionary<string, string> GlobalAliases { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> EndpointColors { get; init; } = new(StringComparer.Ordinal);
         public AliasRule[] AliasRules { get; init; } = [];
+        public JournalColorSettings RowColors { get; init; } = new();
         public Dictionary<string, string> Shortcuts { get; init; } = new(StringComparer.Ordinal);
         public JournalColumn[] Columns { get; init; } = [];
         public JournalDurationPalette.Settings Duration { get; init; } = JournalDurationPalette.Defaults;

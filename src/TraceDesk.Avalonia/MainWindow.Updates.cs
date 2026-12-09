@@ -114,7 +114,7 @@ public sealed partial class MainWindow
         offer.Closed += (_, _) => cancellation.Cancel();
         close.Click += (_, _) => offer.Close(false);
         download.Click += (_, _) => offer.Close(true);
-        var dialog = offer.ShowDialog<bool>(this);
+        var dialog = WindowChrome.ShowDialog<bool>(offer, this, "Import");
 
         async Task<ReleaseUpdateCheck.UpdateRelease?> PopulateAsync()
         {
@@ -157,7 +157,7 @@ public sealed partial class MainWindow
             new StackPanel { Spacing = 8, Children = { Label($"Версия {tag}"), status, progressBar } }, cancel);
         cancel.Click += (_, _) => window.Close();
         window.Closed += (_, _) => cancellation.Cancel();
-        var dialog = window.ShowDialog(this);
+        var dialog = WindowChrome.ShowDialog(window, this, "Import");
         var progress = new Progress<int>(value =>
         {
             if (cancellation.IsCancellationRequested) return;
@@ -214,7 +214,7 @@ public sealed partial class MainWindow
             $"Заменить текущую версию TraceDesk {AppVersion} на {tag}? Приложение закроется и запустится снова после установки."), later, install);
         install.Click += (_, _) => dialog.Close(true);
         later.Click += (_, _) => dialog.Close(false);
-        return dialog.ShowDialog<bool>(this);
+        return WindowChrome.ShowDialog<bool>(dialog, this, "Import");
     }
 
     private async Task<bool> FinishUpdateOnCloseAsync()

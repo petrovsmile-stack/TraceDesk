@@ -227,7 +227,7 @@ public sealed partial class ArrayKeyEditor : Window
         };
         cancel.Click += (_, _) => dialog.Close(null);
         ok.Click += (_, _) => dialog.Close(input.Text?.Trim());
-        string? path = await dialog.ShowDialog<string?>(this);
+        string? path = await WindowChrome.ShowDialog<string?>(dialog, this, "JsonBraces");
         if (path == null) return;
         if (path != "$" && !path.StartsWith("$.") && !path.StartsWith("$["))
         {

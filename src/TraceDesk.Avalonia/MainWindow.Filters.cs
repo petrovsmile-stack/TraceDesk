@@ -286,6 +286,11 @@ public sealed partial class MainWindow
         ClearFiltersButton.IsEnabled = viewedReproductionStep == null && HasJournalConditions;
     }
 
+    private void UpdateSearchShortcutBadge(object? sender, SizeChangedEventArgs e)
+    {
+        SearchShortcutBadge.IsVisible = e.NewSize.Width >= 170;
+    }
+
     private static JournalFilterSet NormalizeFilterSet(JournalFilterSet set)
     {
         var statuses = set.ReadStatuses();
@@ -354,6 +359,7 @@ public sealed partial class MainWindow
         foreach (string value in journalConfig.UrlHistory)
             menu.Items.Add(Command(value, () => { UrlSearch.Text = value; RememberUrl(); return Task.CompletedTask; }));
         if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "История пока пуста", IsEnabled = false });
+        global::Avalonia.Controls.Primitives.FlyoutBase.SetAttachedFlyout(UrlHistoryButton, menu);
         menu.ShowAt(UrlHistoryButton);
     }
 

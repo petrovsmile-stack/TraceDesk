@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -21,6 +22,8 @@ public sealed class DiffText : TextEditor
     internal event Action<ComparedLine>? ToggleFold;
     public bool RightSide { get; set; }
     private ComparisonSyntax syntax = ComparisonSyntax.Empty;
+    private IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> changes =
+        FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
     private (int Row, int Start, int Length)? search;
     private readonly DiffGutter gutter;
     private ComparedLine? activeDifference;
@@ -38,6 +41,9 @@ public sealed class DiffText : TextEditor
     {
         IsReadOnly = true;
         Options.EnableRectangularSelection = false;
+        // AvaloniaEdit replaces the diff colors when it renders an automatic link.
+        Options.EnableHyperlinks = false;
+        Options.EnableEmailHyperlinks = false;
         Bind(FontFamilyProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFont"));
         Bind(FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CodeFontSize"));
         Bind(WordWrapProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("ToolWordWrap"));
@@ -94,11 +100,13 @@ public sealed class DiffText : TextEditor
     private ComparedLine? RowAt(int index) => (uint)index < (uint)Rows.Count ? Rows[index] : null;
     private string? Content(ComparedLine row) => RightSide ? row.RightText : row.LeftText;
 
-    internal void SetRows(IReadOnlyList<ComparedLine> rows, ComparisonSyntax tokens)
+    internal void SetRows(IReadOnlyList<ComparedLine> rows, ComparisonSyntax tokens,
+        IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> inlineChanges)
     {
         var previous = Rows;
         Rows = rows;
         syntax = tokens;
+        changes = inlineChanges;
         search = null;
         string Line(ComparedLine row) => row.IsFold ? row.FoldLabel(RightSide) : row.GroupLabel ?? Content(row) ?? "";
         int prefix = 0, suffix = 0;
@@ -207,30 +215,27 @@ public sealed class DiffText : TextEditor
                 return;
             }
 
-            string? text = owner.Content(row);
-            string? other = owner.RightSide ? row.LeftText : row.RightText;
-            var (from, until) = row.Changed && text != null ? ComparisonSyntax.ChangeSpan(text, other) : (0, 0);
             if (owner.syntax.Tokens.TryGetValue(row, out var tokens))
             {
                 foreach (var token in tokens)
+                    Style(token.Start, token.End, properties => properties.SetForegroundBrush(BrushFor(TokenColor(token.Kind))));
+            }
+            if (owner.changes.TryGetValue(row, out var changes))
+            {
+                foreach (var change in changes)
                 {
-                    bool changedNumber = token.Kind == JsonTokenType.Number && row.Changed && other != null && text != other &&
-                        (from == until ? token.Start <= from && from <= token.End : token.Start < until && from < token.End);
-                    Style(token.Start, token.End, properties =>
+                    int from = owner.RightSide ? change.RightStart : change.LeftStart;
+                    int until = owner.RightSide ? change.RightEnd : change.LeftEnd;
+                    Style(from, until, properties =>
                     {
-                        properties.SetForegroundBrush(BrushFor(changedNumber ? "Ink" : TokenColor(token.Kind)));
-                        if (changedNumber) properties.SetBackgroundBrush(BrushFor(owner.DiffBrush));
+                        properties.SetBackgroundBrush(BrushFor(owner.DiffBrush));
+                        properties.SetForegroundBrush(BrushFor("Ink"));
+                        var font = properties.Typeface;
+                        properties.SetTypeface(new Typeface(font.FontFamily, font.Style, FontWeight.Bold, font.Stretch));
+                        properties.SetTextDecorations(TextDecorations.Underline);
                     });
                 }
             }
-            Style(from, until, properties =>
-            {
-                properties.SetBackgroundBrush(BrushFor(owner.DiffBrush));
-                properties.SetForegroundBrush(BrushFor("Ink"));
-                var font = properties.Typeface;
-                properties.SetTypeface(new Typeface(font.FontFamily, font.Style, FontWeight.Bold, font.Stretch));
-                properties.SetTextDecorations(TextDecorations.Underline);
-            });
             if (owner.search is { } hit && hit.Row == index)
                 Style(hit.Start, hit.Start + hit.Length, properties =>
                 {
@@ -242,7 +247,7 @@ public sealed class DiffText : TextEditor
         private static string TokenColor(JsonTokenType kind) => kind switch
         {
             JsonTokenType.PropertyName => "JsonKey",
-            JsonTokenType.String => "JsonString",
+            JsonTokenType.String => "ComparisonJsonString",
             JsonTokenType.Number => "JsonNumber",
             JsonTokenType.True or JsonTokenType.False => "JsonLiteral",
             _ => "JsonNull"

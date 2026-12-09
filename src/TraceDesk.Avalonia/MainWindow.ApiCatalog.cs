@@ -34,7 +34,7 @@ public sealed partial class MainWindow
                 RefreshApiHints(Journal.SelectedItem as Exchange);
                 apiEditorHints?.NotifyChanged();
             };
-            window.Show(sender is Control control && TopLevel.GetTopLevel(control) is Window parent ? parent : this);
+            WindowChrome.Show(window, sender is Control control && TopLevel.GetTopLevel(control) is Window parent ? parent : this, "Help");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         { Feedback.Text = $"Не удалось открыть каталог API. {ex.Message}"; }

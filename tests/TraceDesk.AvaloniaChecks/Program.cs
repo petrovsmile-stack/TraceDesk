@@ -92,10 +92,17 @@ try
         CheckJournalFilterEditor(owner);
         return;
     }
+    if (args is ["--verify-journal-colors"] or ["--verify-journal-colors", _])
+    {
+        JournalColorChecks.Run(owner, Field<TraceSession>(owner, "session"), directory.FullName, Wait,
+            args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-caption-menu"])
     {
         CheckThemeMenu(owner);
         CheckNativeCaptionMenu(owner);
+        CheckPauseQueueWindow(owner);
         return;
     }
     if (args is ["--verify-selection-actions"])
@@ -106,6 +113,7 @@ try
     if (args is ["--verify-comparison"])
     {
         CheckComparison(owner);
+        CheckComparisonInlineChanges(owner);
         CheckComparisonScroll(owner);
         return;
     }
@@ -179,6 +187,7 @@ try
     CheckAppearanceMenu(owner);
     CheckThemeMenu(owner);
     CheckNativeCaptionMenu(owner);
+    CheckPauseQueueWindow(owner);
     CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
     CheckImportedFileSources(owner);
@@ -206,6 +215,7 @@ try
     CheckDurationEditor(owner);
     CheckJournalSelectionActions(owner);
     CheckComparison(owner);
+    CheckComparisonInlineChanges(owner);
     CheckComparisonScroll(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
@@ -217,7 +227,7 @@ try
 }
 finally
 {
-    owner.Close();
+    if (owner.IsVisible) owner.Close();
     Wait(() => !owner.IsVisible);
     directory.Delete(true);
 }
@@ -356,6 +366,38 @@ static void CheckJournalToolbarSizing(MainWindow owner)
         "URL search keeps eight painted background pixels above and below");
 }
 
+static void CheckRenderedCaptionBoundary(Window window, Border caption)
+{
+    var app = (App)Application.Current!;
+    string originalTheme = app.CurrentThemeKey;
+    foreach (var (theme, _, _) in App.Themes)
+    {
+        app.ApplyTheme(theme);
+        window.UpdateLayout();
+        var origin = caption.TranslatePoint(default, window)!.Value;
+        int bottom = (int)(origin.Y + caption.Bounds.Height);
+        using var frame = window.CaptureRenderedFrame()!;
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+        Color Pixel(int x, int y)
+        {
+            var pixel = bitmap.GetPixel(x, y);
+            return Color.FromRgb(pixel.Red, pixel.Green, pixel.Blue);
+        }
+        Check(new[] { 8, (int)caption.Bounds.Width / 2, (int)caption.Bounds.Width - 8 }.All(offset =>
+        {
+            int x = (int)origin.X + offset;
+            var divider = Pixel(x, bottom - 1);
+            var header = Pixel(x, bottom - 3);
+            var body = Pixel(x, bottom + 1);
+            return header != body && Contrast(divider, header) >= 2.7 && Contrast(divider, body) >= 2.7;
+        }), $"the caption has a distinct fill and a visible bottom divider in {theme}");
+    }
+    app.ApplyTheme(originalTheme);
+}
+
 static void CheckJournalFilterEditor(MainWindow owner)
 {
     var scrim = owner.FindControl<Border>("FilterScrim")!;
@@ -386,6 +428,39 @@ static void CheckJournalFilterEditor(MainWindow owner)
         new Packet { Status = s.Item3 }, DateTimeOffset.Now, 1)).ToArray());
     Call(owner, "RefreshJournal");
     var dialog = Open();
+    var windowCaption = dialog.GetVisualDescendants().OfType<Border>().SingleOrDefault(border => border.Name == "WindowCaption");
+    var filterButton = owner.FindControl<Button>("FilterButton")!;
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var journalCount = journal.ItemsSource.Cast<Exchange>().Count();
+    Check((windowCaption?.IsEffectivelyVisible == true) == dialog.IsExtendedIntoWindowDecorations &&
+        dialog.GetVisualDescendants().OfType<TextBlock>().Count(label => label.IsEffectivelyVisible && label.Text == dialog.Title) ==
+            (dialog.IsExtendedIntoWindowDecorations ? 1 : 0), "the filter dialog shows one title in the available window decoration");
+    Values(dialog)[0].Text = "/discard";
+    if (windowCaption != null)
+    {
+        // Headless Windows may use the native fallback. Show the custom caption to exercise its actions too.
+        windowCaption.SetCurrentValue(Visual.IsVisibleProperty, true);
+        dialog.UpdateLayout();
+        var captionActions = windowCaption.GetVisualDescendants().OfType<Button>().ToArray();
+        Check(windowCaption.Bounds.Height == 40 && captionActions.Select(AutomationProperties.GetName)
+            .SequenceEqual(["Свернуть окно", "Развернуть окно", "Закрыть окно"]),
+            "the 40-pixel filter caption provides one set of window actions");
+        CheckRenderedCaptionBoundary(dialog, windowCaption);
+        Press(dialog, "Развернуть окно");
+        Wait(() => dialog.WindowState == WindowState.Maximized);
+        Press(dialog, "Восстановить размер окна");
+        Check(dialog.WindowState == WindowState.Normal, "the filter caption can maximize and restore the window");
+        Press(dialog, "Закрыть окно");
+    }
+    else
+    {
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        dialog.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    }
+    Wait(() => !scrim.IsVisible && filterButton.IsFocused);
+    dialog = Open();
+    Check(Values(dialog).Single().Text != "/discard" && journal.ItemsSource.Cast<Exchange>().Count() == journalCount,
+        "closing filter settings discards the draft and returns focus to the journal filter button");
     var method = dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => AutomationProperties.GetName(b) == "Метод запроса");
     var quickChips = new[] { "HTTP", "HTTPS", "WS", "1xx", "2xx", "3xx", "4xx", "5xx" }.Select(label => Chip(dialog, label)).ToArray();
     Wait(() => method.Bounds.Height > 0 && quickChips.All(chip => chip.Bounds.Height > 0));
@@ -440,7 +515,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Press(dialog, "Пересчитать");
     Wait(() => HasText(dialog, "Будет показано 4 из"));
     Chip(dialog, "WS").IsChecked = false;
-    var journal = owner.FindControl<DataGrid>("Journal")!;
     int before = journal.ItemsSource.Cast<Exchange>().Count();
     Press(dialog, "Пересчитать");
     Wait(() => HasText(dialog, "Будет показано 2 из"));
@@ -489,7 +563,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var strip = owner.FindControl<ScrollViewer>("FilterTagStrip")!;
     var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
     var searchBox = owner.FindControl<TextBox>("UrlSearch")!;
-    var filterButton = owner.FindControl<Button>("FilterButton")!;
     Point Position(Control control) => control.TranslatePoint(default, toolbar)!.Value;
     Avalonia.Controls.Primitives.ScrollBar ScrollBar() => strip.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
         .Single(bar => bar.Name == "PART_HorizontalScrollBar");
@@ -1149,14 +1222,16 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var toggle = owner.FindControl<Button>("HostToggle")!;
     var glyph = owner.FindControl<IconGlyph>("HostToggleIcon")!;
     var capture = owner.FindControl<Button>("CaptureButton")!;
+    var toolbarBand = owner.FindControl<Border>("JournalToolbarBand")!;
+    var captureGroup = capture.FindAncestorOfType<Border>()!;
     var workspace = owner.FindControl<Grid>("JournalWorkspace")!;
     var hostPanel = Find(view, "Панель хостов");
     owner.UpdateLayout();
     Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value;
     Check(toggle.Bounds.Size == new Size(28, 28) && glyph.Bounds.Size == toggle.Bounds.Size &&
-        toggle.Bounds.Height == capture.Bounds.Height + 2 &&
-        Center(toggle).X < Center(capture).X && Center(toggle).Y == Center(capture).Y,
-        "the host icon fills its button and aligns with the capture group");
+        toggle.Bounds.Height == captureGroup.Bounds.Height && Center(toggle).Y == Center(captureGroup).Y &&
+        toggle.TranslatePoint(default, toolbarBand)?.X == 6 && captureGroup.TranslatePoint(default, toolbarBand)?.X == 48,
+        "the host icon sits closer to the left edge while the capture group keeps its position");
     SkiaSharp.SKColor[] ReadHostIconRow()
     {
         using var rendered = owner.CaptureRenderedFrame()!;
@@ -1713,6 +1788,62 @@ static void CheckJournalSelectionActions(MainWindow owner)
     actions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => !bar.IsVisible && !journal.ItemsSource.Cast<Exchange>().Any(row => row.Host == host));
     Check(!session.Snapshot().Any(row => row.Host == host), "the delete button removes the selected journal entries");
+}
+
+static void CheckComparisonInlineChanges(MainWindow owner)
+{
+    var app = (App)Application.Current!;
+    string originalTheme = app.CurrentThemeKey;
+    var originalWrap = app.Resources["ToolWordWrap"];
+    app.Resources["ToolWordWrap"] = true;
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 900, Height = 400, Content = compare };
+    string unchanged = string.Concat(Enumerable.Repeat("Одинаковый текст между ссылками. ", 40));
+    window.Show();
+    try
+    {
+        compare.AddEntries(new[] { "втб.рф", "www.vtb.ru" }.Select((domain, index) => new Exchange
+        {
+            Id = index + 1,
+            Request = new Packet { Url = "https://example.test/items" },
+            Response = new Packet { Status = 200,
+                Text = $"{{\"text\":\"https://{domain}/one {unchanged}https://{domain}/two\"}}" }
+        }));
+        foreach (var (theme, stringColor) in new[] { ("Harbor", "#F7BF8B"), ("Signal", "#F7BF8B"), ("Paper", "#8B401B") })
+        {
+            app.ApplyTheme(theme);
+            compare.UpdatePalette();
+            CheckPane("LeftEditor", "втбрф", "DiffRemoved", Color.Parse(stringColor));
+            CheckPane("RightEditor", "wwwvtbru", "HighlightGreen", Color.Parse(stringColor));
+        }
+
+        void CheckPane(string name, string expected, string diffBrush, Color stringColor)
+        {
+            var editor = compare.FindControl<DiffText>(name)!;
+            var view = editor.TextArea.TextView;
+            Wait(() => view.VisualLinesValid && view.VisualLines.Any(line =>
+                editor.Document.GetText(line.FirstDocumentLine).Contains(unchanged, StringComparison.Ordinal)));
+            var line = view.VisualLines.Single(line =>
+                editor.Document.GetText(line.FirstDocumentLine).Contains(unchanged, StringComparison.Ordinal));
+            var runs = line.TextLines.SelectMany(textLine => textLine.TextRuns).ToArray();
+            var prose = runs.Where(run => run.Text.ToString().Contains("Одинаковый", StringComparison.Ordinal)).ToArray();
+            Check(prose.Length != 0 && prose.All(run => (run.Properties?.ForegroundBrush as ISolidColorBrush)?.Color == stringColor),
+                $"{app.CurrentThemeKey} {name} renders unchanged JSON strings in {stringColor}");
+            var palette = App.Palettes[app.CurrentThemeKey];
+            var highlights = runs.Where(run => (run.Properties?.BackgroundBrush as ISolidColorBrush)?.Color == palette[diffBrush] &&
+                (run.Properties?.ForegroundBrush as ISolidColorBrush)?.Color == palette["Ink"]);
+            string diffText = string.Concat(highlights.Select(run => run.Text.ToString())).Replace(".", "", StringComparison.Ordinal);
+            Check(diffText == expected + expected,
+                $"{app.CurrentThemeKey} {name} renders the diff colors on both changed domains: expected '{expected + expected}', got '{diffText}'");
+        }
+    }
+    finally
+    {
+        window.Close();
+        compare.Stop();
+        app.ApplyTheme(originalTheme);
+        app.Resources["ToolWordWrap"] = originalWrap;
+    }
 }
 
 static void CheckComparisonScroll(MainWindow owner)
@@ -2301,6 +2432,8 @@ static void CheckTransformControls(MainWindow owner)
 {
     _ = JsonToolTransform.Show(owner, "{\"data\":[{\"value\":\"" + new string('x', 350) + "\"}]}", allowApply: false);
     var dialog = owner.OwnedWindows.Single(w => w.Title == "Преобразование JSON · TraceDesk");
+    Check(!dialog.IsDialog && (dialog.Content is WindowChrome) == OperatingSystem.IsWindows(),
+        "read-only JSON transformation uses the shared Windows caption and remains modeless");
     var wrap = dialog.GetVisualDescendants().OfType<ToggleButton>()
         .Single(button => AutomationProperties.GetName(button) == "Перенос строк");
     var result = dialog.GetVisualDescendants().OfType<ToolTextEditor>().Single();
@@ -2354,6 +2487,15 @@ static void CheckTransformControls(MainWindow owner)
     }
     app.ApplyTheme(themeBefore);
     dialog.Close();
+}
+
+static void CheckPauseQueueWindow(MainWindow owner)
+{
+    Call(owner, "OpenPauseQueue", null, new RoutedEventArgs());
+    var window = owner.OwnedWindows.Single(w => w.Title == "Очередь приостановленных обменов");
+    Check(!window.IsDialog && (window.Content is WindowChrome) == OperatingSystem.IsWindows(),
+        "the pause queue uses the shared Windows caption and remains modeless");
+    window.Close();
 }
 
 static void CheckJournalInspector(MainWindow owner)

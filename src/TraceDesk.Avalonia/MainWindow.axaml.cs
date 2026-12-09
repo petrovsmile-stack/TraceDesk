@@ -130,6 +130,7 @@ public sealed partial class MainWindow : Window
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
         FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
         StartJournalConfiguration();
+        StartJournalColors();
         StartApiHints();
         AutoScroll.IsChecked = settings.AutoScroll;
         AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
@@ -243,6 +244,7 @@ public sealed partial class MainWindow : Window
         timer.Stop();
         filterWork?.Cancel();
         incrementalFilterWork?.Cancel();
+        await StopJournalColors();
         urlDebounce.Stop();
         StopRuleTools();
         foreach (var tab in workTabs.ToArray()) CloseWorkspace(tab.Page);
@@ -352,6 +354,7 @@ public sealed partial class MainWindow : Window
             if (changes.Reset)
             {
                 filterWork?.Cancel();
+                ClearJournalColors();
                 entries.Clear();
                 hostCounts.Clear();
                 pathCounts.Clear();
@@ -362,6 +365,7 @@ public sealed partial class MainWindow : Window
             foreach (long id in changes.Removed)
                 if (entries.Remove(id, out var item))
                 {
+                    ForgetJournalColor(id);
                     filterUpdates?.Add(id);
                     visibleEntries.RemoveSorted(item);
                     sourcesChanged |= TrackSource(item, -1);
@@ -372,6 +376,7 @@ public sealed partial class MainWindow : Window
                 filterUpdates?.Add(item.Id);
                 if (entries.TryGetValue(item.Id, out var previous))
                 {
+                    ForgetJournalColor(item.Id);
                     visibleEntries.RemoveSorted(previous);
                     sourcesChanged |= TrackSource(previous, -1);
                 }
@@ -385,6 +390,7 @@ public sealed partial class MainWindow : Window
                 }
             }
 
+            ScheduleJournalColorWork();
             if (sourcesChanged) RefreshSources(incremental: !changes.Reset);
             RefreshChangedPaths();
             if (changes.Reset)
@@ -937,6 +943,6 @@ public sealed partial class MainWindow : Window
             confirm.Click += (_, _) => { if (confirm.IsEnabled && validate?.Invoke() != false) dialog.Close(true); };
             buttons.Children.Add(confirm);
         }
-        return dialog.ShowDialog<bool>(owner ?? this);
+        return WindowChrome.ShowDialog<bool>(dialog, owner ?? this);
     }
 }

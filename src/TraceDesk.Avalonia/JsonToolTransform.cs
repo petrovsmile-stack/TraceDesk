@@ -119,7 +119,7 @@ internal static class JsonToolTransform
                     Button("Закрыть", examples.Close)
                 }
             };
-            await examples.ShowDialog(dialog);
+            await WindowChrome.ShowDialog(examples, dialog, "JsonBraces");
         });
         jqExamples.IsVisible = false;
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 7 };
@@ -377,8 +377,8 @@ internal static class JsonToolTransform
             }
             await LoadFields();
         };
-        if (allowApply) return dialog.ShowDialog<string?>(owner);
-        dialog.Show(owner);
+        if (allowApply) return WindowChrome.ShowDialog<string?>(dialog, owner, "JsonBraces");
+        WindowChrome.Show(dialog, owner, "JsonBraces");
         return Task.FromResult<string?>(null);
     }
 }

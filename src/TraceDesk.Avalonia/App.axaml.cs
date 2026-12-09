@@ -121,6 +121,7 @@ public sealed partial class App : Application
                 status.Text = ex.Message;
             }
         };
+        WindowChrome.Attach(dialog, "Folder");
         return dialog;
     }
 
@@ -193,6 +194,7 @@ public sealed partial class App : Application
         };
         Resources["JournalToolbarSurface"] = signal ? Resources["Side"] : Resources["Surface"];
         Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources["SurfaceAlt"];
+        Resources["WindowCaptionDivider"] = new SolidColorBrush(palette["Muted"], 0.7);
         var hostAccent = palette["Accent"];
         Resources["HostSelection"] = new SolidColorBrush(Color.FromArgb(25, hostAccent.R, hostAccent.G, hostAccent.B));
         Resources["PacketTreeHover"] = new SolidColorBrush(palette["Hover"], 0.6);
@@ -211,6 +213,9 @@ public sealed partial class App : Application
         Resources["InspectorSearchMatch"] = signal
             ? Resources["HighlightAmber"]
             : Brush.Parse(theme.Dark ? "#49371A" : "#FFE39B");
+        Resources["ComparisonJsonString"] = theme.Key is "Harbor" or "Signal"
+            ? Brush.Parse("#F7BF8B")
+            : Resources["JsonString"];
         if (theme.Key == "Harbor")
         {
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);

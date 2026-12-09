@@ -357,9 +357,11 @@ internal static class ApiCatalogChecks
         {
             var pause = new PendingPause(stage, "Проверка API", message, request);
             var editor = new BreakpointPauseEditor(pause, hints);
-            editor.Show(owner);
+            WindowChrome.Show(editor, owner, "Pause");
             try
             {
+                Require(!editor.IsDialog && (editor.Content is WindowChrome) == OperatingSystem.IsWindows(),
+                    "the paused exchange editor uses the shared Windows caption and remains modeless");
                 CheckEditorField(editor, field, description, value, editDraft: stage == "Response");
                 Require(!pause.Completion.IsCompleted, "using API hints leaves the live message paused");
             }
@@ -461,10 +463,13 @@ internal static class ApiCatalogChecks
         command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Wait(() => owner.OwnedWindows.OfType<ApiCatalogWindow>().Any(window => window.IsVisible));
         var window = owner.OwnedWindows.OfType<ApiCatalogWindow>().Single();
+        Require(!window.IsDialog && (window.Content is WindowChrome) == OperatingSystem.IsWindows(),
+            "the API catalog uses the shared Windows caption and remains modeless");
         var tree = window.GetVisualDescendants().OfType<TreeView>().Single();
         var search = window.GetVisualDescendants().OfType<TextBox>().Single();
         var preview = window.PreviewImport("shop.tracedesk.json", native);
         var prompt = Dialog(window, "Предпросмотр импорта API");
+        Require(prompt.IsDialog, "the import confirmation still opens modally inside the catalog");
         Require(prompt.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "shop.tracedesk.json · TraceDesk (.tracedesk.json) v1") && !File.Exists(path),
             "preview shows provenance and has not saved the catalog");
         Click(prompt, "Отмена");

@@ -118,7 +118,7 @@ public sealed partial class MainWindow
 
     private MenuItem CreateJournalRuleMenu(Exchange entry)
     {
-        return Submenu("Инструменты", "Tools",
+        return Submenu("Обработка трафика", "Tools",
             Command("Создать брейкпоинт…", () => EditBreakpoint(null, entry), icon: "Pause"),
             Command("Создать локальную подмену…", () => Run(() => OpenMapEditor(entry: entry)), "Map"),
             Command("Создать скрипт…", () => Run(() => OpenScriptEditor(entry: entry)), "Script"));
@@ -309,7 +309,7 @@ public sealed partial class MainWindow
             var editor = new BreakpointPauseEditor(row.Pause, ApiHintsForEditor());
             pauseEditors.Add(row.Pause.Id, editor);
             editor.Closed += (_, _) => pauseEditors.Remove(row.Pause.Id);
-            editor.Show(queue);
+            WindowChrome.Show(editor, queue, "Pause");
         }
         var resume = Button("Продолжить", () => (list.SelectedItem as PauseRow)?.Pause.Continue(), primary: true);
         var all = Button("Продолжить все", () => { foreach (var pause in session.Rules.Pending) pause.Continue(); });
@@ -329,6 +329,6 @@ public sealed partial class MainWindow
         queue.Content = root;
         queue.Closed += (_, _) => { pauseList = null; pauseQueue = null; resumeAllPauses = null; };
         RefreshPauses();
-        queue.Show(this);
+        WindowChrome.Show(queue, this, "Pause");
     }
 }

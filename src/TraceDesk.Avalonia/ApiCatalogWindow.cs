@@ -298,7 +298,7 @@ internal sealed partial class ApiCatalogWindow : Window
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         Add(layout, buttons, 1);
         dialog.Content = layout;
-        return dialog.ShowDialog<bool>(this);
+        return WindowChrome.ShowDialog<bool>(dialog, this, "Help");
     }
 
     private static string ApiSubtitle(ApiCatalogApi api) => string.Join(" · ", new[] { api.Environment,
