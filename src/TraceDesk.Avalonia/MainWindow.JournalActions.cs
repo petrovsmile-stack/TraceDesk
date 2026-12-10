@@ -217,9 +217,10 @@ public sealed partial class MainWindow
         session.Annotate(row, pinned, comment, color);
         RefreshJournal();
         ApplyFilters();
+        comparisonPage?.RefreshComment(row);
     }
 
-    private async Task EditEntryComment(Exchange row)
+    internal async Task EditEntryComment(Exchange row)
     {
         var input = Input(row.Comment, "Комментарий");
         input.AcceptsReturn = true;

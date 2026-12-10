@@ -1,9 +1,18 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:TraceDesk.Avalonia"
+             xmlns:core="using:TraceDesk.Core"
              x:Class="TraceDesk.Avalonia.ExchangeComparison">
   <UserControl.Resources>
     <local:JournalFormat x:Key="JournalFormat" />
+    <DataTemplate x:Key="ComparedFieldValue" x:DataType="core:ComparedJsonValue">
+      <StackPanel>
+        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" IsVisible="{Binding !CanExpand}" Focusable="True" />
+        <Expander Header="{Binding Text}" IsVisible="{Binding CanExpand}">
+          <SelectableTextBlock Text="{Binding Expanded}" FontFamily="{DynamicResource CodeFont}" TextWrapping="Wrap" Focusable="True" />
+        </Expander>
+      </StackPanel>
+    </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="RadioButton.view">
@@ -38,6 +47,27 @@
     </Style>
     <Style Selector="DataGrid#Candidates SelectableTextBlock">
       <Setter Property="FontSize" Value="{DynamicResource GridFontSize}" />
+      <Setter Property="Focusable" Value="True" />
+      <Setter Property="Cursor" Value="Ibeam" />
+      <Setter Property="SelectionBrush" Value="{DynamicResource Ink}" />
+      <Setter Property="SelectionForegroundBrush" Value="{DynamicResource Surface}" />
+    </Style>
+    <Style Selector="Button.comparisonComment">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="TextBlock.paneComment">
+      <Setter Property="Margin" Value="6,0,6,3" />
+      <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
+      <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxLines" Value="2" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="0,Auto,*" Margin="8">
@@ -71,6 +101,16 @@
             </DataTemplate>
           </DataGridTemplateColumn.CellTemplate>
         </DataGridTemplateColumn>
+        <DataGridTemplateColumn Header="Комментарий" SortMemberPath="Comment" Width="210" MinWidth="105">
+          <DataGridTemplateColumn.CellTemplate>
+            <DataTemplate x:DataType="local:ComparisonCandidate">
+              <Button Classes="comparisonComment" Click="EditComparisonComment" AutomationProperties.Name="Редактировать комментарий"
+                      ToolTip.Tip="{Binding CommentLabel}">
+                <TextBlock Text="{Binding CommentLabel}" MaxLines="1" />
+              </Button>
+            </DataTemplate>
+          </DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
         <DataGridTextColumn Header="Статус" Binding="{ReflectionBinding Exchange.Response.Status}" Width="87" />
         <DataGridTemplateColumn Header="Время" SortMemberPath="Exchange.Started" Width="112">
           <DataGridTemplateColumn.CellTemplate>
@@ -95,21 +135,23 @@
     <GridSplitter x:Name="CandidateSplitter" Grid.Row="1" Height="5" IsVisible="False"
                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{DynamicResource Line}"
                   ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Высота списка запросов" />
-    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*" MinHeight="110">
-    <WrapPanel Margin="0,5" ItemSpacing="5">
-      <Button x:Name="ChooseRequests" Classes="tool" Click="ToggleCandidates">
+    <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*,Auto" MinHeight="110">
+    <WrapPanel x:Name="ComparisonToolbar" Margin="0,5" ItemSpacing="7" LineSpacing="4">
+      <Button x:Name="ChooseRequests" Classes="tool" Click="ToggleCandidates" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Path x:Name="ChooseIcon" Width="11" Height="11" VerticalAlignment="Center" Stretch="Uniform"
                 Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M5,9 L12,16 19,9" />
           <TextBlock x:Name="ChooseCaption" Text="Выбрать запросы" />
         </StackPanel>
       </Button>
-      <ComboBox x:Name="Side" SelectedIndex="1" SelectionChanged="OptionsChanged" AutomationProperties.Name="Часть обмена">
-        <ComboBoxItem>Запрос</ComboBoxItem><ComboBoxItem>Ответ</ComboBoxItem>
-      </ComboBox>
-      <ComboBox x:Name="Section" SelectedIndex="2" SelectionChanged="OptionsChanged" AutomationProperties.Name="Что сравнить">
-        <ComboBoxItem>Сводка</ComboBoxItem><ComboBoxItem>Заголовки</ComboBoxItem><ComboBoxItem>Тело</ComboBoxItem>
-      </ComboBox>
+      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <ComboBox x:Name="Side" SelectedIndex="1" SelectionChanged="OptionsChanged" AutomationProperties.Name="Часть обмена">
+          <ComboBoxItem>Запрос</ComboBoxItem><ComboBoxItem>Ответ</ComboBoxItem>
+        </ComboBox>
+        <ComboBox x:Name="Section" SelectedIndex="2" SelectionChanged="OptionsChanged" AutomationProperties.Name="Что сравнить">
+          <ComboBoxItem>Сводка</ComboBoxItem><ComboBoxItem>Заголовки</ComboBoxItem><ComboBoxItem>Тело</ComboBoxItem>
+        </ComboBox>
+      </StackPanel>
       <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
               CornerRadius="6" Padding="2" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" AutomationProperties.Name="Режим просмотра">
@@ -118,29 +160,51 @@
           <RadioButton x:Name="ChangesOnly" Classes="view" Content="Только различия" GroupName="comparison-view" Click="ViewModeChanged" />
         </StackPanel>
       </Border>
-      <Button x:Name="JsonOptions" Classes="tool">
+      <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+              CornerRadius="6" Padding="2" VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" AutomationProperties.Name="Расположение сравнения">
+          <RadioButton x:Name="SideBySide" Classes="view" Content="Рядом" GroupName="comparison-layout" IsChecked="True" Click="LayoutChanged" />
+          <RadioButton x:Name="InlineLayout" Classes="view" Content="Inline" GroupName="comparison-layout" Click="LayoutChanged"
+                       ToolTip.Tip="Показать изменения в одной колонке" />
+        </StackPanel>
+      </Border>
+      <Button x:Name="ComparisonSettings" Classes="tool" VerticalAlignment="Center" AutomationProperties.Name="Настройки сравнения">
         <Button.Flyout>
           <MenuFlyout Placement="BottomEdgeAlignedLeft">
-            <MenuItem x:Name="FormatJson" Header="Форматировать JSON" ToggleType="CheckBox" IsChecked="True" Click="FormatChanged" />
-            <MenuItem x:Name="IgnoreJsonOrder" Header="Игнорировать порядок в JSON" ToggleType="CheckBox" Click="FormatChanged"
-                      ToolTip.Tip="Вложенность, значения и повторы учитываются." />
-            <MenuItem x:Name="ArrayKeys" IsVisible="False" Header="Ключи массивов…" Click="EditArrayKeys" />
+            <MenuItem x:Name="IgnoreWhitespace" Header="Игнорировать пробелы" ToggleType="CheckBox" Click="FormatChanged"
+                      ToolTip.Tip="Учитываются различия в тексте. Пробелы, табуляция и пустые строки пропускаются." />
+            <MenuItem Header="Подсветка фрагментов">
+              <MenuItem x:Name="SoftHighlight" Header="Мягкая" ToggleType="Radio" GroupName="fragment-highlight" Click="AppearanceChanged" />
+              <MenuItem x:Name="UnderlinedHighlight" Header="С подчёркиванием" ToggleType="Radio" GroupName="fragment-highlight" IsChecked="True" Click="AppearanceChanged" />
+            </MenuItem>
+            <MenuItem x:Name="JsonOptions" Header="JSON">
+              <MenuItem x:Name="FormatJson" Header="Форматировать JSON" ToggleType="CheckBox" IsChecked="True" Click="FormatChanged" />
+              <MenuItem x:Name="IgnoreJsonOrder" Header="Игнорировать порядок" ToggleType="CheckBox" Click="FormatChanged"
+                        ToolTip.Tip="Вложенность, значения и повторы учитываются." />
+              <MenuItem x:Name="ArrayKeys" IsVisible="False" Header="Ключи массивов…" Click="EditArrayKeys" />
+              <Separator />
+              <MenuItem x:Name="InspectJsonFields" Header="Сравнивать вложенный JSON по клику на строку"
+                        ToggleType="CheckBox" Click="AppearanceChanged" />
+            </MenuItem>
           </MenuFlyout>
         </Button.Flyout>
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
                 Data="M3,6 H9 M13,6 H21 M3,12 H15 M19,12 H21 M3,18 H6 M10,18 H21 M9,4 V8 H13 V4 Z M15,10 V14 H19 V10 Z M6,16 V20 H10 V16 Z" />
-          <TextBlock x:Name="JsonOptionsCaption" Text="Настройки JSON" />
+          <TextBlock x:Name="SettingsCaption" Text="Настройки" />
         </StackPanel>
       </Button>
-      <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
-      <StackPanel x:Name="DifferenceNavigation" Orientation="Horizontal" Spacing="4" IsVisible="False">
+      <Border x:Name="DifferenceNavigation" Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}"
+              BorderThickness="1" CornerRadius="6" Padding="2" VerticalAlignment="Center" IsVisible="False">
+      <StackPanel Orientation="Horizontal" Spacing="4" AutomationProperties.Name="Навигация по отличиям">
         <Button x:Name="PreviousDifference" Classes="tool diffAction" Content="↑" Click="MoveDifference"
               AutomationProperties.Name="Предыдущее отличие" ToolTip.Tip="Предыдущее отличие (S)" />
         <TextBlock x:Name="DifferencePosition" VerticalAlignment="Center" />
         <Button x:Name="NextDifference" Classes="tool diffAction" Content="↓" Click="MoveDifference"
               AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)" />
       </StackPanel>
+      </Border>
+      <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
     </WrapPanel>
     <Grid Grid.Row="1" ColumnDefinitions="*,1,*,8,18" Background="{DynamicResource SurfaceAlt}">
       <StackPanel x:Name="LeftPane">
@@ -152,8 +216,9 @@
           </Button>
           <TextBlock x:Name="LeftDetails" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </DockPanel>
+        <TextBlock x:Name="LeftComment" Classes="paneComment" IsVisible="False" />
       </StackPanel>
-      <Border Grid.Column="1" Background="{DynamicResource Line}" />
+      <Border x:Name="HeaderDivider" Grid.Column="1" Background="{DynamicResource Line}" />
       <StackPanel Grid.Column="2" x:Name="RightPane">
         <DockPanel Margin="6,2">
           <Button x:Name="RightSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
@@ -163,18 +228,69 @@
           </Button>
           <TextBlock x:Name="RightDetails" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </DockPanel>
+        <TextBlock x:Name="RightComment" Classes="paneComment" IsVisible="False" />
+      </StackPanel>
+      <StackPanel x:Name="InlinePane" Grid.ColumnSpan="3" IsVisible="False">
+        <DockPanel Margin="6,2">
+          <Button x:Name="InlineSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
+                  AutomationProperties.Name="Поиск в сравнении">
+            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
+                  Data="M6.5,10 A4.5,4.5 0 1 1 6.5,1 A4.5,4.5 0 1 1 6.5,10 M9.6,9.6 L12,12" />
+          </Button>
+          <TextBlock x:Name="InlineDetails" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
       </StackPanel>
     </Grid>
     <Grid Grid.Row="2" ColumnDefinitions="*,1,*,8,18">
       <local:DiffText x:Name="LeftEditor" AutomationProperties.Name="Текст слева" VerticalScrollBarVisibility="Hidden" />
-      <Border Grid.Column="1" Background="{DynamicResource Line}" />
+      <Border x:Name="EditorDivider" Grid.Column="1" Background="{DynamicResource Line}" />
       <local:DiffText x:Name="RightEditor" Grid.Column="2" RightSide="True" AutomationProperties.Name="Текст справа"
                       VerticalScrollBarVisibility="Hidden" />
+      <local:DiffText x:Name="InlineEditor" Grid.ColumnSpan="3" Inline="True" IsVisible="False"
+                      AutomationProperties.Name="Текст сравнения Inline" VerticalScrollBarVisibility="Hidden" />
       <ScrollBar x:Name="ComparisonScrollBar" Grid.Column="3" Orientation="Vertical" Maximum="1"
                  IsVisible="False" AutomationProperties.Name="Прокрутка сравнения" />
       <local:DiffOverview x:Name="Overview" Grid.Column="4" Margin="3,0,0,0" Cursor="Hand" Focusable="True"
                           AutomationProperties.Name="Карта изменений" ToolTip.Tip="Нажмите на отметку, чтобы перейти к отличию." />
     </Grid>
+    <Border x:Name="FieldInspector" Grid.Row="3" IsVisible="False" BorderBrush="{DynamicResource Line}"
+            BorderThickness="0,1,0,0" Background="{DynamicResource Surface}">
+      <Grid RowDefinitions="Auto,Auto,*" MaxHeight="235">
+        <Grid ColumnDefinitions="*,Auto" Background="{DynamicResource SurfaceAlt}">
+          <TextBlock x:Name="FieldInspectorTitle" Margin="8,4" VerticalAlignment="Center" FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis" />
+          <Button Grid.Column="1" Classes="tool diffAction" Content="×" Click="CloseFieldInspector"
+                  AutomationProperties.Name="Закрыть сравнение по полям" ToolTip.Tip="Закрыть сравнение по полям" />
+        </Grid>
+        <Grid x:Name="FieldColumns" Grid.Row="1" ColumnDefinitions="26*,37*,37*" Background="{DynamicResource Canvas}">
+          <TextBlock Text="Поле" Margin="8,3" />
+          <TextBlock Grid.Column="1" Text="Было" Margin="8,3" />
+          <TextBlock Grid.Column="2" Text="Стало" Margin="8,3" />
+        </Grid>
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ItemsControl x:Name="FieldChanges">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="core:ComparedJsonField">
+                <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+                  <Grid ColumnDefinitions="26*,37*,37*">
+                    <SelectableTextBlock Text="{Binding Name}" TextWrapping="Wrap" Margin="8,5" Focusable="True"
+                                         FontFamily="{DynamicResource CodeFont}" Foreground="{DynamicResource JsonKey}" />
+                    <Grid Grid.Column="1">
+                      <Border Background="{DynamicResource DiffRemoved}" Opacity="0.16" IsHitTestVisible="False" />
+                      <ContentControl Content="{Binding Before}" ContentTemplate="{StaticResource ComparedFieldValue}" Margin="8,5" />
+                    </Grid>
+                    <Grid Grid.Column="2">
+                      <Border Background="{DynamicResource HighlightGreen}" Opacity="0.16" IsHitTestVisible="False" />
+                      <ContentControl Content="{Binding After}" ContentTemplate="{StaticResource ComparedFieldValue}" Margin="8,5" />
+                    </Grid>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Border>
     </Grid>
   </Grid>
 </UserControl>

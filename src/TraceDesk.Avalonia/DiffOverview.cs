@@ -35,7 +35,7 @@ public sealed class DiffOverview : Control
         visibleCount = visible.Count;
         changePositions = new int[changes.Length];
         for (int row = 0, change = 0; row < visible.Count; row++)
-            if (visible[row].Changed) changePositions[change++] = row;
+            if (visible[row].Changed && (row == 0 || !ReferenceEquals(visible[row - 1], visible[row]))) changePositions[change++] = row;
         InvalidateVisual();
     }
 

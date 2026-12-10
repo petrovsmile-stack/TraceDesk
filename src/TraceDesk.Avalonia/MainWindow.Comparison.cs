@@ -11,6 +11,15 @@ public sealed partial class MainWindow
     private ExchangeComparison? comparisonPage;
     private Dictionary<string, Dictionary<string, string>>? comparisonArrayKeys;
     internal ComparisonViewOptions ComparisonOptions { get; set; } = new();
+    internal void SaveComparisonAppearance()
+    {
+        journalConfig = journalConfig with
+        {
+            SoftComparisonHighlight = ComparisonOptions.SoftHighlight,
+            InspectComparisonJsonFields = ComparisonOptions.InspectJsonFields
+        };
+        SaveJournalConfiguration();
+    }
     private string ArrayKeysFile => Path.Combine(directory, "comparison-array-keys.json");
 
     private void CompareSelection(object? sender, RoutedEventArgs e) => CompareJournalSelection(fromShortcut: false);

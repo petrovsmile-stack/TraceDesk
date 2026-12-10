@@ -12,17 +12,17 @@ internal static partial class JsonComparison
             ? path + "." + name
             : path + "[" + JsonSerializer.Serialize(name) + "]";
 
-    internal static (IReadOnlyList<ComparedLine> Rows, string? Warning) AlignByKeys(string left, string right,
-        IReadOnlyDictionary<string, string> rules, CancellationToken token)
+    internal static (IReadOnlyList<ComparedLine> Rows, string? Warning) Align(string left, string right,
+        IReadOnlyDictionary<string, string>? rules, CancellationToken token, bool ignoreWhitespace)
     {
         using var a = JsonDocument.Parse(left, ParseOptions);
         using var b = JsonDocument.Parse(right, ParseOptions);
-        var comparison = new KeyedDiff(rules, token);
+        var comparison = new StructuralDiff(rules ?? new Dictionary<string, string>(), token, ignoreWhitespace);
         comparison.Append(a.RootElement, b.RootElement, "$", 0);
         return comparison.Result();
     }
 
-    private sealed class KeyedDiff(IReadOnlyDictionary<string, string> rules, CancellationToken token)
+    private sealed class StructuralDiff(IReadOnlyDictionary<string, string> rules, CancellationToken token, bool ignoreWhitespace)
     {
         private readonly List<ComparedLine> rows = [];
         private readonly HashSet<string> unused = new(rules.Keys, StringComparer.Ordinal);
@@ -48,28 +48,18 @@ internal static partial class JsonComparison
             token.ThrowIfCancellationRequested();
             int start = rows.Count;
             string indent = new(' ', depth * 2);
-            string prefix = name == null ? indent : indent + JsonSerializer.Serialize(name) + ": ";
+            string prefix = name == null ? indent : indent + JsonSerializer.Serialize(name, ExchangeDiff.Pretty) + ": ";
             bool hasRule = rules.TryGetValue(path, out string? key);
-            bool containsRules = rules.Keys.Any(p => p.StartsWith(path + ".", StringComparison.Ordinal) ||
-                                                   p.StartsWith(path + "[", StringComparison.Ordinal));
-            if ((hasRule || containsRules) && left is { ValueKind: JsonValueKind.Array } a && right is { ValueKind: JsonValueKind.Array } b)
+            if (left is { ValueKind: JsonValueKind.Array } a && right is { ValueKind: JsonValueKind.Array } b &&
+                (hasRule || a.GetArrayLength() > 0 || b.GetArrayLength() > 0))
             {
                 if (hasRule) unused.Remove(path);
                 AppendArray(a, b, path, depth, indent, prefix, key);
             }
-            else if (containsRules && left is { ValueKind: JsonValueKind.Object } l && right is { ValueKind: JsonValueKind.Object } r &&
-                     UniqueProperties(l) is { } leftProperties && UniqueProperties(r) is { } rightProperties)
+            else if (left is { ValueKind: JsonValueKind.Object } l && right is { ValueKind: JsonValueKind.Object } r &&
+                     (l.GetPropertyCount() > 0 || r.GetPropertyCount() > 0))
             {
-                AddSame(prefix + "{");
-                int leftRemaining = leftProperties.Count, rightRemaining = rightProperties.Count;
-                foreach (var property in leftProperties.Keys.Union(rightProperties.Keys).Order(StringComparer.Ordinal))
-                {
-                    JsonElement? x = leftProperties.TryGetValue(property, out var value) ? value : null;
-                    JsonElement? y = rightProperties.TryGetValue(property, out value) ? value : null;
-                    Append(x, y, MemberPath(path, property), depth + 1, property,
-                        x.HasValue && --leftRemaining > 0, y.HasValue && --rightRemaining > 0);
-                }
-                AddSame(indent + "}");
+                AppendObject(l, r, path, depth, indent, prefix);
             }
             else
             {
@@ -78,6 +68,34 @@ internal static partial class JsonComparison
             }
             if (leftComma) AddTrailingComma(start, left: true);
             if (rightComma) AddTrailingComma(start, left: false);
+        }
+
+        private void AppendObject(JsonElement left, JsonElement right, string path, int depth, string indent, string prefix)
+        {
+            var a = left.EnumerateObject().ToLookup(property => property.Name, property => property.Value, StringComparer.Ordinal);
+            var b = right.EnumerateObject().ToLookup(property => property.Name, property => property.Value, StringComparer.Ordinal);
+            AddSame(prefix + "{");
+            int leftRemaining = left.GetPropertyCount(), rightRemaining = right.GetPropertyCount();
+            foreach (string name in a.Select(group => group.Key).Union(b.Select(group => group.Key), StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                var leftValues = a[name];
+                var rightValues = b[name];
+                string memberPath = MemberPath(path, name);
+                if (leftValues.TryGetNonEnumeratedCount(out int leftCount) && leftCount <= 1 &&
+                    rightValues.TryGetNonEnumeratedCount(out int rightCount) && rightCount <= 1)
+                {
+                    AppendMember(leftValues.Select(value => (JsonElement?)value).FirstOrDefault(),
+                        rightValues.Select(value => (JsonElement?)value).FirstOrDefault());
+                }
+                else
+                {
+                    foreach (var (x, y) in PairSorted(leftValues, rightValues)) AppendMember(x, y);
+                }
+
+                void AppendMember(JsonElement? x, JsonElement? y) => Append(x, y, memberPath, depth + 1, name,
+                    x.HasValue && --leftRemaining > 0, y.HasValue && --rightRemaining > 0);
+            }
+            AddSame(indent + "}");
         }
 
         private void AppendArray(JsonElement left, JsonElement right, string path, int depth, string indent, string prefix, string? key)
@@ -121,13 +139,26 @@ internal static partial class JsonComparison
                 return;
             }
 
-            var xItems = left.EnumerateArray().OrderBy(item => SortKey(item, token), StringComparer.Ordinal).ToArray();
-            var yItems = right.EnumerateArray().OrderBy(item => SortKey(item, token), StringComparer.Ordinal).ToArray();
+            AppendUnkeyedArray(left, right, path, depth, indent, prefix);
+        }
+
+        private void AppendUnkeyedArray(JsonElement left, JsonElement right, string path, int depth, string indent, string prefix)
+        {
             AddSame(prefix + "[");
-            for (int i = 0; i < Math.Max(xItems.Length, yItems.Length); i++)
-                Append(i < xItems.Length ? xItems[i] : null, i < yItems.Length ? yItems[i] : null, path + "[*]", depth + 1,
-                    leftComma: i + 1 < xItems.Length, rightComma: i + 1 < yItems.Length);
+            int leftRemaining = left.GetArrayLength(), rightRemaining = right.GetArrayLength();
+            foreach (var (x, y) in PairSorted(left.EnumerateArray(), right.EnumerateArray()))
+                Append(x, y, path + "[*]", depth + 1,
+                    leftComma: x.HasValue && --leftRemaining > 0, rightComma: y.HasValue && --rightRemaining > 0);
             AddSame(indent + "]");
+        }
+
+        private IEnumerable<(JsonElement? Left, JsonElement? Right)> PairSorted(IEnumerable<JsonElement> left, IEnumerable<JsonElement> right)
+        {
+            string Key(JsonElement value) => SortKey(value, token, ignoreWhitespace);
+            var a = left.Select(value => (Value: value, Key: Key(value))).OrderBy(item => item.Key, StringComparer.Ordinal).ToArray();
+            var b = right.Select(value => (Value: value, Key: Key(value))).OrderBy(item => item.Key, StringComparer.Ordinal).ToArray();
+            foreach (var row in LineComparison.Align(string.Join('\n', a.Select(item => item.Key)), string.Join('\n', b.Select(item => item.Key)), token))
+                yield return (row.LeftNumber is int x ? a[x - 1].Value : null, row.RightNumber is int y ? b[y - 1].Value : null);
         }
 
         private static string DisplayKeyPart(string part) => part.StartsWith('"')
@@ -155,23 +186,17 @@ internal static partial class JsonComparison
             return result;
         }
 
-        private static Dictionary<string, JsonElement>? UniqueProperties(JsonElement element)
-        {
-            var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            foreach (var property in element.EnumerateObject())
-                if (!result.TryAdd(property.Name, property.Value)) return null;
-            return result;
-        }
-
         private void AppendLeaf(JsonElement? left, JsonElement? right, string indent, string prefix)
         {
             string Render(JsonElement? value)
             {
                 if (value == null) return "";
-                var json = ExchangeDiff.FormatJson(Serialize(value.Value, token));
+                var json = value.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
+                    ? ExchangeDiff.FormatJson(Serialize(value.Value, token))
+                    : JsonSerializer.Serialize(value.Value, ExchangeDiff.Pretty);
                 return prefix + json.ReplaceLineEndings("\n").Replace("\n", "\n" + indent, StringComparison.Ordinal);
             }
-            rows.AddRange(LineComparison.Align(Render(left), Render(right), token));
+            rows.AddRange(LineComparison.Align(Render(left), Render(right), token, ignoreWhitespace));
         }
 
         private void AddSame(string text) => rows.Add(new(null, text, null, text));

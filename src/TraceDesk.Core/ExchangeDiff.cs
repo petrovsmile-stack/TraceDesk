@@ -7,7 +7,8 @@ namespace TraceDesk.Core;
 internal enum ComparisonMode { FullText, Context, Differences }
 
 internal sealed record ComparisonViewOptions(int Side = 1, int Section = 2,
-    ComparisonMode Mode = ComparisonMode.Context, bool FormatJson = true, bool? IgnoreJsonOrder = null);
+    ComparisonMode Mode = ComparisonMode.Context, bool FormatJson = true, bool? IgnoreJsonOrder = null,
+    bool Inline = false, bool IgnoreWhitespace = false, bool SoftHighlight = false, bool InspectJsonFields = false);
 
 internal sealed record ComparisonArrays(string Left, string Right, IReadOnlyList<JsonArrayLocation> Locations);
 
@@ -41,22 +42,27 @@ internal sealed record ExchangeDiff(IReadOnlyList<ComparedLine> Rows, IReadOnlyL
         {
             try
             {
-                if (keys is { Count: > 0 })
+                if (options.FormatJson || keys is { Count: > 0 })
                 {
-                    var (keyed, warning) = JsonComparison.AlignByKeys(a, b, keys, token);
-                    return Complete(keyed, true, warning);
+                    var (rows, warning) = JsonComparison.Align(a, b, keys, token, options.IgnoreWhitespace);
+                    return Complete(rows, true, warning);
                 }
                 (a, b) = (JsonComparison.Normalize(a, token), JsonComparison.Normalize(b, token));
+                if (options.IgnoreWhitespace)
+                {
+                    bool changed = JsonComparison.Normalize(a, token, true) != JsonComparison.Normalize(b, token, true);
+                    return Complete([new(1, a, 1, b, changed)], true);
+                }
                 normalized = true;
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
         }
         if (body && options.FormatJson) (a, b) = (Format(a), Format(b));
-        return Complete(LineComparison.Align(a, b, token), normalized);
+        return Complete(LineComparison.Align(a, b, token, options.IgnoreWhitespace), normalized);
 
         ExchangeDiff Complete(IReadOnlyList<ComparedLine> rows, bool ignoreOrder, string? warning = null) =>
             new(rows, LineComparison.ContextFolds(rows), arrays, ignoreOrder && rows.All(row => !row.Changed) &&
-                !JsonComparison.MatchesInOrder(originalA, originalB, token), ignoreOrder, truncated, warning);
+                !JsonComparison.MatchesInOrder(originalA, originalB, token, options.IgnoreWhitespace), ignoreOrder, truncated, warning);
 
         string Content(Exchange entry)
         {

@@ -6,17 +6,48 @@ internal static class InlineComparison
 {
     internal readonly record struct Change(int LeftStart, int LeftEnd, int RightStart, int RightEnd);
 
-    internal static Dictionary<ComparedLine, Change[]> Build(IReadOnlyList<ComparedLine> rows, CancellationToken token)
+    internal static Dictionary<ComparedLine, Change[]> Build(IReadOnlyList<ComparedLine> rows, CancellationToken token,
+        bool ignoreWhitespace = false)
     {
         var changes = new Dictionary<ComparedLine, Change[]>(ReferenceEqualityComparer.Instance);
         foreach (var row in rows)
         {
             token.ThrowIfCancellationRequested();
-            if (row.Changed && row.LeftText is { } left && row.RightText is { } right &&
-                FindChanges(left, right, token) is { Length: > 0 } ranges)
-                changes.Add(row, ranges);
+            if (!row.Changed || row.LeftText is not { } left || row.RightText is not { } right) continue;
+            var ranges = ignoreWhitespace ? FindIgnoringWhitespace(left, right, token) : FindChanges(left, right, token);
+            if (ranges.Length > 0) changes.Add(row, ranges);
         }
         return changes;
+    }
+
+    private static Change[] FindIgnoringWhitespace(string left, string right, CancellationToken token)
+    {
+        string a = LineComparison.WithoutWhitespace(left), b = LineComparison.WithoutWhitespace(right);
+        var changes = FindChanges(a, b, token);
+        if (changes.Length == 0) return changes;
+        var leftPositions = Positions(left, a.Length);
+        var rightPositions = Positions(right, b.Length);
+        for (int i = 0; i < changes.Length; i++)
+        {
+            var change = changes[i];
+            var (leftStart, leftEnd) = Map(change.LeftStart, change.LeftEnd, leftPositions);
+            var (rightStart, rightEnd) = Map(change.RightStart, change.RightEnd, rightPositions);
+            changes[i] = new(leftStart, leftEnd, rightStart, rightEnd);
+        }
+        return changes;
+
+        static int[]? Positions(string original, int length)
+        {
+            if (original.Length == length) return null;
+            var offsets = new int[length + 1];
+            for (int i = 0, index = 0; i < original.Length; i++)
+                if (!char.IsWhiteSpace(original[i])) offsets[index++] = i;
+            offsets[length] = original.Length;
+            return offsets;
+        }
+
+        static (int Start, int End) Map(int start, int end, int[]? offsets) => offsets == null ? (start, end)
+            : (offsets[start], start == end ? offsets[start] : offsets[end - 1] + 1);
     }
 
     private static Change[] FindChanges(string left, string right, CancellationToken token)
@@ -36,13 +67,14 @@ internal static class InlineComparison
         }
 
         int leftLength = leftEnd - start, rightLength = rightEnd - start;
+        var changedMiddle = new Change(start, leftEnd, start, rightEnd);
         if (leftLength == 0 || rightLength == 0)
-            return leftLength == rightLength ? [] : [new(start, leftEnd, start, rightEnd)];
+            return leftLength == rightLength ? [] : [changedMiddle];
 
         // Myers search. Keep the furthest position on each diagonal so the matching runs
         // can be recovered without a table proportional to the product of the line lengths.
         const int maxDistance = 128;
-        if (Math.Abs(leftLength - rightLength) > maxDistance) return [];
+        if (Math.Abs(leftLength - rightLength) > maxDistance) return [changedMiddle];
         List<int[]> trace = [[0]];
         int matchedBudget = Math.Max(1_000_000, Math.Min(leftLength, rightLength));
         for (int distance = 1; distance <= maxDistance; distance++)
@@ -64,15 +96,15 @@ internal static class InlineComparison
                 int matched = left.AsSpan(start + x, leftLength - x)
                     .CommonPrefixLength(right.AsSpan(start + y, rightLength - y));
                 matchedBudget -= matched;
-                if (matchedBudget < 0) return [];
+                if (matchedBudget < 0) return [changedMiddle];
                 if (x + matched == leftLength && y + matched == rightLength)
                     return RestoreChanges(left, right, start, leftLength, rightLength, trace);
                 current[index] = x + matched;
             }
             trace.Add(current);
         }
-        // For a large rewrite, the row itself still indicates the change.
-        return [];
+        // Keep the changed middle visible when the bounded character search is exhausted.
+        return [changedMiddle];
     }
 
     private static int PreviousDiagonal(int[] previous, int index, int leftLength, int rightLength)

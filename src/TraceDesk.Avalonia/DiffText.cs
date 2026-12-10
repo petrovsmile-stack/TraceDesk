@@ -20,13 +20,19 @@ public sealed class DiffText : TextEditor
 {
     internal IReadOnlyList<ComparedLine> Rows { get; private set; } = [];
     internal event Action<ComparedLine>? ToggleFold;
+    internal event Action<ComparedLine>? InspectRow;
     public bool RightSide { get; set; }
+    public bool Inline { get; set; }
     private ComparisonSyntax syntax = ComparisonSyntax.Empty;
+    private ComparisonSyntax? rightSyntax;
+    private IReadOnlyList<bool>? rowSides;
     private IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> changes =
         FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
     private (int Row, int Start, int Length)? search;
     private readonly DiffGutter gutter;
     private ComparedLine? activeDifference;
+    private bool softHighlight, inspectJsonFields;
+    private (IPointer Pointer, Point Start, ComparedLine Row)? inspectPress;
 
     internal void MarkDifference(ComparedLine? row)
     {
@@ -56,11 +62,22 @@ public sealed class DiffText : TextEditor
         view.ScrollOffsetChanged += (_, _) => gutter.InvalidateVisual();
 
         AddHandler(KeyDownEvent, OnEditorKey, RoutingStrategies.Tunnel);
-        view.AddHandler(PointerPressedEvent, (_, e) => InvokeFold(view, e), RoutingStrategies.Tunnel);
+        view.AddHandler(PointerPressedEvent, (_, e) => BeginRowClick(view, e), RoutingStrategies.Tunnel);
+        AddHandler(PointerReleasedEvent, (_, e) => EndRowClick(view, e), RoutingStrategies.Bubble, handledEventsToo: true);
         var copy = new MenuItem { Header = "Копировать" };
         copy.Click += (_, _) => CopySelection();
         ContextMenu = new ContextMenu { ItemsSource = new[] { copy } };
         ContextMenu.Opening += (_, _) => copy.IsEnabled = SelectionLength > 0;
+    }
+
+    internal void SetAppearance(bool soft, bool inspect)
+    {
+        if (softHighlight == soft && inspectJsonFields == inspect) return;
+        softHighlight = soft;
+        inspectJsonFields = inspect;
+        inspectPress = null;
+        TextArea.TextView.Redraw();
+        gutter.InvalidateVisual();
     }
 
     internal void UpdatePalette()
@@ -80,10 +97,18 @@ public sealed class DiffText : TextEditor
             e.Handled = true;
             CopySelection();
         }
-        else if (e.Key == Key.Enter && RowAt(TextArea.Caret.Line - 1) is { IsFold: true } fold)
+        else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None && RowAt(TextArea.Caret.Line - 1) is { } row)
         {
-            e.Handled = true;
-            ToggleFold?.Invoke(fold);
+            if (row.IsFold)
+            {
+                e.Handled = true;
+                ToggleFold?.Invoke(row);
+            }
+            else if (SelectionLength == 0 && CanInspect(row))
+            {
+                e.Handled = true;
+                InspectRow?.Invoke(row);
+            }
         }
     }
 
@@ -98,21 +123,28 @@ public sealed class DiffText : TextEditor
     }
 
     private ComparedLine? RowAt(int index) => (uint)index < (uint)Rows.Count ? Rows[index] : null;
-    private string? Content(ComparedLine row) => RightSide ? row.RightText : row.LeftText;
+    internal bool IsRightRow(int index) => rowSides?[index] ?? RightSide;
+    private string? Content(ComparedLine row, int index) => IsRightRow(index) ? row.RightText : row.LeftText;
 
     internal void SetRows(IReadOnlyList<ComparedLine> rows, ComparisonSyntax tokens,
-        IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> inlineChanges)
+        IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> inlineChanges,
+        IReadOnlyList<bool>? sides = null, ComparisonSyntax? rightTokens = null)
     {
         var previous = Rows;
+        var previousSides = rowSides;
         Rows = rows;
+        rowSides = sides;
         syntax = tokens;
+        rightSyntax = rightTokens;
         changes = inlineChanges;
         search = null;
-        string Line(ComparedLine row) => row.IsFold ? row.FoldLabel(RightSide) : row.GroupLabel ?? Content(row) ?? "";
+        string Line(ComparedLine row, int index) => row.IsFold ? row.FoldLabel(IsRightRow(index)) : row.GroupLabel ?? Content(row, index) ?? "";
+        bool SameRow(int oldIndex, int index) => previous[oldIndex] == rows[index] &&
+            (previousSides?[oldIndex] ?? RightSide) == IsRightRow(index);
         int prefix = 0, suffix = 0;
         int common = Math.Min(previous.Count, rows.Count);
-        while (prefix < common && previous[prefix] == rows[prefix]) prefix++;
-        while (suffix < common - prefix && previous[^(suffix + 1)] == rows[^(suffix + 1)]) suffix++;
+        while (prefix < common && SameRow(prefix, prefix)) prefix++;
+        while (suffix < common - prefix && SameRow(previous.Count - suffix - 1, rows.Count - suffix - 1)) suffix++;
         if (prefix == previous.Count && prefix == rows.Count) { TextArea.TextView.Redraw(); return; }
         if (prefix == 0 && suffix == 0 || Document == null)
         {
@@ -125,7 +157,7 @@ public sealed class DiffText : TextEditor
         suffix = Math.Max(0, suffix - 1);
         int start = Document.GetLineByNumber(prefix + 1).Offset;
         int end = suffix == 0 ? Document.TextLength : Document.GetLineByNumber(previous.Count - suffix + 1).Offset;
-        var replacement = string.Join("\n", rows.Skip(prefix).Take(rows.Count - prefix - suffix).Select(Line));
+        var replacement = string.Join("\n", rows.Skip(prefix).Take(rows.Count - prefix - suffix).Select((row, index) => Line(row, prefix + index)));
         Document.Replace(start, end - start, suffix == 0 ? replacement : replacement + "\n");
     }
 
@@ -137,14 +169,15 @@ public sealed class DiffText : TextEditor
         DocumentLine? last = null;
         for (var line = Document.GetLineByOffset(start); line != null && line.Offset < end; line = line.NextLine)
         {
-            if (RowAt(line.LineNumber - 1) is not { } row || Content(row) is not { } text) continue;
+            int index = line.LineNumber - 1;
+            if (RowAt(index) is not { } row || Content(row, index) is not { } text) continue;
             if (last != null) result.AppendLine();
             int from = Math.Clamp(start - line.Offset, 0, text.Length);
             int until = Math.Clamp(end - line.Offset, from, text.Length);
             result.Append(text.AsSpan(from, until - from));
             last = line;
         }
-        if (last != null && end > last.EndOffset && Rows.Skip(last.LineNumber).Any(row => Content(row) != null))
+        if (last != null && end > last.EndOffset && Rows.Skip(last.LineNumber).Where((row, index) => Content(row, last.LineNumber + index) != null).Any())
             result.AppendLine();
         return result.ToString();
     }
@@ -175,21 +208,45 @@ public sealed class DiffText : TextEditor
         if (RowAt(row) != null) ScrollTo(row + 1, column);
     }
 
-    private void InvokeFold(Control source, PointerPressedEventArgs e)
+    private ComparedLine? RowAtPoint(Control source, PointerEventArgs e)
     {
-        if (!e.GetCurrentPoint(source).Properties.IsLeftButtonPressed) return;
         var view = TextArea.TextView;
+        if (!view.VisualLinesValid) return null;
         var line = view.GetVisualLineFromVisualTop(e.GetPosition(source).Y + view.VerticalOffset);
-        if (line == null || RowAt(line.FirstDocumentLine.LineNumber - 1) is not { IsFold: true } fold) return;
-        e.Handled = true;
-        ToggleFold?.Invoke(fold);
+        return line == null ? null : RowAt(line.FirstDocumentLine.LineNumber - 1);
+    }
+
+    private bool CanInspect(ComparedLine row) => inspectJsonFields && JsonComparison.CanInspectFields(row);
+
+    private void BeginRowClick(TextView view, PointerPressedEventArgs e)
+    {
+        inspectPress = null;
+        if (!e.GetCurrentPoint(view).Properties.IsLeftButtonPressed || RowAtPoint(view, e) is not { } row) return;
+        if (row.IsFold)
+        {
+            e.Handled = true;
+            ToggleFold?.Invoke(row);
+        }
+        else if (e.ClickCount == 1 && e.KeyModifiers == KeyModifiers.None && CanInspect(row))
+            inspectPress = (e.Pointer, e.GetPosition(view), row);
+    }
+
+    private void EndRowClick(TextView view, PointerReleasedEventArgs e)
+    {
+        var pressed = inspectPress;
+        inspectPress = null;
+        if (pressed is not { } click || e.Pointer != click.Pointer || e.InitialPressMouseButton != MouseButton.Left || SelectionLength != 0) return;
+        var point = e.GetPosition(view);
+        if (Math.Abs(point.X - click.Start.X) > 4 || Math.Abs(point.Y - click.Start.Y) > 4 ||
+            !new Rect(view.Bounds.Size).Contains(point) || !ReferenceEquals(click.Row, RowAtPoint(view, e))) return;
+        InspectRow?.Invoke(click.Row);
     }
 
     internal static IBrush BrushFor(string key) =>
         Application.Current?.Resources.TryGetResource(key, null, out object? value) == true && value is IBrush brush ? brush : Brushes.Transparent;
 
-    private string DiffBrush => RightSide ? "HighlightGreen" : "DiffRemoved";
-    private string MarkerBrush => RightSide ? "SocketOutgoing" : "Error";
+    private static string DiffBrush(bool right) => right ? "HighlightGreen" : "DiffRemoved";
+    private static string MarkerBrush(bool right) => right ? "SocketOutgoing" : "Error";
 
     private sealed class LineColors(DiffText owner) : DocumentColorizingTransformer
     {
@@ -215,7 +272,9 @@ public sealed class DiffText : TextEditor
                 return;
             }
 
-            if (owner.syntax.Tokens.TryGetValue(row, out var tokens))
+            bool right = owner.IsRightRow(index);
+            var syntax = right ? owner.rightSyntax ?? owner.syntax : owner.syntax;
+            if (syntax.Tokens.TryGetValue(row, out var tokens))
             {
                 foreach (var token in tokens)
                     Style(token.Start, token.End, properties => properties.SetForegroundBrush(BrushFor(TokenColor(token.Kind))));
@@ -224,12 +283,13 @@ public sealed class DiffText : TextEditor
             {
                 foreach (var change in changes)
                 {
-                    int from = owner.RightSide ? change.RightStart : change.LeftStart;
-                    int until = owner.RightSide ? change.RightEnd : change.LeftEnd;
+                    int from = right ? change.RightStart : change.LeftStart;
+                    int until = right ? change.RightEnd : change.LeftEnd;
                     Style(from, until, properties =>
                     {
-                        properties.SetBackgroundBrush(BrushFor(owner.DiffBrush));
+                        properties.SetBackgroundBrush(BrushFor(DiffBrush(right)));
                         properties.SetForegroundBrush(BrushFor("Ink"));
+                        if (owner.softHighlight) return;
                         var font = properties.Typeface;
                         properties.SetTypeface(new Typeface(font.FontFamily, font.Style, FontWeight.Bold, font.Stretch));
                         properties.SetTextDecorations(TextDecorations.Underline);
@@ -262,13 +322,14 @@ public sealed class DiffText : TextEditor
             if (!view.VisualLinesValid) return;
             foreach (var line in view.VisualLines)
             {
-                var row = owner.RowAt(line.FirstDocumentLine.LineNumber - 1);
+                int index = line.FirstDocumentLine.LineNumber - 1;
+                var row = owner.RowAt(index);
                 var bounds = new Rect(0, line.VisualTop - view.VerticalOffset, view.Bounds.Width, line.Height);
                 if (row is { IsAnnotation: true }) drawing.DrawRectangle(BrushFor("Canvas"), null, bounds);
-                else if (row is { Changed: true } && owner.Content(row) != null)
+                else if (row is { Changed: true } && owner.Content(row, index) != null)
                 {
-                    using var opacity = drawing.PushOpacity(.35);
-                    drawing.DrawRectangle(BrushFor(owner.DiffBrush), null, bounds);
+                    using var opacity = drawing.PushOpacity(owner.softHighlight ? .16 : .35);
+                    drawing.DrawRectangle(BrushFor(DiffBrush(owner.IsRightRow(index))), null, bounds);
                 }
             }
         }
@@ -276,7 +337,7 @@ public sealed class DiffText : TextEditor
 
     private sealed class DiffGutter(DiffText owner) : AbstractMargin
     {
-        protected override Size MeasureOverride(Size availableSize) => new(64, 0);
+        protected override Size MeasureOverride(Size availableSize) => new(owner.Inline ? 110 : 64, 0);
         public override void Render(DrawingContext drawing)
         {
             var view = TextView;
@@ -285,15 +346,22 @@ public sealed class DiffText : TextEditor
             var face = new Typeface(owner.FontFamily);
             foreach (var line in view.VisualLines)
             {
-                var row = owner.RowAt(line.FirstDocumentLine.LineNumber - 1);
+                int index = line.FirstDocumentLine.LineNumber - 1;
+                var row = owner.RowAt(index);
                 if (row == null) continue;
-                int? number = owner.RightSide ? row.RightNumber : row.LeftNumber;
-                string marker = row.IsFold ? (row.FoldExpanded ? "▾" : "▸") : owner.RightSide ? row.RightMarker : row.LeftMarker;
+                bool right = owner.IsRightRow(index);
+                string marker = row.IsFold ? (row.FoldExpanded ? "▾" : "▸") : right ? row.RightMarker : row.LeftMarker;
                 double y = line.VisualTop - view.VerticalOffset;
                 if (ReferenceEquals(row, owner.activeDifference))
                     drawing.DrawRectangle(BrushFor("Accent"), null, new Rect(2, y + 1, 3, Math.Max(1, line.Height - 2)));
-                Draw(number?.ToString(CultureInfo.InvariantCulture) ?? "", "Muted", 42, true);
-                Draw(marker, row.IsFold ? "Muted" : owner.MarkerBrush, 48, false);
+                if (owner.Inline)
+                {
+                    if (!row.Changed || !right) Draw(row.LeftNumber?.ToString(CultureInfo.InvariantCulture) ?? "", "Muted", 42, true);
+                    if (!row.Changed || right) Draw(row.RightNumber?.ToString(CultureInfo.InvariantCulture) ?? "", "Muted", 88, true);
+                }
+                else Draw((right ? row.RightNumber : row.LeftNumber)?.ToString(CultureInfo.InvariantCulture) ?? "", "Muted", 42, true);
+                Draw(marker, row.IsFold ? "Muted" : MarkerBrush(right), owner.Inline ? 94 : 48, false);
+                if (owner.CanInspect(row)) Draw("›", "Muted", owner.Inline ? 103 : 57, false);
 
                 void Draw(string value, string brush, double x, bool alignRight)
                 {
@@ -305,6 +373,13 @@ public sealed class DiffText : TextEditor
             }
         }
 
-        protected override void OnPointerPressed(PointerPressedEventArgs e) => owner.InvokeFold(this, e);
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || owner.RowAtPoint(this, e) is not { } row) return;
+            if (row.IsFold) owner.ToggleFold?.Invoke(row);
+            else if (owner.CanInspect(row)) owner.InspectRow?.Invoke(row);
+            else return;
+            e.Handled = true;
+        }
     }
 }

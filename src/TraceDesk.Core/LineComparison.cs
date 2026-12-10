@@ -43,20 +43,70 @@ internal static class LineComparison
         return folds;
     }
 
-    internal static List<ComparedLine> Align(string left, string right, CancellationToken token = default)
+    internal static string WithoutWhitespace(string text)
+    {
+        int length = 0;
+        foreach (char character in text)
+            if (!char.IsWhiteSpace(character)) length++;
+        return length == text.Length ? text : string.Create(length, text, (output, input) =>
+        {
+            int index = 0;
+            foreach (char character in input)
+                if (!char.IsWhiteSpace(character)) output[index++] = character;
+        });
+    }
+
+    internal static List<ComparedLine> Align(string left, string right, CancellationToken token = default, bool ignoreWhitespace = false)
     {
         static string[] Lines(string text) => text.Length == 0 ? [] : text.ReplaceLineEndings("\n").Split('\n');
-        var a = Lines(left);
-        var b = Lines(right);
+        var leftLines = Lines(left);
+        var rightLines = Lines(right);
+        var a = Keys(leftLines, out int[]? leftIndexes);
+        var b = Keys(rightLines, out int[]? rightIndexes);
         var rows = new List<ComparedLine>();
-        int i = 0, j = 0;
+        int i = 0, j = 0, nextLeft = 0, nextRight = 0;
 
-        void Equal() => rows.Add(new(i + 1, a[i++], j + 1, b[j++]));
+        string[] Keys(string[] lines, out int[]? indexes)
+        {
+            indexes = null;
+            if (!ignoreWhitespace) return lines;
+            var keys = new List<string>(lines.Length);
+            var positions = new List<int>(lines.Length);
+            for (int line = 0; line < lines.Length; line++)
+            {
+                token.ThrowIfCancellationRequested();
+                string key = WithoutWhitespace(lines[line]);
+                if (key.Length == 0) continue;
+                keys.Add(key);
+                positions.Add(line);
+            }
+            indexes = positions.ToArray();
+            return keys.ToArray();
+        }
+
+        void BlanksUntil(int endA, int endB)
+        {
+            while (nextLeft < endA || nextRight < endB)
+                rows.Add(new(nextLeft < endA ? nextLeft + 1 : null, nextLeft < endA ? leftLines[nextLeft++] : null,
+                             nextRight < endB ? nextRight + 1 : null, nextRight < endB ? rightLines[nextRight++] : null, false));
+        }
+
+        void Add(bool takeLeft, bool takeRight, bool equal)
+        {
+            int leftIndex = takeLeft ? leftIndexes?[i] ?? i : nextLeft;
+            int rightIndex = takeRight ? rightIndexes?[j] ?? j : nextRight;
+            if (ignoreWhitespace) BlanksUntil(leftIndex, rightIndex);
+            rows.Add(new(takeLeft ? leftIndex + 1 : null, takeLeft ? leftLines[leftIndex] : null,
+                         takeRight ? rightIndex + 1 : null, takeRight ? rightLines[rightIndex] : null, equal && ignoreWhitespace ? false : null));
+            if (takeLeft) { i++; nextLeft = leftIndex + 1; }
+            if (takeRight) { j++; nextRight = rightIndex + 1; }
+        }
+
+        void Equal() => Add(true, true, true);
         void ChangedUntil(int endA, int endB)
         {
             while (i < endA || j < endB)
-                rows.Add(new(i < endA ? i + 1 : null, i < endA ? a[i++] : null,
-                             j < endB ? j + 1 : null, j < endB ? b[j++] : null));
+                Add(i < endA, j < endB, false);
         }
 
         while (i < a.Length && j < b.Length && a[i] == b[j]) Equal();
@@ -103,6 +153,7 @@ internal static class LineComparison
         }
         Gap(tailA, tailB);
         while (i < a.Length) Equal();
+        if (ignoreWhitespace) BlanksUntil(leftLines.Length, rightLines.Length);
         return rows;
     }
 }

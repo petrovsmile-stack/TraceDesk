@@ -8,6 +8,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -115,8 +116,13 @@ try
     }
     if (args is ["--verify-comparison"])
     {
+        CheckComparisonFieldInspector(owner);
         CheckComparison(owner);
+        CheckComparisonComments(owner);
         CheckComparisonInlineChanges(owner);
+        CheckJsonComparisonAlignment(owner, ignoreOrder: false);
+        CheckJsonComparisonAlignment(owner, ignoreOrder: true);
+        CheckInlineComparison(owner);
         CheckComparisonScroll(owner);
         return;
     }
@@ -220,7 +226,12 @@ try
     CheckDurationEditor(owner);
     CheckJournalSelectionActions(owner);
     CheckComparison(owner);
+    CheckComparisonComments(owner);
     CheckComparisonInlineChanges(owner);
+    CheckJsonComparisonAlignment(owner, ignoreOrder: false);
+    CheckJsonComparisonAlignment(owner, ignoreOrder: true);
+    CheckInlineComparison(owner);
+    CheckComparisonFieldInspector(owner);
     CheckComparisonScroll(owner);
     CheckEvictedPair(owner);
     CheckSearchIndex();
@@ -2140,6 +2151,261 @@ static void CheckComparisonInlineChanges(MainWindow owner)
     }
 }
 
+static void CheckJsonComparisonAlignment(MainWindow owner, bool ignoreOrder)
+{
+    var resources = Application.Current!.Resources;
+    var originalWrap = resources["ToolWordWrap"];
+    var originalOptions = owner.ComparisonOptions;
+    resources["ToolWordWrap"] = true;
+    owner.ComparisonOptions = new(Mode: ignoreOrder ? ComparisonMode.FullText : ComparisonMode.Context, IgnoreJsonOrder: ignoreOrder);
+    var comparison = new ExchangeComparison(owner);
+    var window = new Window { Width = 1000, Height = 670, Content = comparison };
+    string longValue = string.Concat(Enumerable.Repeat("Длинное значение настройки с пробелами. ", 8));
+    string context = string.Concat(Enumerable.Range(0, 12).Select(i => $"\"PRESET_{i:D2}\":\"same\","));
+    string left = ignoreOrder
+        ? """{"entries":{"DEMO":"same","FEATURE":"{\"version\":\"4.7.0\"}","NEXT":"same"}}"""
+        : $$$"""{"entries":{"prefix":0,{{{context}}}"DEMO":"same","FEATURE":"{\"note\":\"{{{longValue}}}\"}","NEXT":"same"}}""";
+    string right = ignoreOrder
+        ? $$$"""{"entries":{"NEXT":"same","FEATURE":"{\"version\":\"4.6.0\",\"note\":\"{{{longValue[..72]}}}\"}","EXTRA":"{{{longValue}}}","CURRENCY":"{{{longValue}}}","DEMO":"same"}}"""
+        : $$$"""{"entries":{"prefix":0,{{{context}}}"DEMO":"same","FEATURE":"{\"note\":\"short\"}","NEXT":"same"}}""";
+    window.Show();
+    try
+    {
+        comparison.AddEntries(new[] { left, right }.Select((body, index) => new Exchange
+        {
+            Id = index + 1,
+            Request = new Packet { Url = "https://example.test/config" },
+            Response = new Packet { Status = 200, Text = body }
+        }));
+        var a = comparison.FindControl<DiffText>("LeftEditor")!;
+        var b = comparison.FindControl<DiffText>("RightEditor")!;
+        Wait(() => a.Rows.Any(row => row.RightText?.Contains("\"NEXT\"", StringComparison.Ordinal) == true));
+        var changed = a.Rows.Single(row => row.LeftText?.Contains("\"FEATURE\"", StringComparison.Ordinal) == true);
+        Check(changed.Changed && changed.RightText?.Contains("\"FEATURE\"", StringComparison.Ordinal) == true,
+            "JSON comparison puts changed values of the same key on one row");
+        if (ignoreOrder)
+        {
+            var additions = a.Rows.Where(row => row.RightText?.Contains("\"CURRENCY\"", StringComparison.Ordinal) == true ||
+                                                row.RightText?.Contains("\"EXTRA\"", StringComparison.Ordinal) == true).ToArray();
+            Check(additions.Length == 2 && additions.All(row => row.LeftText == null),
+                "unordered JSON comparison leaves added keys opposite empty cells");
+        }
+        else
+        {
+            Check(a.Rows.Any(row => row.IsFold), "ordinary JSON comparison reproduces the collapsed context");
+        }
+
+        void CheckPositions()
+        {
+            var av = a.TextArea.TextView;
+            var bv = b.TextArea.TextView;
+            int Row(string key) => 1 + a.Rows.ToList().FindIndex(row => row.RightText?.Contains($"\"{key}\"", StringComparison.Ordinal) == true);
+            double? Y(global::AvaloniaEdit.Rendering.TextView view, string key) => view.VisualLinesValid
+                ? view.VisualLines.FirstOrDefault(line => line.FirstDocumentLine.LineNumber == Row(key))?.VisualTop - view.VerticalOffset : null;
+            var keys = new[] { "DEMO", "FEATURE", "NEXT" };
+            try
+            {
+                var longView = ignoreOrder ? bv : av;
+                Wait(() => longView.VisualLinesValid && longView.VisualLines.Any(line => line.FirstDocumentLine.LineNumber == Row("FEATURE") && line.TextLines.Count > 1) &&
+                    keys.All(key => Math.Abs((Y(av, key) - Y(bv, key)) ?? double.MaxValue) < 1));
+            }
+            catch (TimeoutException ex)
+            {
+                string Positions(global::AvaloniaEdit.Rendering.TextView view) => string.Join(", ", view.VisualLines.Select(line =>
+                    $"{line.FirstDocumentLine.LineNumber} at {line.VisualTop:F1} ({line.Height:F1}px, {line.TextLines.Count} segments)"));
+                throw new InvalidOperationException($"JSON pane rows at widths {av.Bounds.Width}/{bv.Bounds.Width}: {Positions(av)} vs {Positions(bv)}", ex);
+            }
+        }
+
+        CheckPositions();
+        window.Width = 750;
+        Wait(() => a.Bounds.Width < 400);
+        CheckPositions();
+        Check(true, $"{(ignoreOrder ? "Unordered" : "Ordinary")} JSON keys stay aligned after a wrapped value and after resizing both panes");
+    }
+    finally
+    {
+        window.Close();
+        comparison.Stop();
+        resources["ToolWordWrap"] = originalWrap;
+        owner.ComparisonOptions = originalOptions;
+    }
+}
+
+static void CheckInlineComparison(MainWindow owner)
+{
+    var onboarding = new ComparedLine(1, "setting: " + new string('x', 240) + " / same end", 1, "setting: new value / same end");
+    var longChange = InlineComparison.Build([onboarding], default)[onboarding].Single();
+    Check(onboarding.LeftText![longChange.LeftStart..longChange.LeftEnd] == new string('x', 240) &&
+          onboarding.RightText![longChange.RightStart..longChange.RightEnd] == "new value",
+        "large inline replacements highlight the changed span between the common boundaries");
+
+    var changed = new ComparedLine(1, " a b  old", 1, "ab\tnew");
+    var highlight = InlineComparison.Build([changed], default, ignoreWhitespace: true)[changed].Single();
+    Check(changed.LeftText![highlight.LeftStart..highlight.LeftEnd] == "old" &&
+          changed.RightText![highlight.RightStart..highlight.RightEnd] == "new",
+        "whitespace is omitted from inline highlights on a changed line");
+
+    var jsonLeft = new Exchange { Response = new Packet { Text = """{"values":["a zz","ab"]}""" } };
+    var jsonRight = new Exchange { Response = new Packet { Text = """{"values":["azz","ab"]}""" } };
+    foreach (bool formatJson in new[] { false, true })
+    {
+        var options = new ComparisonViewOptions(FormatJson: formatJson, IgnoreJsonOrder: true, IgnoreWhitespace: true);
+        Check(ExchangeDiff.Build(jsonLeft, jsonRight, options, null, default).Rows.All(row => !row.Changed) &&
+              ExchangeDiff.Build(jsonLeft, jsonRight, options with { IgnoreWhitespace = false }, null, default).Rows.Any(row => row.Changed),
+            $"unordered JSON honors the whitespace option with formatting {formatJson}");
+    }
+
+    var originalOptions = owner.ComparisonOptions;
+    owner.ComparisonOptions = new();
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 1040, Height = 560, Content = compare };
+    var context = string.Join('\n', Enumerable.Range(1, 12).Select(i => $"context {i}"));
+    string[] bodies = [context + "\nvalue needle old\nstatus  ok\nshared needle", context + "\nvalue needle new\n\nstatus\tok\nshared needle"];
+    window.Show();
+    try
+    {
+        compare.AddEntries(bodies.Select((body, index) => new Exchange
+        {
+            Id = index + 1,
+            Request = new Packet { Url = "https://example.test/inline" },
+            Response = new Packet { Status = 200, Text = body }
+        }));
+        var editor = compare.FindControl<DiffText>("InlineEditor")!;
+        var left = compare.FindControl<DiffText>("LeftEditor")!;
+        var overview = compare.FindControl<DiffOverview>("Overview")!;
+        Wait(() => overview.Count > 1);
+        var layout = compare.FindControl<RadioButton>("InlineLayout")!;
+        layout.IsChecked = true;
+        layout.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => editor.IsEffectivelyVisible && editor.Bounds.Width > window.Bounds.Width * .9 &&
+            editor.Text.Contains("value needle new", StringComparison.Ordinal));
+        Check(!left.IsEffectivelyVisible && editor.Rows.Any(row => row.IsFold),
+            "Inline uses one editor across both panes and keeps collapsed context");
+        Check(editor.Text.Contains("value needle old\nvalue needle new", StringComparison.Ordinal) &&
+            editor.Text.Split('\n').Count(line => line == "shared needle") == 1,
+            "Inline presents each replacement as removal then addition and includes shared text once");
+        int oldLine = editor.Text.Split('\n').ToList().IndexOf("value needle old");
+        Check(!editor.IsRightRow(oldLine) && editor.IsRightRow(oldLine + 1), "Inline uses the original side for replacement colors and line numbers");
+
+        var whitespace = compare.FindControl<MenuItem>("IgnoreWhitespace")!;
+        whitespace.IsChecked = true;
+        whitespace.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Wait(() => overview.Count == 1 && editor.Text.Contains("status\tok", StringComparison.Ordinal));
+        Check(!editor.Text.Contains("status  ok", StringComparison.Ordinal), "ignoring whitespace hides the replacement for spacing and the added blank line");
+
+        var next = compare.FindControl<Button>("NextDifference")!;
+        next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(overview.ActiveOrdinal == 1, "Inline navigates to a replacement as a single logical change");
+        compare.FindControl<Button>("InlineSearchButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var pane = compare.FindControl<StackPanel>("InlinePane")!;
+        pane.GetVisualDescendants().OfType<TextBox>().Single().Text = "needle";
+        Wait(() => pane.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "1 из 3"));
+        Check(true, "Inline search finds removed and added text and counts a shared line once");
+
+        var split = compare.FindControl<RadioButton>("SideBySide")!;
+        split.IsChecked = true;
+        split.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => left.IsEffectivelyVisible && left.Text.Contains("value needle old", StringComparison.Ordinal));
+        Check(!editor.IsEffectivelyVisible && overview.Count == 1 && owner.ComparisonOptions.IgnoreWhitespace,
+            "returning to side by side keeps the whitespace option and logical change count");
+    }
+    finally
+    {
+        window.Close();
+        compare.Stop();
+        owner.ComparisonOptions = originalOptions;
+    }
+}
+
+static void CheckComparisonFieldInspector(MainWindow owner)
+{
+    const string before = """{"FEATURE_ONBOARDING":"{\"state\":1,\"buttonTitle\":\"Открыть брокерский счет\",\"link\":\"vtbinvest://LoginOpeningBrokerAccount\",\"buttonOption\":[{\"id\":1},{\"id\":2}]}"}""";
+    const string after = """{"FEATURE_ONBOARDING":"{\"state\":1,\"buttonTitle\":\"Открыть брокерский счет в ВТБ Онлайн\",\"link\":\"https://online.vtb.ru/i/ba\"}"}""";
+    var originalOptions = owner.ComparisonOptions;
+    owner.ComparisonOptions = new(Mode: ComparisonMode.FullText, Inline: true);
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 760, Height = 535, Content = compare };
+    window.Show();
+    try
+    {
+        compare.AddEntries(new[] { before, after }.Select((body, index) => new Exchange
+        {
+            Id = index + 1,
+            Request = new Packet { Url = "https://example.test/config" },
+            Response = new Packet { Status = 200, Text = body }
+        }));
+        var editor = compare.FindControl<DiffText>("InlineEditor")!;
+        var panel = compare.FindControl<Border>("FieldInspector")!;
+        var view = editor.TextArea.TextView;
+        bool IsChangedRow(int lineNumber) => (uint)(lineNumber - 1) < (uint)editor.Rows.Count &&
+            editor.Rows[lineNumber - 1].Changed && editor.Rows[lineNumber - 1].LeftText?.Contains("FEATURE_ONBOARDING") == true;
+        Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => IsChangedRow(line.FirstDocumentLine.LineNumber)));
+
+        Point RowPoint(double x)
+        {
+            var line = view.VisualLines.First(item => IsChangedRow(item.FirstDocumentLine.LineNumber));
+            return view.TranslatePoint(new Point(x, line.VisualTop - view.VerticalOffset + view.DefaultLineHeight / 2), window)!.Value;
+        }
+
+        void ClickRow(double x)
+        {
+            var point = RowPoint(x);
+            window.MouseMove(point);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+        }
+
+        ClickRow(15);
+        Check(!panel.IsVisible, "clicking changed JSON requires opting into field comparison");
+        var soft = compare.FindControl<MenuItem>("SoftHighlight")!;
+        soft.IsChecked = true;
+        soft.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var fields = compare.FindControl<MenuItem>("InspectJsonFields")!;
+        fields.IsChecked = true;
+        fields.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => IsChangedRow(line.FirstDocumentLine.LineNumber)));
+        var changedRuns = view.VisualLines.Where(line => IsChangedRow(line.FirstDocumentLine.LineNumber))
+            .SelectMany(line => line.TextLines).SelectMany(line => line.TextRuns)
+            .Where(run => run.Properties?.BackgroundBrush is ISolidColorBrush).ToArray();
+        Check(changedRuns.Length != 0 && changedRuns.All(run => run.Properties!.Typeface.Weight == FontWeight.Normal),
+            "soft highlighting renders a fragment background in the regular code font");
+
+        var start = RowPoint(13);
+        window.MouseMove(start);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(RowPoint(115), RawInputModifiers.LeftMouseButton);
+        window.MouseUp(RowPoint(115), MouseButton.Left, RawInputModifiers.None);
+        Check(editor.SelectionLength > 0 && !panel.IsVisible, "dragging still selects text with field comparison enabled");
+        ClickRow(155);
+        var items = compare.FindControl<ItemsControl>("FieldChanges")!;
+        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedJsonField>().Count() == 3);
+        var changes = items.ItemsSource!.OfType<ComparedJsonField>().ToArray();
+        Check(changes.Select(row => row.Name).SequenceEqual(new[] { "buttonTitle", "link", "buttonOption" }) &&
+            changes[0].After.Text.EndsWith("в ВТБ Онлайн", StringComparison.Ordinal) && changes[2].Before.CanExpand && changes[2].After.Text == "Удалено",
+            "click opens changed nested fields and exposes the removed array");
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Wait(() => !panel.IsVisible);
+
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json")));
+        Check(settings.RootElement.GetProperty("SoftComparisonHighlight").GetBoolean() && settings.RootElement.GetProperty("InspectComparisonJsonFields").GetBoolean(),
+            "both comparison preferences are saved in the desktop profile");
+        window.Width = 620;
+        var toolbar = compare.FindControl<WrapPanel>("ComparisonToolbar")!;
+        var preferences = compare.FindControl<Button>("ComparisonSettings")!;
+        Wait(() => toolbar.Bounds.Width < 630 && preferences.TranslatePoint(new Point(preferences.Bounds.Width, preferences.Bounds.Height), toolbar) is { } corner &&
+            corner.X <= toolbar.Bounds.Width + 1 && corner.Y <= toolbar.Bounds.Height + 1);
+        Check(true, "comparison settings stay within the wrapped toolbar at a narrow width");
+    }
+    finally
+    {
+        compare.Stop();
+        window.Close();
+        owner.ComparisonOptions = originalOptions;
+        owner.SaveComparisonAppearance();
+    }
+}
+
 static void CheckComparisonScroll(MainWindow owner)
 {
     var resources = Application.Current!.Resources;
@@ -2248,7 +2514,7 @@ static void CheckComparison(MainWindow owner)
         compare.AddEntries(entries);
         var next = compare.FindControl<Button>("NextDifference")!;
         var position = compare.FindControl<TextBlock>("DifferencePosition")!;
-        Wait(() => compare.FindControl<StackPanel>("DifferenceNavigation")!.IsVisible);
+        Wait(() => compare.FindControl<Border>("DifferenceNavigation")!.IsVisible);
         var editors = new[] { compare.FindControl<DiffText>("LeftEditor")!, compare.FindControl<DiffText>("RightEditor")! };
         var resources = Application.Current!.Resources;
         var originalWrap = resources["ToolWordWrap"];
@@ -2317,6 +2583,73 @@ static void CheckComparison(MainWindow owner)
     finally { compare.Stop(); window.Close(); }
 }
 
+static void CheckComparisonComments(MainWindow owner)
+{
+    const string host = "comparison-comments.test";
+    var session = Field<TraceSession>(owner, "session");
+    session.Import(Enumerable.Range(1, 2).Select(index => new JournalImport.Entry(
+        new Packet { Method = "GET", Url = $"https://{host}/request/{index}?variant=example" },
+        new Packet { Status = 200, Text = $"response {index}" }, DateTimeOffset.Now, 0)));
+    var rows = session.Snapshot().Where(row => row.Host == host).OrderBy(row => row.Id).ToArray();
+    var originalOptions = owner.ComparisonOptions;
+    owner.ComparisonOptions = new();
+    session.Annotate(rows[0], true, "Исходный ответ", "");
+    Call(owner, "ComparePair", rows[0], rows[1]);
+    var compare = Field<ExchangeComparison>(owner, "comparisonPage");
+    try
+    {
+        var left = compare.FindControl<TextBlock>("LeftComment")!;
+        var right = compare.FindControl<TextBlock>("RightComment")!;
+        Check(left.Text == rows[0].Comment && !right.IsVisible, "side-by-side headers show the existing journal comment only on its side");
+        compare.FindControl<Button>("ChooseRequests")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var table = compare.FindControl<DataGrid>("Candidates")!;
+        Button CommentButton(long id) => table.GetVisualDescendants().OfType<Button>().Single(button =>
+            button.Classes.Contains("comparisonComment") && button.DataContext is ComparisonCandidate candidate && candidate.Exchange.Id == id);
+        Wait(() => table.IsEffectivelyVisible && table.GetVisualDescendants().OfType<Button>().Count(button => button.Classes.Contains("comparisonComment")) == 2);
+        CommentButton(rows[1].Id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        string title = $"Комментарий · #{rows[1].Id}";
+        Wait(() => owner.OwnedWindows.Any(window => window.Title == title && window.IsVisible));
+        var dialog = owner.OwnedWindows.Single(window => window.Title == title);
+        dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = "Ответ после правки\nВторая строка";
+        dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => right.IsVisible && right.Text == "Ответ после правки\nВторая строка");
+        Check(session.Snapshot().Single(row => row.Id == rows[1].Id).Comment == right.Text &&
+              ((TextBlock)CommentButton(rows[1].Id).Content!).Text == right.Text,
+            "editing a comparison comment saves in the journal and refreshes the cell and header");
+
+        var preview = table.GetVisualDescendants().OfType<UrlPreview>().Single(url => url.Text == rows[1].Request.Url);
+        table.SelectedItem = preview.DataContext;
+        var urlText = preview.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+        owner.UpdateLayout();
+        var start = urlText.TranslatePoint(new Point(5, urlText.Bounds.Height / 2), owner)!.Value;
+        var end = urlText.TranslatePoint(new Point(Math.Min(80, urlText.Bounds.Width - 4), urlText.Bounds.Height / 2), owner)!.Value;
+        owner.MouseMove(start);
+        owner.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        owner.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        owner.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+        Check(urlText.SelectedText is { Length: > 0 } selected && selected.Length < rows[1].Request.Url.Length,
+            "mouse drag selects part of the URL in a selected candidate row");
+        var modifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        owner.KeyPress(Key.C, modifier, PhysicalKey.C, "c");
+        var copied = owner.Clipboard!.TryGetTextAsync();
+        Wait(() => copied.IsCompleted);
+        Check(copied.GetAwaiter().GetResult() == urlText.SelectedText, "copy uses the selected URL text");
+
+        var moveLeft = table.GetVisualDescendants().OfType<CheckBox>().Single(check =>
+            AutomationProperties.GetName(check) == "Сравнить слева" &&
+            check.DataContext is ComparisonCandidate candidate && candidate.Exchange == rows[1]);
+        moveLeft.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(left.Text == rows[1].Comment && right.Text == rows[0].Comment, "swapping requests swaps the comments above the panes");
+    }
+    finally
+    {
+        Call(owner, "CloseWorkspace", compare);
+        owner.ComparisonOptions = originalOptions;
+        foreach (var row in rows) session.Remove(row.Id);
+    }
+}
+
 static void CheckEvictedPair(MainWindow owner)
 {
     var session = Field<TraceSession>(owner, "session");
@@ -2327,7 +2660,7 @@ static void CheckEvictedPair(MainWindow owner)
     try
     {
         compare.AddEntries(rows);
-        var differences = compare.FindControl<StackPanel>("DifferenceNavigation")!;
+        var differences = compare.FindControl<Border>("DifferenceNavigation")!;
         Wait(() => differences.IsVisible);
         foreach (var row in rows) session.Remove(row.Id);
         GC.Collect();
@@ -3199,7 +3532,7 @@ static void CheckSearchIndex()
 {
     var rows = new[] { new ComparedLine(1, "no hits", 1, ""), new ComparedLine(2, new string('a', 8192), 2, "aa") };
     var hits = DiffSearchResults.Find(rows, false, false, "aa", default);
-    Check(hits.Count == 4096 && Enumerable.Range(0, hits.Count).All(i => hits[i] == (1, 2 * i, 2)), "all offsets across sparse search anchors");
+    Check(hits.Count == 4096 && Enumerable.Range(0, hits.Count).All(i => hits[i] == (1, 2 * i, 2, false)), "all offsets across sparse search anchors");
     Check(DiffSearchResults.Find(rows, true, false, "aa", default).Count == 1, "search stays on its side");
     try { DiffSearchResults.Find(rows, false, false, "a", new CancellationToken(true)); }
     catch (OperationCanceledException) { Console.WriteLine("PASS canceled search"); return; }

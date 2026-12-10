@@ -48,6 +48,10 @@ public sealed partial class MainWindow
         public bool TourSeen { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool ApiHintsEnabled { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool SoftComparisonHighlight { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool InspectComparisonJsonFields { get; init; }
     }
     private JournalConfiguration journalConfig = new();
     private readonly Dictionary<string, KeyGesture> gestures = [];
@@ -67,6 +71,11 @@ public sealed partial class MainWindow
             if (File.Exists(JournalConfigPath))
                 journalConfig = JsonSerializer.Deserialize<JournalConfiguration>(File.ReadAllText(JournalConfigPath)) ?? new();
         });
+        ComparisonOptions = ComparisonOptions with
+        {
+            SoftHighlight = journalConfig.SoftComparisonHighlight,
+            InspectJsonFields = journalConfig.InspectComparisonJsonFields
+        };
         if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(journalConfig.Appearance);
         RequestInspector.ConfigureTabVisibility(journalConfig.RequestInspectorTabs, tabs =>
         {

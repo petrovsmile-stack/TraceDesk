@@ -13,9 +13,17 @@ internal sealed class ComparisonCandidate(Exchange entry) : INotifyPropertyChang
 {
     public Exchange Exchange { get; } = entry;
     public string Time => JournalFormat.FormatTime(Exchange.Started);
+    public string Comment => Exchange.Comment;
+    public string CommentLabel => Comment.Length > 0 ? Comment : "Добавить…";
     public bool Left { get; private set; }
     public bool Right { get; private set; }
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void UpdateComment()
+    {
+        PropertyChanged?.Invoke(this, new(nameof(Comment)));
+        PropertyChanged?.Invoke(this, new(nameof(CommentLabel)));
+    }
 
     internal void Update(Exchange? left, Exchange? right)
     {
@@ -31,7 +39,7 @@ public sealed partial class ExchangeComparison : UserControl
     private static readonly Geometry Expand = Geometry.Parse("M5,9 L12,16 19,9");
     private static readonly Geometry Collapse = Geometry.Parse("M5,16 L12,9 19,16");
     private readonly ObservableCollection<ComparisonCandidate> candidates = [];
-    private readonly Dictionary<long, Exchange> candidatesById = [];
+    private readonly Dictionary<long, ComparisonCandidate> candidatesById = [];
     private readonly Dictionary<long, object?> retainedDetails = [];
     private MainWindow? owner;
     private CancellationTokenSource? pending;
@@ -49,10 +57,13 @@ public sealed partial class ExchangeComparison : UserControl
 
     private ComparisonMode Mode => ChangesOnly.IsChecked == true ? ComparisonMode.Differences
         : FullText.IsChecked == true ? ComparisonMode.FullText : ComparisonMode.Context;
+    private bool InlineView => InlineLayout.IsChecked == true;
+    private DiffText VisibleEditor => InlineView ? InlineEditor : LeftEditor;
 
     public ExchangeComparison()
     {
         InitializeComponent();
+        _ = new ComparisonRowLayout(LeftEditor, RightEditor);
         Candidates.ItemsSource = candidates;
         InitializeNavigation();
     }
@@ -70,8 +81,14 @@ public sealed partial class ExchangeComparison : UserControl
         }).IsChecked = true;
         FormatJson.IsChecked = options.FormatJson;
         IgnoreJsonOrder.IsChecked = options.IgnoreJsonOrder ?? false;
+        (options.Inline ? InlineLayout : SideBySide).IsChecked = true;
+        IgnoreWhitespace.IsChecked = options.IgnoreWhitespace;
+        (options.SoftHighlight ? SoftHighlight : UnderlinedHighlight).IsChecked = true;
+        InspectJsonFields.IsChecked = options.InspectJsonFields;
+        ShowLayout();
         this.owner = owner;
         UpdatePalette();
+        ApplyComparisonAppearance();
         Refresh();
     }
 
@@ -79,11 +96,13 @@ public sealed partial class ExchangeComparison : UserControl
     {
         foreach (var entry in entries)
         {
-            if (!candidatesById.TryGetValue(entry.Id, out var stored))
+            if (!candidatesById.TryGetValue(entry.Id, out var candidate))
             {
-                candidatesById.Add(entry.Id, stored = entry);
-                candidates.Add(new(entry));
+                candidate = new(entry);
+                candidatesById.Add(entry.Id, candidate);
+                candidates.Add(candidate);
             }
+            var stored = candidate.Exchange;
             if (Left == null) Left = stored;
             else if (stored != Left && (Right == null || selectRight)) Right = stored;
         }
@@ -94,6 +113,7 @@ public sealed partial class ExchangeComparison : UserControl
     {
         pending?.Cancel();
         StopSearch();
+        ResetFieldInspector();
         retainedDetails.Clear();
     }
 
@@ -108,6 +128,7 @@ public sealed partial class ExchangeComparison : UserControl
         }
         LeftEditor.UpdatePalette();
         RightEditor.UpdatePalette();
+        InlineEditor.UpdatePalette();
         Overview.InvalidateVisual();
         Summary.Foreground = DiffText.BrushFor(summaryColor);
     }
@@ -135,6 +156,19 @@ public sealed partial class ExchangeComparison : UserControl
 
     private void ChooseLeft(object? sender, RoutedEventArgs e) => Choose(sender as CheckBox, left: true);
     private void ChooseRight(object? sender, RoutedEventArgs e) => Choose(sender as CheckBox, left: false);
+
+    private async void EditComparisonComment(object? sender, RoutedEventArgs e)
+    {
+        if (owner != null && sender is Button { DataContext: ComparisonCandidate candidate })
+            await owner.EditEntryComment(candidate.Exchange);
+    }
+
+    internal void RefreshComment(Exchange row)
+    {
+        if (!candidatesById.TryGetValue(row.Id, out var candidate)) return;
+        candidate.UpdateComment();
+        UpdateComments();
+    }
 
     private void Choose(CheckBox? selector, bool left)
     {
@@ -165,7 +199,8 @@ public sealed partial class ExchangeComparison : UserControl
     {
         if (owner == null) return;
         owner.ComparisonOptions = new(Side.SelectedIndex, Section.SelectedIndex, Mode, FormatJson.IsChecked == true,
-            includeOrder ? IgnoreJsonOrder.IsChecked == true : owner.ComparisonOptions.IgnoreJsonOrder);
+            includeOrder ? IgnoreJsonOrder.IsChecked == true : owner.ComparisonOptions.IgnoreJsonOrder,
+            InlineView, IgnoreWhitespace.IsChecked == true, SoftHighlight.IsChecked == true, InspectJsonFields.IsChecked == true);
     }
 
     private void OptionsChanged(object? sender, SelectionChangedEventArgs e)
@@ -180,11 +215,49 @@ public sealed partial class ExchangeComparison : UserControl
         Refresh();
     }
 
+    private void AppearanceChanged(object? sender, RoutedEventArgs e)
+    {
+        if (sender == SoftHighlight || sender == UnderlinedHighlight)
+        {
+            SoftHighlight.IsChecked = sender == SoftHighlight;
+            UnderlinedHighlight.IsChecked = sender == UnderlinedHighlight;
+        }
+        RememberOptions();
+        owner?.SaveComparisonAppearance();
+        ApplyComparisonAppearance();
+    }
+
+    private void ApplyComparisonAppearance()
+    {
+        bool soft = SoftHighlight.IsChecked == true;
+        bool fields = Section.SelectedIndex == 2 && InspectJsonFields.IsChecked == true;
+        LeftEditor.SetAppearance(soft, fields);
+        RightEditor.SetAppearance(soft, fields);
+        InlineEditor.SetAppearance(soft, fields);
+        if (!fields) ResetFieldInspector();
+    }
+
     private void ViewModeChanged(object? sender, RoutedEventArgs e)
     {
         RememberOptions();
         DisplayRows();
         ScheduleSearch();
+    }
+
+    private void LayoutChanged(object? sender, RoutedEventArgs e)
+    {
+        RememberOptions();
+        ShowLayout();
+        DisplayRows();
+        ScheduleSearch();
+        if (Overview.Active >= 0) RevealLine(Overview.Active, Rows[Overview.Active].LeftText == null);
+    }
+
+    private void ShowLayout()
+    {
+        InlinePane.IsVisible = InlineEditor.IsVisible = InlineView;
+        LeftPane.IsVisible = RightPane.IsVisible = HeaderDivider.IsVisible =
+            LeftEditor.IsVisible = RightEditor.IsVisible = EditorDivider.IsVisible = !InlineView;
     }
 
     private (string Scope, string Path) ArrayKeyScope()
@@ -218,6 +291,7 @@ public sealed partial class ExchangeComparison : UserControl
     {
         if (owner == null) return;
         pending?.Cancel();
+        ResetFieldInspector();
         comparison = null;
         leftSyntax = rightSyntax = ComparisonSyntax.Empty;
         inlineChanges = FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
@@ -228,6 +302,7 @@ public sealed partial class ExchangeComparison : UserControl
         UpdateHeaders();
         bool body = Section.SelectedIndex == 2;
         JsonOptions.IsVisible = body;
+        ApplyComparisonAppearance();
         ArrayKeys.IsVisible = false;
         var (scope, path) = ArrayKeyScope();
         var keys = owner.GetComparisonArrayKeys(scope);
@@ -240,7 +315,7 @@ public sealed partial class ExchangeComparison : UserControl
             RememberOptions(includeOrder: true);
         }
         bool order = body && IgnoreJsonOrder.IsChecked == true;
-        JsonOptionsCaption.Text = order ? "JSON · без учёта порядка" : "Настройки JSON";
+        UpdateSettingsCaption(order);
         FormatJson.IsEnabled = !(order && keys is { Count: > 0 });
         ToolTip.SetTip(FormatJson, FormatJson.IsEnabled ? null : "Сравнение по ключам использует форматированный JSON");
         if (Left is not { } left || Right is not { } right)
@@ -266,7 +341,7 @@ public sealed partial class ExchangeComparison : UserControl
                 var result = ExchangeDiff.Build(left, right, options, keys, token);
                 return (result, body ? ComparisonSyntax.Scan(result.Rows, false, result.Folds, token) : ComparisonSyntax.Empty,
                     body ? ComparisonSyntax.Scan(result.Rows, true, result.Folds, token) : ComparisonSyntax.Empty,
-                    InlineComparison.Build(result.Rows, token), leases);
+                    InlineComparison.Build(result.Rows, token, options.IgnoreWhitespace), leases);
             }, token);
             token.ThrowIfCancellationRequested();
             retainedDetails[left.Id] = leases.Left;
@@ -306,14 +381,34 @@ public sealed partial class ExchangeComparison : UserControl
         Summary.IsVisible = Summary.Text.Length > 0;
     }
 
+    private void UpdateSettingsCaption(bool ignoreOrder)
+    {
+        var active = new List<string>(2);
+        if (IgnoreWhitespace.IsChecked == true) active.Add("Без пробелов");
+        if (ignoreOrder) active.Add("JSON без учёта порядка");
+        SettingsCaption.Text = active.Count > 0 ? $"Настройки · {active.Count}" : "Настройки";
+        ToolTip.SetTip(ComparisonSettings, active.Count > 0 ? string.Join(" · ", active) : "Настройки сравнения");
+    }
+
     private void UpdateHeaders()
     {
         LeftDetails.Text = Details(Left);
         RightDetails.Text = Details(Right);
         LeftSearchButton.IsEnabled = Left != null;
         RightSearchButton.IsEnabled = Right != null;
+        InlineSearchButton.IsEnabled = Left != null && Right != null;
+        InlineDetails.Text = Left != null && Right != null ? $"− {LeftDetails.Text}    + {RightDetails.Text}" : "";
+        UpdateComments();
 
         static string Details(Exchange? entry) => entry == null ? "" :
             $"#{entry.Id} · {entry.Request.Method} · {entry.Response.Status} · {JournalFormat.FormatTime(entry.Started)} · {JournalFormat.FormatDuration(entry.DurationMs)}";
+    }
+
+    private void UpdateComments()
+    {
+        LeftComment.Text = Left?.Comment;
+        RightComment.Text = Right?.Comment;
+        LeftComment.IsVisible = !string.IsNullOrEmpty(LeftComment.Text);
+        RightComment.IsVisible = !string.IsNullOrEmpty(RightComment.Text);
     }
 }
