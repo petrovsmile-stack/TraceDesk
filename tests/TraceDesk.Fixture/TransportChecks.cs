@@ -12,6 +12,13 @@ internal static class TransportChecks
 {
     private const string PreviewHost = "events.example.test";
 
+    private sealed class LocalhostProxy(int port) : IWebProxy
+    {
+        public ICredentials? Credentials { get; set; }
+        public Uri GetProxy(Uri destination) => new($"http://localhost:{port}");
+        public bool IsBypassed(Uri host) => false;
+    }
+
     private sealed class DelayedBodyHandler(Stream body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
@@ -206,6 +213,7 @@ internal static class TransportChecks
         string clientDirectory = Path.Combine(directory, "client");
         string passphrase = NewTestPassphrase();
         using var clientCA = CheckPortableAuthority(clientDirectory, passphrase);
+        await CheckLocalhostProxy(clientCA, token);
         await CheckNetworkListener(clientCA, token);
         await CheckDelayedBody(clientCA, false);
         await CheckDelayedBody(clientCA, true);
@@ -336,6 +344,48 @@ internal static class TransportChecks
             origin.Stop();
             try { await originTask; } catch (Exception) when (token.IsCancellationRequested) { }
         }
+    }
+
+    private static async Task CheckLocalhostProxy(Certificates certificates, CancellationToken token)
+    {
+        using var clientProcess = System.Diagnostics.Process.GetCurrentProcess();
+        ProxyTransport proxy = null!;
+        await using var lifetime = proxy = new ProxyTransport(certificates, _ => false, async (packet, ct) =>
+        {
+            Check(!OperatingSystem.IsWindows() || packet.ClientApplication == clientProcess.ProcessName, "local proxy client process");
+            return await proxy.ForwardAsync(packet, ct);
+        }, (_, _, _) => { });
+        proxy.Start(0);
+
+        foreach (var address in Socket.OSSupportsIPv6 ? new[] { IPAddress.Loopback, IPAddress.IPv6Loopback } : [IPAddress.Loopback])
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.ConfigureKestrel(server => server.Listen(address, 0));
+            await using var origin = builder.Build();
+            origin.MapGet("/", (HttpContext context) =>
+            {
+                context.Response.Headers.Connection = "close";
+                return Results.Text(context.Request.Host.Value);
+            });
+            await origin.StartAsync(token);
+            Uri target = new UriBuilder(origin.Urls.Single()) { Host = "localhost" }.Uri;
+
+            var proxyAddress = new UriBuilder("http", address.ToString(), proxy.Port).Uri;
+            using var explicitProxy = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy(proxyAddress) });
+            Check(await explicitProxy.GetStringAsync(target, token) == target.Authority,
+                $"proxy accepts {address} and forwards localhost to a server listening only on {address}, preserving Host");
+
+            using var namedProxy = new HttpClient(new SocketsHttpHandler { Proxy = new LocalhostProxy(proxy.Port) });
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(1));
+            Check(await namedProxy.GetStringAsync(target, deadline.Token) == target.Authority,
+                $"a new connection through the named proxy reaches a {address}-only server without a two-second fallback");
+
+            using var self = await namedProxy.GetAsync(proxyAddress, token);
+            Check(self.StatusCode == HttpStatusCode.BadRequest, $"proxy rejects requests back to {address} on its own port");
+        }
+        Console.WriteLine("PASS localhost proxy: IPv4 and IPv6 loopback, hostname preservation and client attribution");
     }
 
     private static async Task CheckNetworkListener(Certificates certificates, CancellationToken token)

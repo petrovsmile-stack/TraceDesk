@@ -5,9 +5,11 @@ namespace TraceDesk.Core;
 internal sealed class WindowsSystemProxy(IUserProxySettings settings) : ISystemProxyPlatform
 {
     public string Name => "Windows";
+    public bool SupportsLocalhostCapture => true;
     public IReadOnlyList<SystemProxyTarget> Targets() => [new("lan", "Прокси текущего пользователя")];
     public Dictionary<string, string?> Read(string target) => Serialize(settings.Read());
     public Dictionary<string, string?> ForListener(int port) => Serialize(new(3, $"127.0.0.1:{port}", ""));
+    public Dictionary<string, string?> ForLocalhostListener(int port) => Serialize(new(3, $"127.0.0.1:{port}", "<-loopback>"));
 
     public bool TryWrite(string target, Dictionary<string, string?> expected, Dictionary<string, string?> values)
     {

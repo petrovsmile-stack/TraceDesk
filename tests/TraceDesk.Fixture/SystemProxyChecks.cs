@@ -75,11 +75,18 @@ internal static class SystemProxyChecks
         var backend = new WindowsSystemProxy(settings);
         using var connection = new SystemProxyConnection(directory, backend);
         var target = connection.Targets().Single();
+        Require(connection.SupportsLocalhostCapture, "Windows offers localhost capture");
         connection.Enable(target, 9090);
-        Require(settings.Read() == new ProxyProfile(3, "127.0.0.1:9090", ""), "Windows adapter applies the current-user listener");
+        Require(!connection.CapturesLocalhost && settings.Read() == new ProxyProfile(3, "127.0.0.1:9090", ""),
+            "ordinary Windows capture applies the current-user listener with the standard bypass");
         Require(connection.Restore() == ProxyRestoreResult.Restored && settings.Read() == original,
             "Windows adapter restores flags, server and bypass");
-        connection.Enable(target, 9090);
+        connection.Enable(target, 9090, captureLocalhost: true);
+        Require(connection.CapturesLocalhost && settings.Read() == new ProxyProfile(3, "127.0.0.1:9090", "<-loopback>"),
+            "localhost capture applies the Windows loopback override");
+        Require(connection.Restore() == ProxyRestoreResult.Restored && settings.Read() == original && !connection.CapturesLocalhost,
+            "disconnect removes the loopback override and restores the original profile");
+        connection.Enable(target, 9090, captureLocalhost: true);
         var edited = new ProxyProfile(3, "edited.example.test:8888", "");
         settings.Write(edited);
         Require(connection.Restore() == ProxyRestoreResult.ChangedExternally && settings.Read() == edited,

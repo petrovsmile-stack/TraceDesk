@@ -26,6 +26,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private long sequence;
     private CancellationTokenSource? lifetime;
     private TcpListener? listener;
+    private TcpListener? ipv6Listener;
     private TcpListener? networkListener;
     private Task? accepting;
     public int Port { get; private set; }
@@ -42,6 +43,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
             AutomaticDecompression = DecompressionMethods.All,
+            ConnectCallback = ConnectUpstreamAsync,
             ConnectTimeout = TimeSpan.FromSeconds(20), PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         }) { }
 
@@ -67,12 +69,14 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             throw new ArgumentException("Укажите IPv4 сетевого интерфейса.", nameof(networkAddress));
 
         var socket = new TcpListener(IPAddress.Loopback, port);
+        TcpListener? ipv6Socket = null;
         TcpListener? networkSocket = null;
         int boundPort;
         try
         {
             socket.Start();
             boundPort = ((IPEndPoint)socket.LocalEndpoint).Port;
+            ipv6Socket = StartIPv6Loopback(boundPort);
             if (networkAddress != null)
             {
                 networkSocket = new TcpListener(networkAddress, boundPort);
@@ -82,17 +86,21 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         catch (Exception ex)
         {
             networkSocket?.Stop();
+            ipv6Socket?.Stop();
             socket.Stop();
             AppDiagnostics.Error("Не удалось запустить прокси", ex);
             throw;
         }
         listener = socket;
+        ipv6Listener = ipv6Socket;
         networkListener = networkSocket;
         Port = boundPort;
         NetworkAddress = networkAddress;
         lifetime = new CancellationTokenSource();
-        var localAccepting = Accept(socket, lifetime.Token);
-        accepting = networkSocket == null ? localAccepting : Task.WhenAll(localAccepting, Accept(networkSocket, lifetime.Token));
+        List<Task> acceptors = [Accept(socket, lifetime.Token)];
+        if (ipv6Socket != null) acceptors.Add(Accept(ipv6Socket, lifetime.Token));
+        if (networkSocket != null) acceptors.Add(Accept(networkSocket, lifetime.Token));
+        accepting = Task.WhenAll(acceptors);
     }
 
     public async Task StopAsync()
@@ -100,11 +108,13 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         if (listener is null) return;
         lifetime!.Cancel();
         listener.Stop();
+        ipv6Listener?.Stop();
         networkListener?.Stop();
         await accepting!.ConfigureAwait(false);
         await Task.WhenAll(clients.Values).ConfigureAwait(false);
         lifetime.Dispose();
         listener = null;
+        ipv6Listener = null;
         networkListener = null;
         NetworkAddress = null;
         Port = 0;
@@ -217,8 +227,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                     while (await ServeMessage(client, tlsWire, peer, resolveApplication, token).ConfigureAwait(false)) { }
                     return false;
                 }
-                using var remote = new TcpClient();
-                await remote.ConnectAsync(peer.IdnHost.Trim('[', ']'), peer.Port, readDeadline.Token);
+                using var remote = await ConnectToHostAsync(new DnsEndPoint(peer.IdnHost.Trim('[', ']'), peer.Port), readDeadline.Token);
                 await Established(wire, token);
                 committed = true;
                 var elapsed = Stopwatch.StartNew();
@@ -274,17 +283,17 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private static Task Established(Stream stream, CancellationToken token) =>
         stream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), token).AsTask();
 
-    private static async Task Tunnel(Stream client, TcpClient remote, CancellationToken token)
+    private static async Task Tunnel(Stream client, Socket remote, CancellationToken token)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var network = remote.GetStream();
+        using var network = new NetworkStream(remote);
         var outbound = client.CopyToAsync(network, linked.Token);
         var inbound = network.CopyToAsync(client, linked.Token);
         try
         {
             if (await Task.WhenAny(outbound, inbound) == outbound && outbound.IsCompletedSuccessfully)
             {
-                remote.Client.Shutdown(SocketShutdown.Send);
+                remote.Shutdown(SocketShutdown.Send);
                 await inbound.WaitAsync(TimeSpan.FromSeconds(15), token);
             }
         }
@@ -325,7 +334,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     private void RejectListener(Uri uri)
     {
-        if (Port != 0 && uri.Port == Port && (uri.IsLoopback || uri.Host == NetworkAddress?.ToString()))
+        if (Port == 0 || uri.Port != Port) return;
+        string host = uri.IdnHost.Trim('[', ']');
+        if (uri.IsLoopback || IsLocalhost(host) || host == NetworkAddress?.ToString() ||
+            IPAddress.TryParse(host, out var address) && address.IsIPv4MappedToIPv6 &&
+            (IPAddress.IsLoopback(address.MapToIPv4()) || address.MapToIPv4().Equals(NetworkAddress)))
             throw new InvalidDataException("Адрес указывает на сам прокси.");
     }
 

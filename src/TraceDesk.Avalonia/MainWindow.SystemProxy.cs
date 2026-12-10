@@ -8,7 +8,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private async Task ChangeSystemProxy()
+    private async Task ChangeSystemProxy(bool captureLocalhost = false)
     {
         if (systemProxy == null) return;
         if (systemProxy.HasRecovery)
@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         int port = session.Port;
         try
         {
-            await Task.Run(() => systemProxy.Enable(target, port));
+            await Task.Run(() => systemProxy.Enable(target, port, captureLocalhost));
             Feedback.Text = $"Системный прокси подключён · {target.Name}";
         }
         catch
@@ -55,9 +55,16 @@ public sealed partial class MainWindow
                 (label, icon) = ("Восстановить прокси", "Restore");
             else
                 (label, icon) = ($"Подключить прокси {systemProxy.PlatformName}", "Connect");
-            var system = Command(label, () => RunCaptureAction(ChangeSystemProxy), toggle: false, icon: icon);
+            var system = Command(label, () => RunCaptureAction(() => ChangeSystemProxy()), toggle: false, icon: icon);
             if (icon == "Connect") Describe(system, "Направить запросы приложений с системным прокси через TraceDesk.");
             menu.Items.Add(system);
+            if (icon == "Connect" && systemProxy.SupportsLocalhostCapture)
+            {
+                var localhost = Command("Подключить прокси Windows с захватом localhost",
+                    () => RunCaptureAction(() => ChangeSystemProxy(captureLocalhost: true)), toggle: false, icon: "Connect");
+                Describe(localhost, "Направить через TraceDesk также запросы к локальным адресам на всех портах.");
+                menu.Items.Add(localhost);
+            }
         }
         var anchor = session.Running ? CaptureOptionsButton : CaptureButton;
         FlyoutBase.SetAttachedFlyout(anchor, menu);
@@ -102,6 +109,8 @@ public sealed partial class MainWindow
     {
         CaptureOptionsButton.IsVisible = CaptureOptionsDivider.IsVisible = session.Running && systemProxy != null;
         if (session.Running && systemProxy?.ActiveTarget != null)
-            CaptureState.Text = $"Захват включён · {systemProxy.PlatformName}";
+            CaptureState.Text = systemProxy.CapturesLocalhost
+                ? "Захват включён · Windows с localhost"
+                : $"Захват включён · {systemProxy.PlatformName}";
     }
 }

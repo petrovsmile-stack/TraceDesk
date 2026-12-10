@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace TraceDesk.Core;
 
@@ -13,7 +15,7 @@ internal static class ClientApplication
     {
         if (OperatingSystem.IsWindows()) return WindowsClientApplication.Resolve(socket);
         if (socket.RemoteEndPoint is not IPEndPoint client || socket.LocalEndPoint is not IPEndPoint proxy ||
-            client.AddressFamily != AddressFamily.InterNetwork || !IPAddress.IsLoopback(client.Address) ||
+            !IPAddress.IsLoopback(client.Address) ||
             !IPAddress.IsLoopback(proxy.Address) || !unixQueries.Wait(0)) return null;
         try
         {
@@ -32,12 +34,21 @@ internal static class ClientApplication
 
     private static string? LinuxApplication(IPEndPoint client, IPEndPoint proxy, CancellationToken token)
     {
-        static string ToProcEndpoint(IPEndPoint ep) => $"{BitConverter.ToUInt32(ep.Address.GetAddressBytes()):X8}:{ep.Port:X4}";
+        static string ToProcEndpoint(IPEndPoint ep)
+        {
+            Span<byte> address = stackalloc byte[16];
+            ep.Address.TryWriteBytes(address, out int length);
+            var hex = new StringBuilder(length * 2 + 5);
+            foreach (uint word in MemoryMarshal.Cast<byte, uint>(address[..length]))
+                hex.Append(word.ToString("X8"));
+            return hex.Append($":{ep.Port:X4}").ToString();
+        }
         string local = ToProcEndpoint(client), remote = ToProcEndpoint(proxy);
         long start = Stopwatch.GetTimestamp();
         bool Expired() => token.IsCancellationRequested || Stopwatch.GetElapsedTime(start).TotalMilliseconds > 120;
         string? link = null;
-        foreach (var line in File.ReadLines("/proc/net/tcp").Skip(1))
+        string table = client.AddressFamily == AddressFamily.InterNetworkV6 ? "/proc/net/tcp6" : "/proc/net/tcp";
+        foreach (var line in File.ReadLines(table).Skip(1))
         {
             if (Expired()) return null;
             var columns = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -72,7 +83,7 @@ internal static class ClientApplication
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
         };
         foreach (var argument in new[] { "-nP", "-w", "-a", "-u", Environment.UserName,
-            $"-iTCP@{proxy.Address}:{proxy.Port}", "-Fpcn" }) options.ArgumentList.Add(argument);
+            $"-iTCP@{proxy}", "-Fpcn" }) options.ArgumentList.Add(argument);
         using var process = Process.Start(options);
         if (process == null) return null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -82,7 +93,7 @@ internal static class ClientApplication
             var output = process.StandardOutput.ReadToEndAsync(deadline.Token);
             var errors = process.StandardError.ReadToEndAsync(deadline.Token);
             await Task.WhenAll(output, errors, process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
-            var expected = $"{client.Address}:{client.Port}->{proxy.Address}:{proxy.Port}";
+            var expected = $"{client}->{proxy}";
             string? name = null;
             foreach (var line in (await output.ConfigureAwait(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {

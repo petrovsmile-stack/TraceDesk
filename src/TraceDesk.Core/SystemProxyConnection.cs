@@ -12,9 +12,12 @@ public enum ProxyRestoreResult { None, Restored, ChangedExternally }
 internal interface ISystemProxyPlatform
 {
     string Name { get; }
+    bool SupportsLocalhostCapture => false;
     IReadOnlyList<SystemProxyTarget> Targets();
     Dictionary<string, string?> Read(string target);
     Dictionary<string, string?> ForListener(int port);
+    Dictionary<string, string?> ForLocalhostListener(int port) =>
+        throw new NotSupportedException("Захват localhost через системный прокси доступен в Windows.");
     bool TryWrite(string target, Dictionary<string, string?> expected, Dictionary<string, string?> values);
 }
 
@@ -44,12 +47,14 @@ public sealed class SystemProxyConnection : IDisposable
     }
 
     public string PlatformName => platform.Name;
+    public bool SupportsLocalhostCapture => platform.SupportsLocalhostCapture;
     public bool HasRecovery => File.Exists(journal);
     public bool OwnsRecovery => lease != null;
     public SystemProxyTarget? ActiveTarget { get; private set; }
+    public bool CapturesLocalhost { get; private set; }
     public IReadOnlyList<SystemProxyTarget> Targets() => platform.Targets();
 
-    public void Enable(SystemProxyTarget target, int port)
+    public void Enable(SystemProxyTarget target, int port, bool captureLocalhost = false)
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         lock (gate)
@@ -61,7 +66,7 @@ public sealed class SystemProxyConnection : IDisposable
             {
                 if (HasRecovery) throw new InvalidOperationException("Сначала восстановите прежние настройки прокси.");
                 var original = platform.Read(target.Id);
-                var applied = platform.ForListener(port);
+                var applied = captureLocalhost ? platform.ForLocalhostListener(port) : platform.ForListener(port);
                 Save(new Recovery(platform.Name, target, original, applied, Complete: false));
                 created = true;
                 if (!platform.TryWrite(target.Id, original, applied))
@@ -70,6 +75,7 @@ public sealed class SystemProxyConnection : IDisposable
                     throw new InvalidOperationException("Система не применила настройки прокси TraceDesk.");
                 Save(new Recovery(platform.Name, target, original, applied, Complete: true));
                 ActiveTarget = target;
+                CapturesLocalhost = captureLocalhost;
             }
             catch (Exception error)
             {
@@ -174,6 +180,7 @@ public sealed class SystemProxyConnection : IDisposable
     private void Release()
     {
         ActiveTarget = null;
+        CapturesLocalhost = false;
         lease?.Dispose();
         lease = null;
     }
