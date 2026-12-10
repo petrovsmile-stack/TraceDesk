@@ -84,6 +84,7 @@ public sealed class TraceSession : IAsyncDisposable
                         new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
                 });
             transport.SocketOpened += RecordSocket;
+            transport.RecordsHost = host => IncludeInJournal?.Invoke(host) != false;
             sequence = journal.LastId;
             void ReadIndex()
             {
@@ -266,6 +267,7 @@ public sealed class TraceSession : IAsyncDisposable
         }
         if (response.TransferError is { } error) notes.Add($"Передача прервана: {error}");
         response.Url = request.Url;
+        if (request.AdmitCapture != null) await request.AdmitCapture(token).ConfigureAwait(false);
         var row = Capture(request, response, parent, start, elapsed.ElapsedMilliseconds, string.Join(" · ", notes), false, null);
         if (IncludeInJournal?.Invoke(row.Host) != false)
         {
@@ -499,9 +501,14 @@ public sealed class TraceSession : IAsyncDisposable
         Exchange? last;
         lock (mutation)
         {
-            var batch=journal.Import(items.Select(item=>Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
-                item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",
-                item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes,fileName,item.ResourceType)));
+            var batch=journal.Import(items.Select(item =>
+            {
+                var row = Capture(item.Request,item.Response,null,(Interlocked.Increment(ref sequence),item.Started),
+                    item.Milliseconds,item.Response.TransferError is { } error ? $"HAR · Передача прервана: {error}" : "HAR",
+                    item.Request.Method=="CONNECT",item.Socket,item.RequestBytes,item.ResponseBytes,fileName,item.ResourceType);
+                row.Comment = item.Comment;
+                return row;
+            }));
             lock (gate)
             {
                 foreach(var row in batch.Rows) { byId.Add(row.Id,rows.AddLast(row)); TrackChange(row.Id,row); }
@@ -546,6 +553,11 @@ public sealed class TraceSession : IAsyncDisposable
     }
 
     public Exchange[] Snapshot() { FlushJournalAsync().GetAwaiter().GetResult(); lock (gate) return rows.ToArray(); }
+    internal void WriteHar(Stream output, IReadOnlyList<long>? selected = null)
+    {
+        FlushJournalAsync().GetAwaiter().GetResult();
+        journal.WriteHar(output, selected);
+    }
 
     public ReproductionStep[] ReadReproductionSteps() => journal.ReadReproductionSteps();
 

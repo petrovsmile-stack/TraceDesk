@@ -49,7 +49,7 @@ internal sealed class UpdateDownload(HttpClient http)
     internal async Task<PreparedUpdate> PrepareAsync(string tag, UpdatePackage package, UpdateBundle bundle, string root, string executable,
         IProgress<int> progress, CancellationToken cancellationToken)
     {
-        bundle.Validate(root, executable);
+        bundle.Validate(root, executable, requireComplete: false);
         string originalHash;
         using (var original = File.OpenRead(Path.Combine(root, bundle.AppAssembly)))
             originalHash = Convert.ToHexString(await SHA256.HashDataAsync(original, cancellationToken).ConfigureAwait(false));

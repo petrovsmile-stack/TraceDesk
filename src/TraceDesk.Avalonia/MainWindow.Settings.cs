@@ -14,6 +14,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
+using static TraceDesk.Avalonia.JournalFilters;
 
 namespace TraceDesk.Avalonia;
 
@@ -489,6 +490,7 @@ public sealed partial class MainWindow
         var megabytes = Number(limits.Megabytes, int.MaxValue);
         var resource = Note(directory);
         string? pendingFolder = null;
+        bool persistLimits = false;
         Action? folderChanged = null;
         var browse = Button("Выбрать папку…", async () =>
         {
@@ -510,15 +512,30 @@ public sealed partial class MainWindow
             Field("Лимит запросов", requests), Field("Размер журнала, МБ", megabytes),
             Field("Тайминги новых запросов", timing), Note("Папка ресурсов"), resource, browse
         }};
-        if (!await Dialog("Общие настройки", pane, "Сохранить", validate: () =>
+        if (!await Dialog("Общие настройки", pane, "Сохранить", saveAsync: async () =>
         {
             if (port.Value == null || requests.Value == null || megabytes.Value == null) return false;
             try
             {
-                if (pendingFolder != null) AvaloniaResourceLocation.Select(App.ProfileDirectory, directory, pendingFolder);
                 var changed = new JournalLimits((int)requests.Value, (int)megabytes.Value);
-                session.ConfigureJournal(changed);
-                File.WriteAllText(Path.Combine(directory, "journal-limits.json"), JsonSerializer.Serialize(changed));
+                if (changed != session.JournalLimits || persistLimits)
+                {
+                    persistLimits = true;
+                    await Task.Run(() =>
+                    {
+                        if (session.JournalLimits != changed) session.ConfigureJournal(changed);
+                        var path = Path.Combine(directory, "journal-limits.json");
+                        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try
+                        {
+                            File.WriteAllText(temp, JsonSerializer.Serialize(changed));
+                            File.Move(temp, path, overwrite: true);
+                        }
+                        finally { File.Delete(temp); }
+                    });
+                    persistLimits = false;
+                }
+                if (pendingFolder != null) AvaloniaResourceLocation.Select(profileDirectory, directory, pendingFolder);
                 return true;
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(resource, ex.Message, "Error"); return false; }

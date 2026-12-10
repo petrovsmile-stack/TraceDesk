@@ -8,6 +8,7 @@ public static class JournalImport
         long? RequestBytes = null, long? ResponseBytes = null)
     {
         internal JournalResourceType? ResourceType { get; init; }
+        internal string Comment { get; init; } = "";
     }
     public static List<Entry> ReadHar(Stream input)
     {
@@ -43,33 +44,14 @@ public static class JournalImport
                     resourceType = (JournalResourceType)code;
             }
             var started = DateTimeOffset.TryParse(Text(entry,"startedDateTime"),out var time) ? time : DateTimeOffset.Now;
-            SocketHistory? socket = null;
-            if (entry.TryGetProperty("_webSocketMessages", out var messages) && messages.ValueKind == JsonValueKind.Array)
-            {
-                socket = new();
-                foreach (var message in messages.EnumerateArray())
-                {
-                    var sent = Text(message, "type") == "send";
-                    int opcode = message.TryGetProperty("opcode", out var code) && code.TryGetInt32(out var op) ? op : 1;
-                    string kind = SocketMessage.KindOf(opcode);
-                    string data = Text(message, "data");
-                    var timestamp = started;
-                    if (message.TryGetProperty("time", out var seconds) && seconds.TryGetDouble(out var unix) && unix is >= 0 and < 253402300799)
-                        timestamp = DateTimeOffset.FromUnixTimeMilliseconds((long)(unix * 1000));
-                    byte[] payload;
-                    string note = "";
-                    try { payload = opcode == 2 ? Convert.FromBase64String(data) : Encoding.UTF8.GetBytes(data); }
-                    catch (FormatException) { payload = []; note = "Некорректные двоичные данные HAR"; }
-                    ulong size = (ulong)payload.Length;
-                    if (payload.Length > 1024 * 1024) { Array.Resize(ref payload, 1024 * 1024); note = "Первый 1 МиБ"; }
-                    socket.Append(new(timestamp, sent ? "К серверу" : "От сервера", kind, size, payload, note));
-                }
-            }
-            result.Add(new(request,response,started,
-                entry.TryGetProperty("time",out var ms)&&ms.TryGetDouble(out var duration)?(long)duration:0, socket,
+            var socket = HarWebSocket.Read(entry, trace, started);
+            long milliseconds = entry.TryGetProperty("time", out var ms) && ms.ValueKind == JsonValueKind.Number &&
+                ms.TryGetDecimal(out var duration) && duration is >= 0 and <= long.MaxValue ? (long)duration : -1;
+            result.Add(new(request,response,started,milliseconds,socket,
                 Math.Max(request.Body.LongLength, Size(req, "bodySize") ?? 0),
                 Math.Max(response.Body.LongLength, Size(content, "size") ?? Size(res, "bodySize") ?? 0))
             {
+                Comment = Text(trace, "Comment", Text(entry, "comment")),
                 ResourceType = resourceType ??
                     JournalResource.Detect(request, response, address.AbsolutePath, Text(content, "mimeType"))
             });

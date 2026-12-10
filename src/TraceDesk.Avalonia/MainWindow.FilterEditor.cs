@@ -8,12 +8,15 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
+using static TraceDesk.Avalonia.JournalFilters;
 
 namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
+    private event Action<bool, Exchange[], long[]>? PreviewJournalChanged;
     private static JournalCondition BlankCondition() => new("", "URL", "содержит", "", true);
 
     private static TextBlock FilterHeading(string text) => new()
@@ -96,7 +99,9 @@ public sealed partial class MainWindow
         return segment;
     }
 
-    private async void EditAdvancedFilters(object? sender, RoutedEventArgs e)
+    private void EditAdvancedFilters(object? sender, RoutedEventArgs e) => OpenFilterEditor(CurrentFilter());
+
+    private async void OpenFilterEditor(JournalFilterSet initial)
     {
         if (viewedReproductionStep != null || FilterScrim.IsVisible) return;
         var window = new Window
@@ -152,6 +157,10 @@ public sealed partial class MainWindow
         foreach (var reset in new[] { resetQuick, resetConditions, resetAll }) reset.Classes.Add("filterLink");
         ToolTip.SetTip(resetAll, "Очистить быстрые фильтры и все группы условий в этом окне.");
         CancellationTokenSource? counting = null;
+        var matchesInPreview = new HashSet<long>();
+        var changedEntries = new HashSet<long>();
+        bool needsSnapshot = true;
+        JournalFilterSet? previewDraft = null;
         bool loading = false;
         bool closed = false;
         bool matchAny = false;
@@ -195,48 +204,78 @@ public sealed partial class MainWindow
             resetConditions.IsEnabled = matchAny || cards.Count != 1 || cards.Any(card => card.HasEdits);
             resetAll.IsEnabled = resetQuick.IsEnabled || resetConditions.IsEnabled || draftPreset != null;
             refreshPreset?.Invoke(draft);
+            counting?.Cancel();
+            counting = null;
+            needsSnapshot = true;
+            changedEntries.Clear();
+            previewDraft = draft;
             _ = UpdateResult(draft);
         }
         async Task UpdateResult(JournalFilterSet draft)
         {
-            counting?.Cancel();
             result.Classes.Remove("noMatches");
             result.Classes.Remove("error");
             ToolTip.SetTip(result, null);
             if (draft.HasInvalidDuration)
             {
                 result.Classes.Add("error");
-                result.Text = "Введите целое число миллисекунд ≥ 0";
+                result.Text = "Исправьте отмеченные значения";
                 return;
             }
             using var work = new CancellationTokenSource();
             counting = work;
-            result.Text = "Подсчёт…";
+            if (needsSnapshot) result.Text = "Подсчёт…";
             try
             {
-                await Task.Delay(180, work.Token);
                 var matches = CreateFilter(draft);
-                var snapshot = entries.Values.ToArray();
-                int count = await Task.Run(() => snapshot.Count(row =>
+                do
                 {
+                    await Task.Delay(180, work.Token);
+                    bool reset = needsSnapshot;
+                    var changed = changedEntries.ToArray();
+                    changedEntries.Clear();
+                    needsSnapshot = false;
+                    var candidates = reset ? entries.Values.ToArray()
+                        : changed.Select(id => entries.GetValueOrDefault(id)).OfType<Exchange>().ToArray();
+                    int total = entries.Count;
+                    var matching = await Task.Run(() => MatchRows(candidates, matches, work.Token), work.Token);
                     work.Token.ThrowIfCancellationRequested();
-                    return matches(row);
-                }), work.Token);
-                if (work.IsCancellationRequested) return;
-                result.Text = $"Будет показано {count:N0} из {snapshot.Length:N0}";
-                result.Classes.Set("noMatches", count == 0 && snapshot.Length != 0);
+                    if (reset) matchesInPreview.Clear();
+                    else matchesInPreview.ExceptWith(changed);
+                    foreach (var row in matching) matchesInPreview.Add(row.Id);
+                    result.Text = $"Будет показано {matchesInPreview.Count:N0} из {total:N0}";
+                    result.Classes.Set("noMatches", matchesInPreview.Count == 0 && total != 0);
+                } while (needsSnapshot || changedEntries.Count > 0);
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 if (work.IsCancellationRequested) return;
+                needsSnapshot = true;
                 result.Classes.Add("error");
                 result.Text = "Не удалось подсчитать";
                 ToolTip.SetTip(result, ex.Message);
             }
             finally { if (counting == work) counting = null; }
         }
-        window.Closed += (_, _) => { closed = true; counting?.Cancel(); };
+        void JournalChanged(bool reset, Exchange[] added, long[] removed)
+        {
+            if (previewDraft is not { HasInvalidDuration: false } draft) return;
+            needsSnapshot |= reset;
+            if (!needsSnapshot)
+            {
+                foreach (var row in added) changedEntries.Add(row.Id);
+                changedEntries.UnionWith(removed);
+            }
+            if (counting == null) _ = UpdateResult(draft);
+        }
+        PreviewJournalChanged += JournalChanged;
+        window.Closed += (_, _) =>
+        {
+            closed = true;
+            PreviewJournalChanged -= JournalChanged;
+            counting?.Cancel();
+        };
 
         void SyncGroupJoin()
         {
@@ -452,7 +491,7 @@ public sealed partial class MainWindow
         }
         content.SizeChanged += (_, e) => ArrangeEditor(e.NewSize.Width);
         ArrangeEditor(window.Width);
-        Load(CurrentFilter());
+        Load(initial);
         FilterScrim.IsVisible = true;
         try
         {
@@ -478,6 +517,7 @@ public sealed partial class MainWindow
         private readonly ToggleButton all;
         private readonly ToggleButton any;
         private readonly Button clear;
+        private readonly Button add;
         private readonly TextBlock nameHeading = FilterHeading("");
         private readonly StackPanel rows = new() { Spacing = 12 };
         private readonly List<(Grid View, TextBox Label, TextBox Value, Func<JournalCondition> Read)> conditions = [];
@@ -588,10 +628,10 @@ public sealed partial class MainWindow
             Add(header, JoinSegment(all, any), 0, 1);
             Add(header, Row(clear, Up, Remove), 0, 3);
             foreach (var action in new[] { editName, Up, Remove }) action.Classes.Add("filterIconAction");
+            add = Button("Добавить условие", () => AddCondition(BlankCondition(), conditions.Count, focus: true), icon: "Add");
+            add.Classes.Add("filterAdd");
             foreach (var c in group.Conditions) AddCondition(c, conditions.Count);
             clear.IsEnabled = HasConditionEdits;
-            var add = Button("Добавить условие", () => AddCondition(BlankCondition(), conditions.Count, focus: true), icon: "Add");
-            add.Classes.Add("filterAdd");
             Child = new StackPanel { Spacing = 10, Children = { header, rows, add } };
         }
 
@@ -659,6 +699,7 @@ public sealed partial class MainWindow
                 conditions.RemoveAt(current);
                 rows.Children.RemoveAt(current);
                 if (conditions.Count != 0) conditions[Math.Min(current, conditions.Count - 1)].Value.Focus();
+                else add.Focus(NavigationMethod.Tab);
                 changed();
             });
             remove.Classes.Add("filterIconAction");
@@ -685,8 +726,20 @@ public sealed partial class MainWindow
             for (int i = 0; i < editors.Length; i++) Add(row, editors[i], 0, i);
             rows.Children.Insert(index, row);
             conditions.Insert(index, (row, label, value, ReadRow));
-            enabled.IsCheckedChanged += (_, _) => changed();
-            value.TextChanged += (_, _) => changed();
+            var error = Note("Введите целое число миллисекунд ≥ 0");
+            error.Classes.Add("filterFieldError");
+            row.RowDefinitions = new("Auto,Auto");
+            Add(row, error, 1, 3);
+            Grid.SetColumnSpan(error, 3);
+            void Validate()
+            {
+                error.IsVisible = ReadRow().HasInvalidDuration;
+                value.Classes.Set("invalid", error.IsVisible);
+                AutomationProperties.SetHelpText(value, error.IsVisible ? error.Text : null);
+            }
+            Validate();
+            enabled.IsCheckedChanged += (_, _) => { Validate(); changed(); };
+            value.TextChanged += (_, _) => { Validate(); changed(); };
             label.TextChanged += (_, _) => changed();
             field.SelectionChanged += (_, _) =>
             {
@@ -697,6 +750,7 @@ public sealed partial class MainWindow
                     op.SelectedIndex = 0;
                 }
                 Hint();
+                Validate();
                 changed();
             };
             op.SelectionChanged += (_, _) => { if (op.SelectedItem != null) changed(); };

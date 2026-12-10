@@ -358,6 +358,12 @@ internal static partial class JournalColorChecks
 
     private static void CheckMatcher()
     {
+        var shortDuration = new JournalColorRule(Guid.NewGuid(), "Быстрые", Red, true,
+            [new(JournalColorField.Duration, JournalColorComparison.LessThan, "1")]);
+        var durationMatcher = new JournalColorMatcher([shortDuration]);
+        Check(durationMatcher.Find(new Exchange { ImportedFileName = "zero.har", DurationMs = 0 }, default) == shortDuration &&
+            durationMatcher.Find(new Exchange { ImportedFileName = "unknown.har", DurationMs = -1 }, default) == null,
+            "a known zero HAR duration matches the color rule while an absent measurement does not");
         int bodyReads = 0;
         var row = new Exchange
         {

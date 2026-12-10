@@ -256,7 +256,7 @@ public sealed partial class MainWindow
                 {
                     await Task.Run(() =>
                     {
-                        if (MacCertificateKeychain.Read(directory) is { } saved)
+                        if (MacCertificateKeychain.Read(certificateAccount) is { } saved)
                             session.UnlockCertificates(saved);
                     });
                 }
@@ -333,7 +333,7 @@ public sealed partial class MainWindow
         await Task.Run(() => session.UnlockCertificates(secret));
         if (OperatingSystem.IsMacOS() && remember.IsChecked == true)
         {
-            try { await Task.Run(() => MacCertificateKeychain.Save(directory, secret)); }
+            try { await Task.Run(() => MacCertificateKeychain.Save(certificateAccount, secret)); }
             catch (IOException ex)
             {
                 await Dialog("Пароль не сохранён", ToolEditorUi.Note($"Сертификат разблокирован для этого сеанса. {ex.Message}"), owner: owner);

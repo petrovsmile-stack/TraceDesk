@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using TraceDesk.Core;
 
+using static TraceDesk.Avalonia.JournalFilters;
+
 namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow

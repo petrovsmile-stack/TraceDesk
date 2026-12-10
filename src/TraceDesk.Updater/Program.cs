@@ -24,7 +24,7 @@ internal static class Program
             await WaitForParent(parentId, parentStart);
             using var installLock = File.Open(root + ".update.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             canRestart = true;
-            bundle.Validate(root, executable);
+            bundle.Validate(root, executable, requireComplete: false);
             bundle.Validate(Path.Combine(stage, "new"), executable);
             if (!MatchesOriginal(root, bundle, originalHash))
                 throw new InvalidOperationException("Версия TraceDesk уже изменилась.");

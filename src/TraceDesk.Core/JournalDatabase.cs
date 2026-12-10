@@ -23,6 +23,8 @@ internal sealed class JournalDatabase : IDisposable
 
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)]
     private static extern int sqlite3_open16([MarshalAs(UnmanagedType.LPWStr)] string path, out nint db);
+    [DllImport(Library, CallingConvention=CallingConvention.Cdecl)]
+    private static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out nint db, int flags, nint vfs);
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern int sqlite3_close_v2(nint db);
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern nint sqlite3_errmsg16(nint db);
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern int sqlite3_busy_timeout(nint db, int ms);
@@ -36,11 +38,11 @@ internal sealed class JournalDatabase : IDisposable
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern nint sqlite3_column_blob(nint stmt, int index);
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern int sqlite3_column_bytes(nint stmt, int index);
 
-    internal JournalDatabase(string path)
+    internal JournalDatabase(string path, bool readOnly = false)
     {
         try
         {
-            Check(sqlite3_open16(path, out handle));
+            Check(readOnly ? sqlite3_open_v2(path, out handle, 1, 0) : sqlite3_open16(path, out handle));
             Check(sqlite3_busy_timeout(handle, 5000));
         }
         catch { Dispose(); throw; }

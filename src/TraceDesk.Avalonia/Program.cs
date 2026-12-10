@@ -14,8 +14,7 @@ internal static class Program
             if (!mcp) return AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
 
             var profile = ProfileLocation.Resolve(App.LocalDataDirectory, requested: null, migrate: false, out _);
-            var directory = AvaloniaResourceLocation.Resolve(profile, apply: false, out _);
-            JournalMcp.RunStdio(JournalMcp.AvaloniaPipeName(directory)).GetAwaiter().GetResult();
+            JournalMcp.RunStdio(JournalMcp.AvaloniaPipeName(profile)).GetAwaiter().GetResult();
             return 0;
         }, desktop: !mcp);
     }

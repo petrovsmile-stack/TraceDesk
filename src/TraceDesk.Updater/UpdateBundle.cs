@@ -54,11 +54,11 @@ internal sealed record UpdateBundle(string Rid, string ArchiveRoot, string Execu
             File.Move(Path.Combine(root, Executable), Path.Combine(root, executable));
     }
 
-    internal void Validate(string root, string executable)
+    internal void Validate(string root, string executable, bool requireComplete = true)
     {
         if (!IsExecutable(executable) || !Directory.Exists(root) || IsLink(root) ||
             !File.Exists(Path.Combine(root, executable)) || !File.Exists(Path.Combine(root, Runtime)) ||
-            !File.Exists(Path.Combine(root, Updater)))
+            !File.Exists(Path.Combine(root, Updater)) || !File.Exists(Path.Combine(root, AppAssembly)))
             throw new InvalidDataException("Папка не содержит полную сборку TraceDesk.");
 
         var owned = File.ReadAllLines(Path.Combine(root, ManifestPath))
@@ -66,11 +66,12 @@ internal sealed record UpdateBundle(string Rid, string ArchiveRoot, string Execu
         owned.Add(ManifestPath);
         if (!owned.Remove(Executable)) throw new InvalidDataException("Повреждён список файлов TraceDesk.");
         owned.Add(executable);
-        if (!IsWindows) owned.Add("Contents/_CodeSignature/CodeResources");
         ValidateContents(root, root, owned);
+        if (requireComplete && owned.Count > 0)
+            throw new InvalidDataException($"В сборке TraceDesk отсутствует файл «{owned.First()}».");
     }
 
-    private static void ValidateContents(string root, string directory, HashSet<string> owned)
+    private void ValidateContents(string root, string directory, HashSet<string> owned)
     {
         foreach (var path in Directory.EnumerateFileSystemEntries(directory))
         {
@@ -82,7 +83,8 @@ internal sealed record UpdateBundle(string Rid, string ArchiveRoot, string Execu
                 ValidateContents(root, path, owned);
                 continue;
             }
-            if (!owned.Contains(Path.GetRelativePath(root, path).Replace('\\', '/')))
+            string relative = Path.GetRelativePath(root, path).Replace('\\', '/');
+            if (!owned.Remove(relative) && (IsWindows || relative != "Contents/_CodeSignature/CodeResources"))
                 throw new InvalidDataException("В папке программы есть файлы, не входящие в сборку. Установите обновление вручную.");
         }
     }

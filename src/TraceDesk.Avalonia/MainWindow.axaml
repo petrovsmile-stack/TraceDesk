@@ -372,7 +372,7 @@
                       <ContentControl Classes="durationBadge" Margin="5,0"
                                       Background="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=DurationBrush}"
                                       Content="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}"
-                                      ToolTip.Tip="{Binding DurationMs, StringFormat='{}{0} мс'}" />
+                                      ToolTip.Tip="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=ExactDuration}" />
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

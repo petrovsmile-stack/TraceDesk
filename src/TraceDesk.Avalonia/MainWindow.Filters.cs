@@ -6,30 +6,15 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using System.Globalization;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
+using static TraceDesk.Avalonia.JournalFilters;
 
 namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private static readonly string[] FilterFields = ["URL", "Хост", "Путь", "Метод", "Статус", "Алиас",
-        "Тело запроса", "Тело ответа", "Заголовки запроса", "Заголовки ответа", DurationFilterField, "Всё"];
-    private static readonly string[] FilterOperators = ["содержит", "не содержит", "равно", "не равно"];
-    private const string DurationFilterField = "Длительность";
-    private static readonly (string Symbol, string Operator)[] DurationComparisons =
-        [(">", "больше"), ("≥", "не меньше"), ("<", "меньше"), ("≤", "не больше"), ("=", "равно")];
-    private static readonly string[] DurationFilterOperators = DurationComparisons.Select(option => option.Symbol).ToArray();
-    private static readonly string[] FilterMethods = ["Все методы", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "WSS"];
-    private static readonly string[] FilterStatuses = ["Все статусы", "1xx", "2xx", "3xx", "4xx", "5xx"];
-    private static readonly Dictionary<JournalResourceType, (string Caption, string Hint)> FilterResourceTypes = new()
-    {
-        [JournalResourceType.FetchXhr] = ("Fetch/XHR", "Запросы fetch и XMLHttpRequest"),
-        [JournalResourceType.JavaScript] = ("JS", "Скрипты JavaScript"),
-        [JournalResourceType.Image] = ("Img", "Изображения")
-    };
     private static readonly TextDecorationCollection pausedFilterStrikethrough =
     [
         new TextDecoration
@@ -39,101 +24,6 @@ public sealed partial class MainWindow
             StrokeThicknessUnit = TextDecorationUnit.Pixel
         }
     ];
-    private static readonly string[] FilterProtocols = ["HTTP", "HTTPS", "WS"];
-    private static string ProtocolOf(Exchange entry)
-    {
-        string url = entry.Request.Url;
-        if (entry.Socket != null || url.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("wss://", StringComparison.OrdinalIgnoreCase)) return "WS";
-        if (entry.IsTunnel || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return "HTTPS";
-        return url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "HTTP" : "";
-    }
-    private sealed record JournalCondition(string Name, string Field, string Operator, string Value, bool Enabled)
-    {
-        private readonly long durationThreshold = Field == DurationFilterField &&
-            long.TryParse(Value.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long ms) ? ms : -1;
-
-        internal bool Active => Enabled && !string.IsNullOrWhiteSpace(Value);
-        internal bool HasInvalidDuration => Field == DurationFilterField && !string.IsNullOrWhiteSpace(Value) && durationThreshold < 0;
-        private string ConditionValue => Field == DurationFilterField ? $"{Value.Trim()} мс" : $"«{Value}»";
-        private string DurationTagValue => durationThreshold > 1000
-            ? (durationThreshold / 1000m).ToString("0.##", CultureInfo.GetCultureInfo("ru-RU")) + "с"
-            : ConditionValue;
-        internal string OperatorLabel => Field == DurationFilterField
-            ? DurationComparisons.FirstOrDefault(option => option.Operator == Operator).Symbol ?? Operator
-            : Operator;
-        internal string Description => $"{Field} {OperatorLabel} {ConditionValue}";
-        internal string TagCaption => !string.IsNullOrWhiteSpace(Name) ? Name :
-            Field == DurationFilterField ? $"{OperatorLabel} {DurationTagValue}" : Value;
-        internal bool ReadsPayload => Active && Field is "Тело запроса" or "Тело ответа" or
-            "Заголовки запроса" or "Заголовки ответа" or "Всё";
-        internal bool Matches(Exchange row)
-        {
-            if (Field == DurationFilterField)
-            {
-                long duration = row.DurationMs;
-                // HAR entries without a time are stored as zero milliseconds.
-                if (durationThreshold < 0 || duration < 0 || (duration == 0 && row.ImportedFileName != null)) return false;
-                return Operator switch
-                {
-                    "больше" => duration > durationThreshold,
-                    "не меньше" => duration >= durationThreshold,
-                    "меньше" => duration < durationThreshold,
-                    "не больше" => duration <= durationThreshold,
-                    "равно" => duration == durationThreshold,
-                    _ => false
-                };
-            }
-
-            bool exact = Operator is "равно" or "не равно";
-            bool Test(string value) => exact ? value.Equals(Value, StringComparison.OrdinalIgnoreCase)
-                : value.Contains(Value, StringComparison.OrdinalIgnoreCase);
-            bool FieldMatches(string field) => field switch
-            {
-                "URL" => exact ? Test(row.Request.Url) : row.UrlContains(Value),
-                "Хост" => Test(row.Host), "Путь" => Test(row.Path), "Метод" => Test(row.Request.Method),
-                "Статус" => Test(row.Response.Status.ToString()), "Алиас" => Test(row.Alias),
-                "Тело запроса" => Test(row.Request.Text), "Тело ответа" => Test(row.Response.Text),
-                "Заголовки запроса" => Test(Headers(row.Request)), "Заголовки ответа" => Test(Headers(row.Response)),
-                _ => false
-            };
-            static string Headers(Packet packet) => string.Join("\n", packet.Headers.Select(h => $"{h.Name}: {h.Value}"));
-            bool match = Field == "Всё" ? FilterFields.Any(FieldMatches) || Test(row.Comment) || Test(row.Note) : FieldMatches(Field);
-            return Operator is "не равно" or "не содержит" ? !match : match;
-        }
-    }
-    private sealed record FilterGroup(string Name, bool RequireAll, JournalCondition[] Conditions)
-    {
-        internal bool Matches(Exchange row)
-        {
-            var active = Conditions.Where(condition => condition.Active);
-            return RequireAll ? active.All(condition => condition.Matches(row))
-                : !active.Any() || active.Any(condition => condition.Matches(row));
-        }
-    }
-    private sealed record JournalFilterSet(int Method, int Status, FilterGroup[] Groups, string[]? Protocols = null,
-        int[]? StatusClasses = null, bool MatchAnyGroup = false, string[]? DisabledQuickFilters = null,
-        JournalResourceType[]? ResourceTypes = null)
-    {
-        internal bool HasInvalidDuration => Groups.Any(group => group.Conditions.Any(condition => condition.HasInvalidDuration));
-        internal int[] ReadStatuses() => (StatusClasses ?? [Status]).Where(s => s is >= 1 and <= 5).Distinct().Order().ToArray();
-        internal int ActiveMethod => Method > 0 && Method < FilterMethods.Length && QuickEnabled(FilterMethods[Method]) ? Method : 0;
-        internal int[] ReadActiveStatuses() => ReadStatuses().Where(status => QuickEnabled(FilterStatuses[status])).ToArray();
-        internal string[] ReadActiveProtocols() => (Protocols ?? []).Where(QuickEnabled).ToArray();
-        internal JournalResourceType[] ReadActiveResourceTypes() => (ResourceTypes ?? [])
-            .Where(type => QuickEnabled(FilterResourceTypes[type].Caption)).ToArray();
-
-        private bool QuickEnabled(string caption) => DisabledQuickFilters?.Contains(caption, StringComparer.Ordinal) != true;
-
-        internal JournalFilterSet WithDisabledQuickFilters(string[]? disabled)
-        {
-            if (disabled is not { Length: > 0 }) return this with { DisabledQuickFilters = null };
-            var captions = (Protocols ?? []).Concat(ReadStatuses().Select(status => FilterStatuses[status]))
-                .Concat((ResourceTypes ?? []).Select(type => FilterResourceTypes[type].Caption));
-            if (Method > 0 && Method < FilterMethods.Length) captions = captions.Append(FilterMethods[Method]);
-            var valid = disabled.Intersect(captions, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            return this with { DisabledQuickFilters = valid.Length == 0 ? null : valid };
-        }
-    }
     private FilterGroup[] filterGroups = [];
     private bool matchAnyFilterGroup;
     private bool FilterReadsDetails => viewedReproductionStep == null &&
@@ -306,7 +196,13 @@ public sealed partial class MainWindow
         var condition = group.Conditions[conditionIndex];
         var updated = remove ? group.Conditions.Where((_, index) => index != conditionIndex).ToArray()
             : group.Conditions.Select((item, index) => index == conditionIndex ? condition with { Enabled = !condition.Enabled } : item).ToArray();
-        filterGroups = filterGroups.Select((item, index) => index == groupIndex ? group with { Conditions = updated } : item).ToArray();
+        var groups = filterGroups.Select((item, index) => index == groupIndex ? group with { Conditions = updated } : item).ToArray();
+        if (!remove && updated[conditionIndex].HasInvalidDuration)
+        {
+            OpenFilterEditor(CurrentFilter() with { Groups = groups });
+            return;
+        }
+        filterGroups = groups;
         FinishFilterChange();
     }
 

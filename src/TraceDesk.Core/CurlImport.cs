@@ -42,8 +42,8 @@ public static class CurlImport
         }
         if(args.Count<=command+1 || !(args[command].Equals("curl",StringComparison.OrdinalIgnoreCase)||args[command].Equals("curl.exe",StringComparison.OrdinalIgnoreCase)))
             throw new FormatException("Вставьте команду curl или curl.exe.");
-        var packet=new Packet();string? method=null;var data=new List<string>();
-        bool readStdin=false, suppressContentType=false;
+        var packet=new Packet();string? method=null;var data=new StringBuilder();
+        bool readStdin=false, hasDataArgument=false, usesJson=false, suppressContentType=false, suppressAccept=false;
         for(int i=command+1;i<args.Count;i++)
         {
             string arg=args[i];
@@ -61,15 +61,18 @@ public static class CurlImport
                     if(colon<0 && header.EndsWith(';') && header.Length>1){packet.Headers.Add(new(header[..^1],""));break;}
                     if(colon<1)throw new FormatException("Некорректный заголовок.");
                     if(header.Equals("Content-Type:",StringComparison.OrdinalIgnoreCase)){suppressContentType=true;break;}
+                    if(header.Equals("Accept:",StringComparison.OrdinalIgnoreCase)){suppressAccept=true;break;}
                     packet.Headers.Add(new(header[..colon],header[(colon+1)..].TrimStart()));break;
                 case "-b":case "--cookie":packet.Headers.Add(new("Cookie",Next()));break;
-                case "-d":case "--data":case "--data-binary":case "--data-raw":
+                case "-d":case "--data":case "--data-binary":case "--data-raw":case "--json":
                     string body=Next();
                     if(stdin!=null && !readStdin && arg=="--data-binary" && body=="@-"){readStdin=true;break;}
                     if(body.StartsWith('@')&&arg!="--data-raw")throw new FormatException("Для импорта вставьте тело вместо ссылки на файл.");
-                    data.Add(body);break;
-                case "--json":
-                    data.Add(Next());packet.Headers.Add(new("Content-Type","application/json"));packet.Headers.Add(new("Accept","application/json"));break;
+                    if (arg == "--json") usesJson = true;
+                    else if (data.Length > 0) data.Append('&');
+                    data.Append(body);
+                    hasDataArgument = true;
+                    break;
                 case "-A":case "--user-agent":packet.Headers.Add(new("User-Agent",Next()));break;
                 case "-I":case "--head":method="HEAD";break;
                 case "--disable":case "-q":case "--compressed":case "-g":case "--globoff":case "--location":case "-L":case "-s":case "-S":break;
@@ -80,12 +83,14 @@ public static class CurlImport
             }
         }
         if(!Uri.TryCreate(packet.Url,UriKind.Absolute,out var u)||u.Scheme is not ("http" or "https"))throw new FormatException("Требуется полный HTTP(S) URL.");
-        if(stdin!=null && (!readStdin || data.Count!=0)) throw new FormatException("Для тела из printf ожидается один параметр --data-binary @-.");
-        bool hasData=readStdin || data.Count>0;
+        if(stdin!=null && (!readStdin || hasDataArgument)) throw new FormatException("Для тела из printf ожидается один параметр --data-binary @-.");
+        bool hasData=readStdin || hasDataArgument;
         packet.Method=method??(hasData?"POST":"GET");
-        packet.Body=stdin??Encoding.UTF8.GetBytes(string.Join("&",data));
+        packet.Body=stdin??Encoding.UTF8.GetBytes(data.ToString());
         if(hasData&&!suppressContentType&&!packet.Headers.Any(h=>h.Name.Equals("Content-Type",StringComparison.OrdinalIgnoreCase)))
-            packet.Headers.Add(new("Content-Type","application/x-www-form-urlencoded"));
+            packet.Headers.Add(new("Content-Type",usesJson ? "application/json" : "application/x-www-form-urlencoded"));
+        if (usesJson && !suppressAccept && !packet.Headers.Any(h => h.Name.Equals("Accept", StringComparison.OrdinalIgnoreCase)))
+            packet.Headers.Add(new("Accept", "application/json"));
         return packet;
     }
 }

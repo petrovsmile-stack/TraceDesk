@@ -54,7 +54,7 @@ internal sealed record JournalColorCondition(JournalColorField Field, JournalCol
     });
 
     internal static long DurationThreshold(string value) =>
-        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long threshold) ? threshold : -1;
+        JournalDuration.TryParseThreshold(value, out long threshold) ? threshold : -1;
 
     internal JournalColorCondition NormalizeDurationComparison()
     {
@@ -145,14 +145,12 @@ internal sealed class JournalColorMatcher
         switch (condition.Field)
         {
             case JournalColorField.Duration:
-                long duration = row.DurationMs;
-                // HAR entries without a time are also stored as zero milliseconds.
-                if (duration < 0 || (duration == 0 && row.ImportedFileName != null)) return false;
                 long threshold = JournalColorCondition.DurationThreshold(condition.Value);
+                if (!JournalDuration.TryCompare(row.DurationMs, threshold, out int order)) return false;
                 return condition.Comparison switch
                 {
-                    JournalColorComparison.LessThan => duration < threshold,
-                    JournalColorComparison.GreaterThan => duration > threshold,
+                    JournalColorComparison.LessThan => order < 0,
+                    JournalColorComparison.GreaterThan => order > 0,
                     _ => false
                 };
             case JournalColorField.Status:

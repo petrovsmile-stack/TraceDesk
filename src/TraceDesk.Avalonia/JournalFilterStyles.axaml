@@ -186,7 +186,10 @@
   <Style Selector="TextBlock.filterResult.noMatches">
     <Setter Property="Foreground" Value="{DynamicResource JsonNumber}" />
   </Style>
-  <Style Selector="TextBlock.filterResult.error, TextBlock.filterPresetStatus.error">
+  <Style Selector="TextBlock.filterResult.error, TextBlock.filterPresetStatus.error, TextBlock.filterFieldError">
     <Setter Property="Foreground" Value="{DynamicResource Error}" />
+  </Style>
+  <Style Selector="Window.journalFilterEditor TextBox.filterField.invalid /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource Error}" />
   </Style>
 </Styles>

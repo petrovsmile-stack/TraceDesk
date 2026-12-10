@@ -21,6 +21,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private readonly HttpClient upstream;
     private readonly TimeSpan responseTimeout;
     private readonly ConcurrentDictionary<long, Task> clients = new();
+    // Independent pools keep long HTTP replies from preventing WebSocket frame delivery.
+    // A buffered HTTP exchange retains at most three 1 MiB journal bodies; frames retain 32 KiB.
+    private readonly JournalProducerBudget httpProducers = new(16);
+    private readonly JournalProducerBudget socketProducers = new(32);
+    internal Func<string, bool>? RecordsHost { get; set; }
     private readonly Dictionary<TcpClient, (string Host, bool Inspected)> tunnels = new();
     private readonly object tunnelGate = new();
     private long sequence;
@@ -188,6 +193,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         Func<CancellationToken, Task<string?>> resolveApplication, CancellationToken token)
     {
         bool committed = false;
+        JournalProducerBudget.Lease? producer = null;
+        async ValueTask Admit(CancellationToken ct)
+        {
+            if (producer == null) producer = await httpProducers.EnterAsync(ct).ConfigureAwait(false);
+        }
         try
         {
             using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -244,11 +254,19 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 await WebSocketUpgrade(wire,url,headers,application,()=>committed=true,token);
                 return false;
             }
+            bool capture = RecordsHost?.Invoke(url.Host) == true;
+            if (capture && (TransportWire.Values(headers, "Transfer-Encoding").Length != 0 ||
+                TransportWire.Values(headers, "Content-Length").Any(value => value != "0")))
+            {
+                readDeadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                await Admit(readDeadline.Token);
+            }
             if (TransportWire.Values(headers, "Expect").Any(v => v.Equals("100-continue", StringComparison.OrdinalIgnoreCase)))
                 await wire.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), token);
             readDeadline.CancelAfter(TimeSpan.FromMinutes(5));
             var body = await wire.ReadBody(headers, readDeadline.Token);
             var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = application };
+            if (capture) request.AdmitCapture = Admit;
             bool keepAlive = words[2] == "HTTP/1.1" && !headers.Any(header =>
                 (header.Name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
                  (tlsPeer == null && header.Name.Equals("Proxy-Connection", StringComparison.OrdinalIgnoreCase))) &&
@@ -278,6 +296,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             await SendResponse(wire, error, "GET", token);
             return false;
         }
+        finally { producer?.Dispose(); }
     }
 
     private static Task Established(Stream stream, CancellationToken token) =>
@@ -400,6 +419,9 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         using var content = await response.Content.ReadAsStreamAsync(token);
         var packet = new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
             StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized) };
+        if (request.AdmitCapture != null && ResponseHasBody(request.Method, packet.Status) &&
+            response.Content.Headers.ContentLength != 0)
+            await request.AdmitCapture(token).ConfigureAwait(false);
         if (request.StreamAllowed && request.DeliverStream != null)
         {
             await request.DeliverStream(packet, content, response.Content.Headers.ContentLength, token).ConfigureAwait(false);

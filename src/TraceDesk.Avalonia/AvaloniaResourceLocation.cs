@@ -20,7 +20,7 @@ internal static class AvaloniaResourceLocation
             if (!File.Exists(path)) return profile;
             var location = JsonSerializer.Deserialize<Location>(File.ReadAllText(path)) ?? throw new IOException("Пустой файл расположения ресурсов.");
             if (Directory.Exists(location.Active)) active = location.Active;
-            else if (location.Pending == null) throw new DirectoryNotFoundException(location.Active);
+            else if (location.Pending == null || !apply) throw new DirectoryNotFoundException(location.Active);
             if (!apply || location.Pending is not { } target) return active;
             if (!Directory.Exists(target) || !Directory.EnumerateFileSystemEntries(target).Any())
                 CopyResources(active, target);

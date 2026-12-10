@@ -14,6 +14,8 @@ internal static class DiskJournalChecks
                     new Packet { Status=200, Body=body ?? [] }, now, 12, history);
             static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
             await CheckOwnershipAndHar(directory.FullName);
+            await CheckExportSnapshot(directory.FullName);
+            await JournalProducerChecks.Run(directory.FullName);
             await CheckReproductionSteps(directory.FullName);
             await CheckSelectiveCleanup(directory.FullName);
             CheckMixedBatch(directory.FullName);
@@ -34,7 +36,7 @@ internal static class DiskJournalChecks
                     rows[0].Response.Body.SequenceEqual(new byte[]{0,255,1}) && rows[0].Request.Headers.Count==2 &&
                     rows[^1].Request.Url.EndsWith("99999"),"восстановление индекса и выборочное чтение содержимого");
                 Console.WriteLine($"PASS journal: 100,001 inserts, quota, reopen and details in {timer.Elapsed.TotalSeconds:F1}s");
-                CaptureTools.WriteHar(Stream.Null,rows);
+                restored.WriteHar(Stream.Null);
                 Console.WriteLine("PASS journal: HAR export of 100,000 restored entries");
                 restored.ConfigureJournal(new(8,1));
                 Check(new FileInfo(restored.JournalPath).Length<=1_000_000 && restored.Snapshot().Length==8,"сжатие файла при уменьшении лимита");
@@ -89,6 +91,45 @@ internal static class DiskJournalChecks
             Console.WriteLine("PASS journal: byte quota, pin, settings, WebSocket, removal and clear across restarts");
         }
         finally { directory.Delete(true); }
+    }
+
+    private sealed class EvictDuringExport(Action evict) : MemoryStream
+    {
+        private bool evicted;
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Once();
+            base.Write(buffer, offset, count);
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Once();
+            base.Write(buffer);
+        }
+        private void Once()
+        {
+            if (evicted) return;
+            evicted = true;
+            evict();
+        }
+    }
+
+    private static async Task CheckExportSnapshot(string root)
+    {
+        await using var session = new TraceSession(Path.Combine(root, "export-snapshot"));
+        JournalImport.Entry Entry(string path) => new(new Packet { Method = "GET", Url = "https://example.test/" + path },
+            new Packet { Status = 200, Body = new byte[64000] }, DateTimeOffset.UtcNow, 2);
+        session.ConfigureJournal(new(3, 10));
+        session.Import([Entry("one"), Entry("two"), Entry("three")]);
+        var ids = session.Snapshot().Select(row => row.Id).Reverse().ToArray();
+        using var output = new EvictDuringExport(() => session.Import([Entry("four"), Entry("five"), Entry("six")]));
+        session.WriteHar(output, ids);
+        output.Position = 0;
+        var saved = JournalImport.ReadHar(output);
+        if (session.Snapshot().Any(row => ids.Contains(row.Id)) ||
+            !saved.Select(row => new Uri(row.Request.Url).AbsolutePath).SequenceEqual(["/three", "/two", "/one"]) ||
+            saved.Any(row => row.Response.Body.Length != 64000))
+            throw new Exception("HAR snapshot lost order, bodies or entries during eviction");
     }
 
     private static async Task CheckSelectiveCleanup(string root)

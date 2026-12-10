@@ -15,7 +15,7 @@ public sealed partial class PacketInspector
         if (previewExchange is not { } entry) return;
         if (entry.Timings is not { } timings)
         {
-            Label($"Общая длительность · {entry.DurationMs} мс");
+            Label($"Общая длительность · {JournalFormat.ExactDuration(entry.DurationMs)}");
             Label(entry.IsTunnel ? "Для TLS-туннеля доступна только длительность соединения."
                 : "Для этой записи этапы не сохранены.");
             return;

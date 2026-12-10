@@ -18,9 +18,9 @@ internal static class ProfileLocation
         string stage = Path.Combine(localData, ".tracedesk-profile-" + Guid.NewGuid().ToString("N"));
         try
         {
-            string active = AvaloniaResourceLocation.Resolve(legacy, apply: false, out _);
-            using var lease = new FileStream(Path.Combine(active, "journal.sqlite.writer.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            string active = ProfileStorage.ExistingDirectory(legacy);
+            using var lease = ProfileStorage.OpenLease(active);
+            using var rootLease = SamePath(active, legacy) ? null : ProfileStorage.OpenLease(legacy);
             if (Directory.Exists(destination)) return destination;
             CopyProfile(legacy, stage, isRoot: true);
             AvaloniaResourceLocation.RebaseProfile(stage, legacy, destination);
@@ -57,7 +57,7 @@ internal static class ProfileLocation
             if (attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException($"Папка профиля содержит ссылку «{name}».");
             string target = Path.Combine(destination, name);
-            if (attributes.HasFlag(FileAttributes.Directory)) CopyProfile(entry, target);
+            if (attributes.HasFlag(FileAttributes.Directory)) CopyProfile(entry, target, isRoot && name == "profile-storage-v1");
             else if (!isRoot || name is not ("journal.sqlite-shm" or "journal.sqlite.writer.lock" or "mcp.lock" or "system-proxy-recovery.json.lock"))
                 File.Copy(entry, target);
         }

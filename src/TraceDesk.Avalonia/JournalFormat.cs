@@ -35,6 +35,7 @@ public sealed class JournalFormat : IValueConverter
         ("TimeSeconds", DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
         ("TimeFraction", DateTimeOffset time) => time.ToLocalTime().ToString(".fff", CultureInfo.InvariantCulture),
         ("Duration", long duration) => FormatDuration(duration),
+        ("ExactDuration", long duration) => ExactDuration(duration),
         ("Size", long bytes) => FormatBytes(bytes),
         ("Tls", bool encrypted) => encrypted ? "TLS" : "—",
         ("Tools", string tools) => tools.Split(" · ", StringSplitOptions.RemoveEmptyEntries).Select(tool => tool switch
@@ -80,6 +81,8 @@ public sealed class JournalFormat : IValueConverter
         < 1_000_000 => (bytes / 1000m).ToString("0.##", Russian) + " кБ",
         _ => (bytes / 1_000_000m).ToString("0.##", Russian) + " МБ"
     };
+
+    internal static string ExactDuration(long duration) => duration < 0 ? "Нет данных" : $"{duration} мс";
 
     internal static string FormatDuration(long duration)
     {

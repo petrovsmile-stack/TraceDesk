@@ -113,29 +113,50 @@ internal sealed class DiskJournal : IDisposable
     {
         lock (db)
         {
-            var rows = new List<Exchange>();
-            using var q = db.Query("SELECT meta,pinned,annotation,total FROM entries ORDER BY ordinal");
-            while (q.Next())
-            {
-                var a = q.Bytes(2);
-                var meta = JsonSerializer.Deserialize<Metadata>(q.Bytes(0))!;
-                // A captured connection cannot outlive the session that owned this journal.
-                // Older captures used the WebSocket note before this flag was stored.
-                var state = meta.CapturedSocket || meta.Note == "WebSocket" ? SocketConnectionState.Closed : SocketConnectionState.Unknown;
-                var row = MakeRow(meta, q.Number(3), null, state);
-                row.Pinned = q.Number(1) != 0;
-                if (a.Length > 0)
-                {
-                    var annotations = JsonSerializer.Deserialize<Annotations>(a)!;
-                    row.Comment = annotations.Comment; row.Color = annotations.Color;
-                }
-                rows.Add(row);
-            }
-            return rows;
+            return ReadRows(db, null).ToList();
         }
     }
 
-    private Exchange MakeRow(Metadata m, long messages, Payload? initial, SocketConnectionState socketState)
+    internal void WriteHar(Stream output, IReadOnlyList<long>? selected)
+    {
+        using var snapshot = new JournalDatabase(Path, readOnly: true);
+        snapshot.Execute("BEGIN");
+        CaptureTools.WriteHar(output, ReadRows(snapshot, selected));
+    }
+
+    private static IEnumerable<Exchange> ReadRows(JournalDatabase connection, IReadOnlyList<long>? selected)
+    {
+        const string fields = "SELECT meta,pinned,annotation,total FROM entries";
+        if (selected == null)
+        {
+            using var all = connection.Query(fields + " ORDER BY ordinal");
+            while (all.Next()) yield return ReadRow(all);
+        }
+        else foreach (long id in selected)
+        {
+            using var one = connection.Query(fields + " WHERE id=?", id);
+            if (!one.Next()) throw new JournalEntryExpiredException();
+            yield return ReadRow(one);
+        }
+
+        Exchange ReadRow(JournalDatabase.Statement q)
+        {
+            var meta = JsonSerializer.Deserialize<Metadata>(q.Bytes(0))!;
+            var state = meta.CapturedSocket || meta.Note == "WebSocket" ? SocketConnectionState.Closed : SocketConnectionState.Unknown;
+            var row = MakeRow(connection, meta, q.Number(3), null, state);
+            row.Pinned = q.Number(1) != 0;
+            var bytes = q.Bytes(2);
+            if (bytes.Length != 0)
+            {
+                var annotation = JsonSerializer.Deserialize<Annotations>(bytes)!;
+                row.Comment = annotation.Comment;
+                row.Color = annotation.Color;
+            }
+            return row;
+        }
+    }
+
+    private static Exchange MakeRow(JournalDatabase db, Metadata m, long messages, Payload? initial, SocketConnectionState socketState)
     {
         // An inspector can reuse a decoded payload; the index never keeps all loaded bodies alive.
         var cache = new WeakReference<Payload>(initial!);
@@ -208,7 +229,7 @@ internal sealed class DiskJournal : IDisposable
             Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, CapturedBodyLength=m.RequestLength, LoadHeaders=()=>Headers(false), LoadBody=()=>Body(false) },
             Response=new Packet { ResponseHeadersSent=m.ResponseHeadersSent, TransferError=m.TransferError, StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
             ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, StoredResourceType=m.ResourceType, LoadIncoming=Incoming, LoadDetails=Load,
-            Socket=m.WebSocket ? new SocketHistory(messages, previous=>ReadSocket(m.Id, previous), socketState) : null
+            Socket=m.WebSocket ? new SocketHistory(messages, previous=>ReadSocket(db, m.Id, previous), socketState) : null
         };
     }
 
@@ -250,8 +271,9 @@ internal sealed class DiskJournal : IDisposable
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
             raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);
         var snapshot = row.Socket?.ReadSince(-1);
-        db.Execute("INSERT INTO entries(id,meta,total,socket_bytes) VALUES (?,?,?,?)", row.Id,
-            JsonSerializer.SerializeToUtf8Bytes(meta), snapshot?.Total ?? 0, row.Socket?.Bytes ?? 0);
+        byte[] annotation = row.Comment.Length > 0 ? JsonSerializer.SerializeToUtf8Bytes(new Annotations(row.Comment, row.Color)) : [];
+        db.Execute("INSERT INTO entries(id,meta,total,socket_bytes,annotation) VALUES (?,?,?,?,?)", row.Id,
+            JsonSerializer.SerializeToUtf8Bytes(meta), snapshot?.Total ?? 0, row.Socket?.Bytes ?? 0, annotation);
         db.Execute("INSERT INTO payloads VALUES (?,?)", row.Id, JsonSerializer.SerializeToUtf8Bytes(payload with
         {
             Request = payload.Request with { Body = [] }, Response = payload.Response with { Body = [] },
@@ -270,7 +292,9 @@ internal sealed class DiskJournal : IDisposable
             foreach (var message in history.Messages) WriteEvent(row.Id, ++n, message);
         }
         db.Execute("UPDATE settings SET last_id=max(last_id,?),rows=rows+1 WHERE key=1",row.Id);
-        return MakeRow(meta, snapshot?.Total ?? 0, payload, socketState);
+        var stored = MakeRow(db, meta, snapshot?.Total ?? 0, payload, socketState);
+        stored.Comment = row.Comment;
+        return stored;
     }
 
     private void WriteEvent(long id, long n, SocketMessage msg) =>
@@ -278,7 +302,7 @@ internal sealed class DiskJournal : IDisposable
             JsonSerializer.SerializeToUtf8Bytes(new EventData(msg.Time,msg.Direction,msg.Kind,msg.Size,[],msg.Detail)), msg.Preview);
     private sealed record EventData(DateTimeOffset Time, string Direction, string Kind, ulong Size, byte[] Preview, string Detail);
 
-    private (long Total, long Dropped, SocketMessage[] Messages) ReadSocket(long id, long previous)
+    private static (long Total, long Dropped, SocketMessage[] Messages) ReadSocket(JournalDatabase db, long id, long previous)
     {
         lock (db)
         {

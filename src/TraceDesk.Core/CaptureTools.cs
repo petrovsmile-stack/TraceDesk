@@ -37,6 +37,8 @@ public static class CaptureTools
             "url = " + ConfigValue(request.Url) };
         foreach (var h in request.Headers)
             config.Add("header = " + ConfigValue(h.Name + (h.Value.Length == 0 ? ";" : ": " + h.Value)));
+        if (request.Body.Length != 0 && !request.Headers.Any(h => Eq(h.Name, "Content-Type")))
+            config.Add("header = " + ConfigValue("Content-Type:"));
         string script = "$tdConfig = [IO.Path]::GetTempFileName()\r\n$tdBody = [IO.Path]::GetTempFileName()\r\ntry {\r\n";
         string psQuoted = "'" + string.Join("\n",config).Replace("'","''") + "'";
         script += "  [IO.File]::WriteAllText($tdConfig, " + psQuoted + ", [Text.UTF8Encoding]::new($false))\r\n";
@@ -108,8 +110,10 @@ public static class CaptureTools
         var text = mime.StartsWith("text/",StringComparison.OrdinalIgnoreCase) || mime.Contains("json",StringComparison.OrdinalIgnoreCase)
             || mime.Contains("xml",StringComparison.OrdinalIgnoreCase) || mime.Contains("javascript",StringComparison.OrdinalIgnoreCase);
         text &= System.Text.Unicode.Utf8.IsValid(res.Body);
+        var socket = row.Socket?.ReadDelta(-1);
         var result = new {
             startedDateTime = row.Started, time = row.DurationMs,
+            comment = row.Comment.Length > 0 ? row.Comment : null,
             request = new { method = req.Method, url = req.Url, httpVersion = req.HttpVersion, headers = Headers(req),
                 cookies = Cookies(req,false), queryString = query, headersSize = -1, bodySize = row.RequestBytes,
                 postData = requestBody.Length == 0 ? null : new { mimeType = ContentType(req),
@@ -119,8 +123,10 @@ public static class CaptureTools
                     text = text ? res.Text : Convert.ToBase64String(res.Body), encoding = text ? null : "base64" },
                 redirectURL = res.Headers.FirstOrDefault(h => Eq(h.Name,"Location"))?.Value ?? "", headersSize = -1, bodySize = row.ResponseBytes },
             cache = new {}, timings = new { send = 0, wait = row.DurationMs, receive = 0 },
+            _webSocketMessages = socket?.Messages.Select(HarWebSocket.WriteMessage),
             _traceDesk = new { row.Id, row.ParentId, row.IsTunnel, row.RequestTruncated, row.ResponseTruncated,
-                res.ResponseHeadersSent, res.TransferError, row.Note, row.Comment, row.ResourceType }
+                res.ResponseHeadersSent, res.TransferError, row.Note, row.Comment, row.ResourceType,
+                SocketDropped = socket?.Dropped > 0 ? socket.Value.Dropped : (long?)null }
         };
         GC.KeepAlive(lease);
         return result;

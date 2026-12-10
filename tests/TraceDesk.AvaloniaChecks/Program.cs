@@ -181,19 +181,38 @@ try
         .Any(t => t.Text?.Contains("использовано открытое") == true), "warm connection is identified");
     responseInspector.Show(null);
     Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.Count == 0, "selection clears timings");
-    foreach (var mode in new[] { TimingMode.Diagnostic, TimingMode.Off, TimingMode.Basic })
+    var generalMenu = owner.FindControl<Menu>("CaptionMenu")!.Items.OfType<MenuItem>()
+        .Single(item => Equals(item.Header, "_Настройки")).Items.OfType<MenuItem>()
+        .Single(item => Equals(item.Header, "Общие…"));
+    var settingsSession = Field<TraceSession>(owner, "session");
+    // Holding a second writer exposes accidental synchronous journal maintenance on Save.
+    using (var competingWriter = new JournalDatabase(settingsSession.JournalPath))
     {
-        Call(owner, "EditGeneralSettings", null, new RoutedEventArgs());
+        competingWriter.Execute("BEGIN IMMEDIATE");
+        foreach (var mode in new[] { TimingMode.Diagnostic, TimingMode.Off, TimingMode.Basic })
+        {
+            generalMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var settingsDialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
+            var choices = settingsDialog.GetVisualDescendants().OfType<ComboBox>();
+            var network = choices.Single(box => box.Name == "NetworkProxyAddress");
+            Check(Equals(network.SelectedItem, "Только этот компьютер"), "existing preferences keep capture on loopback");
+            choices.Single(box => box.Name == "CaptureTimingMode").SelectedIndex = (int)mode;
+            settingsDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Wait(() => settingsSession.Timings == mode);
+            using var preferences = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "window.json")));
+            Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
+        }
+        generalMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var dialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
-        var choices = dialog.GetVisualDescendants().OfType<ComboBox>();
-        var network = choices.Single(box => box.Name == "NetworkProxyAddress");
-        Check(Equals(network.SelectedItem, "Только этот компьютер"), "existing preferences keep capture on loopback");
-        choices.Single(box => box.Name == "CaptureTimingMode").SelectedIndex = (int)mode;
+        var limits = settingsSession.JournalLimits;
+        dialog.GetVisualDescendants().OfType<NumericUpDown>().Single(input => input.Value == limits.Requests).Value = limits.Requests + 1;
         dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Wait(() => Field<TraceSession>(owner, "session").Timings == mode);
-        using var preferences = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "window.json")));
-        Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
+        Check(dialog.IsVisible && !dialog.IsEnabled, "UI returns while the new journal limit is waiting for SQLite");
+        competingWriter.Execute("ROLLBACK");
+        Wait(() => !dialog.IsVisible);
+        Check(settingsSession.JournalLimits.Requests == limits.Requests + 1, "new limit is applied after the lock is released");
     }
     CheckAppearanceMenu(owner);
     CheckThemeMenu(owner);
@@ -445,7 +464,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     {
         const string title = "Фильтры журнала";
         Wait(() => !scrim.IsVisible);
-        Call(owner, "EditAdvancedFilters", null, new RoutedEventArgs());
+        owner.FindControl<Button>("FilterButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var dialog = owner.OwnedWindows.Single(w => w.Title == title && w.IsVisible);
         Wait(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(b => AutomationProperties.GetName(b) == "Значение условия"));
         return dialog;
@@ -475,6 +494,14 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check((windowCaption?.IsEffectivelyVisible == true) == dialog.IsExtendedIntoWindowDecorations &&
         dialog.GetVisualDescendants().OfType<TextBlock>().Count(label => label.IsEffectivelyVisible && label.Text == dialog.Title) ==
             (dialog.IsExtendedIntoWindowDecorations ? 1 : 0), "the filter dialog shows one title in the available window decoration");
+    var lastRemove = dialog.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Удалить условие");
+    lastRemove.Focus(NavigationMethod.Tab);
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+    Wait(() => dialog.FocusManager?.GetFocusedElement() is Button b && Equals(AutomationProperties.GetName(b), "Добавить условие"));
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+    Wait(() => Values(dialog).Length == 1 && Values(dialog)[0].IsFocused);
     Values(dialog)[0].Text = "/discard";
     if (windowCaption != null)
     {
@@ -574,6 +601,14 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(!HasText(dialog, "Предпросмотр результата") &&
         !dialog.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Пересчитать")),
         "the filter editor has no separate preview section");
+    session.Import([new(new Packet { Method = "POST", Url = "wss://filter-preview.test/alpha" },
+        new Packet { Status = 404 }, DateTimeOffset.Now, 5)], "live-preview.har");
+    var live = session.Snapshot().Single(row => row.ImportedFileName == "live-preview.har");
+    Call(owner, "RefreshJournal");
+    Wait(() => prospectiveCount.Text == $"Будет показано 3 из {journalCount + 1:N0}");
+    session.Remove(live.Id);
+    Call(owner, "RefreshJournal");
+    Wait(() => prospectiveCount.Text == $"Будет показано 2 из {journalCount:N0}");
     Chip(dialog, "HTTPS").IsChecked = true;
     Wait(() => HasText(dialog, "Будет показано 4 из"));
     Chip(dialog, "WS").IsChecked = false;
@@ -1259,7 +1294,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
         DateTimeOffset.Now, milliseconds);
     session.Import([Duration("/zero", 0), Duration("/below", 999), Duration("/lower", 1000),
         Duration("/upper", 2150), Duration("/above", 2151)]);
-    session.Import([Duration("/no-time", 0), Duration("/unknown", -1), Duration("/imported", 1500)], "duration.har");
+    session.Import([Duration("/imported-zero", 0), Duration("/unknown", -1), Duration("/imported", 1500)], "duration.har");
     Call(owner, "RefreshJournal");
     search.Text = "duration-filter.test";
     Wait(() => RowCount() == 8);
@@ -1273,13 +1308,28 @@ static void CheckJournalFilterEditor(MainWindow owner)
         lower.Watermark?.Contains("мс") == true, "duration offers five comparison symbols and a milliseconds hint");
     lower.Text = "-1";
     var applyDuration = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
-    Wait(() => !applyDuration.IsEnabled && HasText(dialog, "Введите целое число миллисекунд"));
+    var enabledDuration = dialog.GetVisualDescendants().OfType<CheckBox>().Single(b => AutomationProperties.GetName(b) == "Учитывать условие");
+    Wait(() => !applyDuration.IsEnabled && lower.Classes.Contains("invalid") && AutomationProperties.GetHelpText(lower) != null);
+    enabledDuration.IsChecked = false;
+    Wait(() => applyDuration.IsEnabled && !lower.Classes.Contains("invalid"));
+    Press(dialog, "Применить к журналу");
+    Wait(() => !scrim.IsVisible && RowCount() == 8);
+    FilterAction("Возобновить «> -1»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => scrim.IsVisible);
+    dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала" && w.IsVisible);
+    lower = Values(dialog).Single();
+    comparison = DurationFields("Сравнение")[0];
+    applyDuration = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    Wait(() => !applyDuration.IsEnabled && lower.Classes.Contains("invalid"));
     dialog.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
     dialog.KeyRelease(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
     Check(dialog.IsVisible && RowCount() == 8, "invalid durations cannot be applied with the keyboard");
 
+    lower.Text = "500 мс";
+    comparison.SelectedItem = "<";
+    Wait(() => applyDuration.IsEnabled && HasText(dialog, "Будет показано 2 из"));
     lower.Text = "1000";
-    foreach (var (operation, expected) in new[] { (">", 3), ("≤", 3), ("<", 2), ("=", 1), ("≥", 4) })
+    foreach (var (operation, expected) in new[] { (">", 3), ("≤", 4), ("<", 3), ("=", 1), ("≥", 4) })
     {
         comparison.SelectedItem = operation;
         Wait(() => HasText(dialog, $"Будет показано {expected} из"));
@@ -1303,7 +1353,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.DurationMs).Order().SequenceEqual([1000L, 1500L, 2150L]),
         "a saved duration range includes both boundaries and positive HAR durations");
     FilterAction("Приостановить условие «≥ 1000 мс»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    Wait(() => RowCount() == 5);
+    Wait(() => RowCount() == 6);
     FilterAction("Возобновить «≥ 1000 мс»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => RowCount() == 3);
 

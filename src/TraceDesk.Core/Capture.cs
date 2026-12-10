@@ -15,6 +15,7 @@ public sealed class Packet
     internal IncomingHttpRequest? Incoming { get; set; }
     internal Func<Packet, Stream, long?, CancellationToken, Task>? DeliverStream { get; set; }
     internal bool StreamAllowed { get; set; }
+    internal Func<CancellationToken, ValueTask>? AdmitCapture { get; set; }
     internal bool StreamedWithoutLength { get; set; }
     public bool? ResponseHeadersSent { get; internal set; }
     public string? TransferError { get; internal set; }

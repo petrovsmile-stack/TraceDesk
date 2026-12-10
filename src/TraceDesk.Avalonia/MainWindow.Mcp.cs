@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                await Task.Run(() => JournalMcp.ServeAvalonia(directory, Dispatch, token), token);
+                await Task.Run(() => JournalMcp.ServeAvalonia(profileDirectory, Dispatch, token), token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SocketException or ArgumentException)

@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using TraceDesk.Core;
+using static TraceDesk.Avalonia.JournalFilters;
 
 namespace TraceDesk.Avalonia;
 
@@ -20,6 +21,8 @@ public sealed partial class MainWindow : Window
         bool AutoScroll = true, TimingMode Timings = TimingMode.Basic, string? NetworkAddress = null);
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
     private readonly string directory;
+    private readonly string profileDirectory;
+    private readonly string certificateAccount;
     private readonly TraceSession session;
     private readonly SystemProxyConnection? systemProxy;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -42,23 +45,27 @@ public sealed partial class MainWindow : Window
     private GridLength sidebarWidth;
     private object? selectedDetails;
     private Task? captureTransition;
+    private Task<bool>? pendingDialogSave;
     private bool ready;
     private bool closing;
     private bool disposed;
     private readonly bool productionProfile;
 
-    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.SystemProxyDirectory))
+    public MainWindow() : this(App.DataDirectory, SystemProxyConnection.Create(App.SystemProxyDirectory), App.ProfileDirectory, App.Storage)
     {
         productionProfile = true;
-        if (App.ResourceWarning is { } warning) Feedback.Text = warning;
+        if (App.ResourceWarning is { Length: > 0 } warning) Feedback.Text = warning;
     }
 
-    internal MainWindow(string dataDirectory, SystemProxyConnection? systemProxy)
+    internal MainWindow(string dataDirectory, SystemProxyConnection? systemProxy, string? profile = null, ProfileStorage? storage = null)
     {
         InitializeComponent();
         sidebarWidth = JournalWorkspace.ColumnDefinitions[0].Width;
         if (OperatingSystem.IsMacOS()) SearchShortcutHint.Text = "⌘ K";
         directory = dataDirectory;
+        profileDirectory = profile ?? directory;
+        string storageDirectory = storage?.DirectoryPath ?? profileDirectory;
+        certificateAccount = storage?.CertificateAccount ?? storageDirectory;
         this.systemProxy = systemProxy;
         if (OperatingSystem.IsWindows())
         {
@@ -76,8 +83,8 @@ public sealed partial class MainWindow : Window
                     UpdateCaptionMaximizeButton();
             };
         }
-        bool newJournal = !File.Exists(Path.Combine(directory, "journal.sqlite"));
-        session = new TraceSession(directory, backgroundIndex: !newJournal);
+        bool newJournal = !File.Exists(Path.Combine(storageDirectory, "journal.sqlite"));
+        session = new TraceSession(directory, systemDirectory: storageDirectory, backgroundIndex: !newJournal);
         if (newJournal)
             Run(() =>
             {
@@ -218,6 +225,7 @@ public sealed partial class MainWindow : Window
         if (closing) return;
         closing = true;
         await Task.Yield();
+        if (pendingDialogSave is { } saving) await saving;
         if (pendingProfileImport is { } importing)
         {
             try { await importing; }
@@ -409,6 +417,7 @@ public sealed partial class MainWindow : Window
             ScheduleJournalColorWork();
             if (sourcesChanged) RefreshSources(incremental: !changes.Reset);
             RefreshChangedPaths();
+            PreviewJournalChanged?.Invoke(changes.Reset, changes.Added, changes.Removed);
             if (changes.Reset)
             {
                 ApplyFilters(scrollToLatest: changes.Added.Length != 0);
@@ -500,40 +509,8 @@ public sealed partial class MainWindow : Window
     {
         if (draft == null && viewedReproductionStep is { } step) return step.Contains;
 
-        var hostNames = new HashSet<string>(hosts, hosts.Comparer);
-        var paths = selectedPaths.ToArray();
-        var apps = new HashSet<JournalSource>(applications, applications.Comparer);
-        var filter = draft ?? CurrentFilter();
-        var groups = filter.Groups.Where(group => group.Conditions.Any(condition => condition.Active)).ToArray();
-        bool anyGroup = filter.MatchAnyGroup;
-        int method = filter.ActiveMethod;
-        var statuses = filter.ReadActiveStatuses();
-        var protocols = filter.ReadActiveProtocols();
-        var resourceTypes = filter.ReadActiveResourceTypes();
-        string search = UrlSearch.Text?.Trim() ?? "";
-        int searchStatus = search.Length == 3 && int.TryParse(search, out int code) && code is >= 100 and <= 599 ? code : 0;
-        int searchStatusClass = Array.FindIndex(FilterStatuses, 1, status => status.Equals(search, StringComparison.OrdinalIgnoreCase));
-        return item =>
-        {
-            try
-            {
-                return (hostNames.Count == 0 && paths.Length == 0 || hostNames.Contains(item.Host) ||
-                    paths.Any(path => path.Host.Equals(item.Host, StringComparison.OrdinalIgnoreCase) &&
-                        (item.Path == path.Path || item.Path.StartsWith(path.Path + "/", StringComparison.Ordinal)))) &&
-                    (apps.Count == 0 || apps.Contains(item.Source)) &&
-                    (method == 0 || FilterMethods[method] == item.Request.Method ||
-                        FilterMethods[method] == "WSS" && item.Socket != null) &&
-                    (protocols.Length == 0 || protocols.Contains(ProtocolOf(item))) &&
-                    (statuses.Length == 0 || statuses.Contains(item.StatusClass)) &&
-                    (search.Length == 0 || item.UrlContains(search) ||
-                        item.Request.Method.Equals(search, StringComparison.OrdinalIgnoreCase) ||
-                        searchStatus != 0 && item.Response.Status == searchStatus ||
-                        searchStatusClass > 0 && item.StatusClass == searchStatusClass) &&
-                    (resourceTypes.Length == 0 || resourceTypes.Contains(item.ResourceType)) &&
-                    (groups.Length == 0 || (anyGroup ? groups.Any(group => group.Matches(item)) : groups.All(group => group.Matches(item))));
-            }
-            catch (JournalEntryExpiredException) when (!throwOnExpired) { return false; }
-        };
+        return CreatePredicate(draft ?? CurrentFilter(), new(hosts, hosts.Comparer), selectedPaths.ToArray(),
+            new(applications, applications.Comparer), UrlSearch.Text?.Trim() ?? "", throwOnExpired);
     }
 
     private async void ApplyFilters(bool scrollToLatest = false)
@@ -927,7 +904,7 @@ public sealed partial class MainWindow : Window
                 await Task.Run(() =>
                 {
                     using var archive = File.Create(temp);
-                    CaptureTools.WriteHar(archive, selected ?? session.Snapshot());
+                    session.WriteHar(archive, selected?.Select(row => row.Id).ToArray());
                 });
                 File.Move(temp, path, true);
             }
@@ -937,7 +914,7 @@ public sealed partial class MainWindow : Window
     }
 
     private Task<bool> Dialog(string title, Control content, string? action = null, Window? owner = null,
-        Func<bool>? validate = null, Func<object?>? draft = null, Action<Action>? watch = null)
+        Func<bool>? validate = null, Func<object?>? draft = null, Action<Action>? watch = null, Func<Task<bool>>? saveAsync = null)
     {
         var close = new Button { Content = action == null ? "Закрыть" : "Отмена", Classes = { "tool" }, IsCancel = true };
         var buttons = new StackPanel
@@ -968,7 +945,27 @@ public sealed partial class MainWindow : Window
                 watch?.Invoke(Refresh);
                 Refresh();
             }
-            confirm.Click += (_, _) => { if (confirm.IsEnabled && validate?.Invoke() != false) dialog.Close(true); };
+            if (saveAsync != null)
+                dialog.Closing += (_, e) => { if (!dialog.IsEnabled) e.Cancel = true; };
+            confirm.Click += async (_, _) =>
+            {
+                if (!dialog.IsEnabled || !confirm.IsEnabled || validate?.Invoke() == false) return;
+                if (saveAsync != null)
+                {
+                    dialog.IsEnabled = false;
+                    try
+                    {
+                        pendingDialogSave = saveAsync();
+                        if (!await pendingDialogSave) return;
+                    }
+                    finally
+                    {
+                        pendingDialogSave = null;
+                        dialog.IsEnabled = true;
+                    }
+                }
+                dialog.Close(true);
+            };
             buttons.Children.Add(confirm);
         }
         return WindowChrome.ShowDialog<bool>(dialog, owner ?? this);

@@ -17,10 +17,10 @@ internal static class UpdatePackageChecks
             var bundle = new UpdateBundle("win-x64", "TraceDesk-win-x64", "TraceDesk.exe", "TraceDesk.Updater.exe", "coreclr.dll");
             var target = Path.Combine(temp.FullName, "app");
             Directory.CreateDirectory(target);
-            foreach (var file in new[] { bundle.Executable, bundle.Updater, bundle.Runtime, bundle.AppAssembly })
+            string[] installed = [bundle.Executable, bundle.Updater, bundle.Runtime, bundle.AppAssembly, "TraceDesk.Core.dll"];
+            foreach (var file in installed)
                 File.WriteAllText(Path.Combine(target, file), "old");
-            File.WriteAllLines(Path.Combine(target, UpdateBundle.Manifest),
-                [bundle.Executable, bundle.Updater, bundle.Runtime, bundle.AppAssembly]);
+            File.WriteAllLines(Path.Combine(target, UpdateBundle.Manifest), installed);
 
             string zip = Path.Combine(temp.FullName, "fixture.zip");
             using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
@@ -42,6 +42,19 @@ internal static class UpdatePackageChecks
             if (Directory.EnumerateDirectories(temp.FullName).Count() != 1)
                 throw new InvalidOperationException("A corrupt download must be removed.");
 
+            foreach (string missing in new[] { bundle.AppAssembly, "TraceDesk.Core.dll" })
+            {
+                string incomplete = Path.Combine(temp.FullName, missing + ".zip");
+                File.Copy(zip, incomplete);
+                using (var archive = ZipFile.Open(incomplete, ZipArchiveMode.Update))
+                    archive.GetEntry(bundle.ArchiveRoot + "/" + missing)!.Delete();
+                await ExpectInvalidAsync(() => Task.Run(() => UpdateDownload.Unpack(incomplete,
+                    Path.Combine(temp.FullName, "stage-" + missing), bundle, bundle.Executable, default)));
+            }
+
+            // An update can repair a missing dependency in the installed copy.
+            File.Delete(Path.Combine(target, "TraceDesk.Core.dll"));
+
             var prepared = await download.PrepareAsync("99.0.0", package, bundle, target, bundle.Executable, progress, default);
             string executable = Path.Combine(target, bundle.Executable);
             if (File.ReadAllText(executable) != "old" || File.ReadAllText(Path.Combine(prepared.Stage, "new", bundle.Executable)) != "new")
@@ -55,7 +68,8 @@ internal static class UpdatePackageChecks
             prepared = await download.PrepareAsync("99.0.0", package, bundle, target, bundle.Executable, progress, default);
             await Updater.ReplaceAsync(target, prepared.Stage, () => File.ReadAllText(executable) == "new"
                 ? Task.CompletedTask : throw new InvalidOperationException("The new binary must be in the original installation before launch."));
-            if (File.ReadAllText(executable) != "new" || Directory.Exists(Path.Combine(prepared.Stage, "previous")))
+            if (File.ReadAllText(executable) != "new" || !File.Exists(Path.Combine(target, "TraceDesk.Core.dll"))
+                || Directory.Exists(Path.Combine(prepared.Stage, "previous")))
                 throw new InvalidOperationException("A confirmed launch must complete the replacement.");
             prepared.Discard();
 

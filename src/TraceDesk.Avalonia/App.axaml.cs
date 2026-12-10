@@ -18,6 +18,7 @@ public sealed partial class App : Application
     internal static string SystemProxyDirectory { get; private set; } = ProfileLocation.Default(LocalDataDirectory);
     internal static string ProfileDirectory { get; private set; } = SystemProxyDirectory;
     internal static string DataDirectory { get; private set; } = ProfileDirectory;
+    internal static ProfileStorage Storage { get; private set; } = new(ProfileDirectory, ProfileDirectory, null);
     internal static string? ResourceWarning { get; private set; }
 
     internal static readonly (string Key, string Label, bool Dark)[] Themes =
@@ -56,16 +57,22 @@ public sealed partial class App : Application
             string? requested = UpdateRestart.TakeProfile();
             ProfileDirectory = ProfileLocation.Resolve(LocalDataDirectory, requested, migrate: true, out var migrationWarning);
             SystemProxyDirectory = ProfileLocation.Resolve(LocalDataDirectory, requested: null, migrate: false, out _);
-            DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
-            ResourceWarning = warning ?? migrationWarning;
-            try { OpenJournal(desktop); }
-            catch (JournalInUseException ex)
+            try { OpenProfile(desktop, migrationWarning); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AppDiagnostics.Error("Профиль TraceDesk уже открыт", ex);
+                AppDiagnostics.Error("Не удалось открыть профиль TraceDesk", ex);
                 desktop.MainWindow = SelectOtherProfile(desktop, ex.Message);
             }
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private MainWindow OpenProfile(IClassicDesktopStyleApplicationLifetime desktop, string? migrationWarning)
+    {
+        Storage = ProfileStorage.Resolve(ProfileDirectory);
+        DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
+        ResourceWarning = string.Join(Environment.NewLine, new[] { warning, migrationWarning, Storage.Message }.Where(text => !string.IsNullOrEmpty(text)));
+        return OpenJournal(desktop);
     }
 
     private void ShowNativeAbout(object? sender, EventArgs e)
@@ -102,7 +109,7 @@ public sealed partial class App : Application
         var choose = new Button { Content = "Открыть другую папку профиля…" };
         var dialog = new Window
         {
-            Title = "Профиль занят · TraceDesk", Width = 470, SizeToContent = SizeToContent.Height,
+            Title = "Открытие профиля · TraceDesk", Width = 470, SizeToContent = SizeToContent.Height,
             Content = new StackPanel { Margin = new Thickness(16), Spacing = 12, Children = { status, choose } }
         };
         choose.Click += async (_, _) =>
@@ -112,9 +119,7 @@ public sealed partial class App : Application
             try
             {
                 ProfileDirectory = path;
-                DataDirectory = AvaloniaResourceLocation.Resolve(path, apply: true, out var warning);
-                ResourceWarning = warning;
-                OpenJournal(desktop).Show();
+                OpenProfile(desktop, null).Show();
                 dialog.Close();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

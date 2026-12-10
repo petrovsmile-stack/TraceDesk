@@ -44,6 +44,7 @@ public sealed class SocketHistory : INotifyPropertyChanged
     private int connectionState;
     private readonly Func<long,(long Total, long Dropped, SocketMessage[] Messages)>? loadMessages;
     public SocketHistory() : this(SocketConnectionState.Unknown) { }
+    internal SocketHistory(long dropped) : this() => total = dropped;
     internal SocketHistory(SocketConnectionState state) => connectionState = (int)state;
     internal SocketHistory(long total, Func<long,(long Total, long Dropped, SocketMessage[] Messages)> loadMessages,
         SocketConnectionState state) : this(state)

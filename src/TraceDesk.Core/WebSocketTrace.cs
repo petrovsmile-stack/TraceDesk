@@ -37,20 +37,24 @@ public sealed partial class ProxyTransport
         var record = SocketOpened?.Invoke(new Packet { Method = "GET", Url = url, Headers = headers, ClientApplication = application },
             new Packet { Status = 101, Url = url, Headers = fields }, elapsed.ElapsedMilliseconds);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
-        var outgoing = RelayWebSocketFrames(client, remote, "К серверу", record, stop.Token);
-        var incoming = RelayWebSocketFrames(remote, client, "От сервера", record, stop.Token);
+        var outgoing = RelayWebSocketFrames(client, remote, "К серверу", record, stop.Token, socketProducers);
+        var incoming = RelayWebSocketFrames(remote, client, "От сервера", record, stop.Token, socketProducers);
         await Task.WhenAny(outgoing, incoming);
         await stop.CancelAsync();
         try { await Task.WhenAll(outgoing, incoming); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         finally
         {
-            if (record != null) await record(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто"));
+            if (record != null)
+            {
+                using var producer = await socketProducers.EnterAsync(CancellationToken.None);
+                await record(new(DateTimeOffset.Now, "—", "disconnect", 0, [], "Соединение закрыто"));
+            }
         }
     }
 
     internal static async Task RelayWebSocketFrames(Stream from, Stream to, string direction,
-        Func<SocketMessage, ValueTask>? record, CancellationToken token)
+        Func<SocketMessage, ValueTask>? record, CancellationToken token, JournalProducerBudget? producers = null)
     {
         var buffer = new byte[16384];
         var header = new byte[14];
@@ -68,6 +72,7 @@ public sealed partial class ProxyTransport
             int maskOffset = 2 + extendedLength;
             int headerLength = maskOffset + (masked ? 4 : 0);
             await from.ReadExactlyAsync(header.AsMemory(2, headerLength - 2), token);
+            using var producer = record != null && producers != null ? await producers.EnterAsync(token) : default;
             ulong size = extendedLength switch
             {
                 2 => BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(2)),
