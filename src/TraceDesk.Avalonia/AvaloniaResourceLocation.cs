@@ -52,6 +52,17 @@ internal static class AvaloniaResourceLocation
     private static bool SamePath(string left, string right) => left.Equals(right,
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
+    internal static void RebaseProfile(string stage, string previous, string current)
+    {
+        string pointer = Pointer(stage);
+        if (!File.Exists(pointer) ||
+            JsonSerializer.Deserialize<Location>(File.ReadAllText(pointer)) is not { Active: not null } location) return;
+        string active = ProfileLocation.SamePath(location.Active, previous) ? current : location.Active;
+        string? pending = location.Pending != null && ProfileLocation.SamePath(location.Pending, previous) ? current : location.Pending;
+        if (active != location.Active || pending != location.Pending)
+            Save(stage, new(active, pending));
+    }
+
     private static void Save(string profile, Location location)
     {
         Directory.CreateDirectory(profile);

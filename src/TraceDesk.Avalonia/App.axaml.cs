@@ -14,8 +14,8 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class App : Application
 {
-    internal static string SystemProxyDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TraceDesk.Avalonia");
+    internal static string LocalDataDirectory { get; } = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    internal static string SystemProxyDirectory { get; private set; } = ProfileLocation.Default(LocalDataDirectory);
     internal static string ProfileDirectory { get; private set; } = SystemProxyDirectory;
     internal static string DataDirectory { get; private set; } = ProfileDirectory;
     internal static string? ResourceWarning { get; private set; }
@@ -53,9 +53,11 @@ public sealed partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            if (UpdateRestart.TakeProfile() is { } profile) ProfileDirectory = profile;
+            string? requested = UpdateRestart.TakeProfile();
+            ProfileDirectory = ProfileLocation.Resolve(LocalDataDirectory, requested, migrate: true, out var migrationWarning);
+            SystemProxyDirectory = ProfileLocation.Resolve(LocalDataDirectory, requested: null, migrate: false, out _);
             DataDirectory = AvaloniaResourceLocation.Resolve(ProfileDirectory, apply: true, out var warning);
-            ResourceWarning = warning;
+            ResourceWarning = warning ?? migrationWarning;
             try { OpenJournal(desktop); }
             catch (JournalInUseException ex)
             {
