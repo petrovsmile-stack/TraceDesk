@@ -47,7 +47,7 @@ public sealed partial class MainWindow
 
     internal async void ShowAbout(object? sender, RoutedEventArgs e)
     {
-        var name = Label("TraceDesk Avalonia");
+        var name = Label("TraceDesk");
         name.FontSize = 18;
         await Dialog("О программе", new StackPanel { Width = 300, Spacing = 8, Children =
         {

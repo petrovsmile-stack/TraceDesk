@@ -126,15 +126,13 @@ try {
             $bundle.FullName -ne $bundlePath) {
         throw 'The published application directory is invalid.'
     }
-    $appHostName = 'TraceDesk.Avalonia.exe'
-    foreach ($file in @($appHostName, 'TraceDesk.Avalonia.dll', 'TraceDesk.Updater.exe', 'coreclr.dll', 'jq.exe',
+    $executableName = 'TraceDesk.exe'
+    foreach ($file in @($executableName, 'TraceDesk.dll', 'TraceDesk.Updater.exe', 'coreclr.dll', 'jq.exe',
             '.tracedesk-install-files', 'licenses\THIRD-PARTY-NOTICES.txt')) {
         if (!(Test-Path -LiteralPath (Join-Path $bundle.FullName $file) -PathType Leaf)) {
             throw "Missing application file: $file"
         }
     }
-    $executableName = 'TraceDesk.exe'
-    Rename-Item -LiteralPath (Join-Path $bundle.FullName $appHostName) -NewName $executableName
     $hash = (Get-FileHash -LiteralPath (Join-Path $bundle.FullName $executableName)).Hash
     $executable = Join-Path $target $executableName
     if ($previous) {

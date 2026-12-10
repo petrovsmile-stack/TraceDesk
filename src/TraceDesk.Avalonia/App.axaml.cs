@@ -128,9 +128,9 @@ public sealed partial class App : Application
     internal static readonly IReadOnlyDictionary<string, Dictionary<string, Color>> Palettes =
         Themes.ToDictionary(theme => theme.Key, theme => ReadPalette(theme.Key));
 
-    private readonly StyleInclude harborStyles = new(new Uri("avares://TraceDesk.Avalonia/"))
+    private readonly StyleInclude harborStyles = new(new Uri("avares://TraceDesk/"))
     {
-        Source = new Uri("avares://TraceDesk.Avalonia/HarborStyles.axaml")
+        Source = new Uri("avares://TraceDesk/HarborStyles.axaml")
     };
 
     private static Dictionary<string, Color> ReadPalette(string key)

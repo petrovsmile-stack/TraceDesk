@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Incrementally builds and runs TraceDesk Avalonia with the .NET SDK.
+Incrementally builds and runs TraceDesk with the .NET SDK.
 .DESCRIPTION
 Build output and the default development profile are stored under .tools.
 Close the development window before rebuilding. Use Build-TraceDesk.ps1 to
@@ -53,7 +53,7 @@ finally {
 }
 
 $configurationFolder = $Configuration.ToLowerInvariant()
-$assembly = Join-Path $buildDirectory "bin\TraceDesk.Avalonia\$configurationFolder\TraceDesk.Avalonia.dll"
+$assembly = Join-Path $buildDirectory "bin\TraceDesk.Avalonia\$configurationFolder\TraceDesk.dll"
 if (!(Test-Path -LiteralPath $assembly -PathType Leaf)) { throw "Missing application assembly: $assembly" }
 
 $profilePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfileDirectory)

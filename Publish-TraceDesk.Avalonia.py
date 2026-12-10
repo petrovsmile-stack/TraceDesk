@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish self-contained TraceDesk Avalonia bundles with third-party notices."""
+"""Publish self-contained TraceDesk bundles with third-party notices."""
 
 import argparse
 import errno
@@ -18,6 +18,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = "TraceDesk.Avalonia"
+APP = "TraceDesk"
 UPDATER = "TraceDesk.Updater"
 RIDS = ("win-x64", "osx-arm64", "osx-x64")
 JQ_VERSION = "1.8.2"
@@ -75,7 +76,7 @@ def add_notices(manifest, package_folders, rid, destination):
     if len(core_runtime) != 1:
         raise ValueError(f"Expected one self-contained .NET runtime pack for {rid}")
     destination.mkdir(parents=True)
-    index = ["TraceDesk Avalonia — third-party notices", f"Distribution: {rid}", ""]
+    index = ["TraceDesk — third-party notices", f"Distribution: {rid}", ""]
 
     def copy_and_list(component, files):
         index.append(component)
@@ -143,7 +144,7 @@ def add_mac_metadata(contents, version):
     with (contents / "Info.plist").open("wb") as file:
         plistlib.dump({
             "CFBundleDisplayName": "TraceDesk", "CFBundleName": "TraceDesk",
-            "CFBundleExecutable": PROJECT, "CFBundleIdentifier": "org.tracedesk.TraceDesk",
+            "CFBundleExecutable": APP, "CFBundleIdentifier": "org.tracedesk.TraceDesk",
             "CFBundleIconFile": "TraceDesk.icns", "CFBundlePackageType": "APPL",
             "CFBundleVersion": numeric_version, "CFBundleShortVersionString": numeric_version,
             "NSHighResolutionCapable": True,
@@ -186,14 +187,14 @@ def write_zip(bundle, archive_path, executable, licenses):
 
 def build(args, rid, stage):
     published, packages = publish(args, rid, stage)
-    manifest = json.loads((published / f"{PROJECT}.deps.json").read_text(encoding="utf-8-sig"))
+    manifest = json.loads((published / f"{APP}.deps.json").read_text(encoding="utf-8-sig"))
     version, = (component.split("/", 1)[1] for component, details in manifest["libraries"].items()
-                if details["type"] == "project" and component.startswith(f"{PROJECT}/"))
+                if details["type"] == "project" and component.startswith(f"{APP}/"))
     if rid == "win-x64":
         bundle = stage / f"TraceDesk-{rid}"
         published.rename(bundle)
         add_windows_jq(bundle, stage)
-        executable = bundle / f"{PROJECT}.exe"
+        executable = bundle / f"{APP}.exe"
         licenses = bundle / "licenses"
         runtime = bundle / "coreclr.dll"
     else:
@@ -204,7 +205,7 @@ def build(args, rid, stage):
         published.rename(binaries)
         (binaries / "jq.exe").unlink(missing_ok=True)
         add_mac_metadata(contents, version)
-        executable = binaries / PROJECT
+        executable = binaries / APP
         licenses = contents / "Resources" / "licenses"
         runtime = binaries / "libcoreclr.dylib"
     if not executable.is_file() or not runtime.is_file():

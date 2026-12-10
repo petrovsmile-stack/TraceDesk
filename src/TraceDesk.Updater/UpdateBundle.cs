@@ -13,18 +13,18 @@ internal sealed record UpdateBundle(string Rid, string ArchiveRoot, string Execu
     internal const string ReadyFile = "ready";
     internal const string InstallerReadyFile = "installer-ready";
 
-    private const string MacExecutable = "Contents/MacOS/TraceDesk.Avalonia";
+    private const string MacExecutable = "Contents/MacOS/TraceDesk";
     private const string MacUpdater = "Contents/MacOS/TraceDesk.Updater";
     private const string MacRuntime = "Contents/MacOS/libcoreclr.dylib";
-    private const string AlternateWindowsExecutable = "TraceDesk.exe";
+    private const string AlternateWindowsExecutable = "TraceDesk.Avalonia.exe";
 
     internal bool IsWindows => Rid == "win-x64";
-    internal string AppAssembly => IsWindows ? "TraceDesk.Avalonia.dll" : "Contents/MacOS/TraceDesk.Avalonia.dll";
+    internal string AppAssembly => IsWindows ? "TraceDesk.dll" : "Contents/MacOS/TraceDesk.dll";
     private string ManifestPath => IsWindows ? Manifest : "Contents/Resources/" + Manifest;
 
     internal static UpdateBundle? Current => (OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture) switch
     {
-        (true, _, Architecture.X64) => new("win-x64", "TraceDesk-win-x64", "TraceDesk.Avalonia.exe", "TraceDesk.Updater.exe", "coreclr.dll"),
+        (true, _, Architecture.X64) => new("win-x64", "TraceDesk-win-x64", "TraceDesk.exe", "TraceDesk.Updater.exe", "coreclr.dll"),
         (_, true, Architecture.Arm64) => new("osx-arm64", "TraceDesk.app", MacExecutable, MacUpdater, MacRuntime),
         (_, true, Architecture.X64) => new("osx-x64", "TraceDesk.app", MacExecutable, MacUpdater, MacRuntime),
         _ => null

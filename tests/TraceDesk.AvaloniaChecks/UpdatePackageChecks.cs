@@ -14,7 +14,7 @@ internal static class UpdatePackageChecks
         var temp = Directory.CreateTempSubdirectory("tracedesk-updates-check-");
         try
         {
-            var bundle = new UpdateBundle("win-x64", "TraceDesk-win-x64", "TraceDesk.Avalonia.exe", "TraceDesk.Updater.exe", "coreclr.dll");
+            var bundle = new UpdateBundle("win-x64", "TraceDesk-win-x64", "TraceDesk.exe", "TraceDesk.Updater.exe", "coreclr.dll");
             var target = Path.Combine(temp.FullName, "app");
             Directory.CreateDirectory(target);
             foreach (var file in new[] { bundle.Executable, bundle.Updater, bundle.Runtime, bundle.AppAssembly })

@@ -126,6 +126,8 @@ try
     CheckRuleEditors(owner);
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
     var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
+    Check(about.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "TraceDesk"),
+        "About shows the product name");
     var version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
         .InformationalVersion.Split('+', 2)[0];
     Check(about.GetVisualDescendants().OfType<SelectableTextBlock>().Any(label => label.Text == $"Версия {version}"),

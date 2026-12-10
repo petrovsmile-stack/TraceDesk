@@ -36,7 +36,7 @@
     </Style>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
-    <StyleInclude Source="avares://TraceDesk.Avalonia/PacketInspectorStyles.axaml" />
+    <StyleInclude Source="avares://TraceDesk/PacketInspectorStyles.axaml" />
     <Style Selector="ScrollBar /template/ RepeatButton#PART_LineUpButton,
                      ScrollBar /template/ RepeatButton#PART_LineDownButton">
       <Setter Property="IsVisible" Value="False" />
@@ -155,8 +155,8 @@
       <Setter Property="Margin" Value="6,0" />
       <Setter Property="ToolTip.Tip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
     </Style>
-    <StyleInclude Source="avares://TraceDesk.Avalonia/JournalChromeStyles.axaml" />
-    <StyleInclude Source="avares://TraceDesk.Avalonia/DesktopStyles.axaml" />
-    <StyleInclude Source="avares://TraceDesk.Avalonia/JournalFilterStyles.axaml" />
+    <StyleInclude Source="avares://TraceDesk/JournalChromeStyles.axaml" />
+    <StyleInclude Source="avares://TraceDesk/DesktopStyles.axaml" />
+    <StyleInclude Source="avares://TraceDesk/JournalFilterStyles.axaml" />
   </Application.Styles>
 </Application>
