@@ -14,11 +14,14 @@ internal static class InlineComparison
         {
             token.ThrowIfCancellationRequested();
             if (!row.Changed || row.LeftText is not { } left || row.RightText is not { } right) continue;
-            var ranges = ignoreWhitespace ? FindIgnoringWhitespace(left, right, token) : FindChanges(left, right, token);
+            var ranges = Compare(left, right, token, ignoreWhitespace);
             if (ranges.Length > 0) changes.Add(row, ranges);
         }
         return changes;
     }
+
+    internal static Change[] Compare(string left, string right, CancellationToken token, bool ignoreWhitespace) =>
+        ignoreWhitespace ? FindIgnoringWhitespace(left, right, token) : FindChanges(left, right, token);
 
     private static Change[] FindIgnoringWhitespace(string left, string right, CancellationToken token)
     {

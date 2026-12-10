@@ -4,6 +4,9 @@ using TraceDesk.Core;
 
 namespace TraceDesk.Avalonia;
 
+internal sealed record ComparedFieldDisplay(string Name, ComparedFieldValueDisplay Before, ComparedFieldValueDisplay After);
+internal sealed record ComparedFieldValueDisplay(ComparedJsonValue Value, bool RightSide, InlineComparison.Change[] Changes);
+
 public sealed partial class ExchangeComparison
 {
     private CancellationTokenSource? pendingFields;
@@ -28,17 +31,17 @@ public sealed partial class ExchangeComparison
         pendingFields = work;
         try
         {
-            var result = await Task.Run(() => JsonComparison.InspectFields(row, ignoreOrder, ignoreWhitespace, work.Token), work.Token);
+            var result = await Task.Run(() => BuildFieldDisplay(row, ignoreOrder, ignoreWhitespace, work.Token), work.Token);
             work.Token.ThrowIfCancellationRequested();
-            if (result == null)
+            if (result is not { } display)
             {
                 ResetFieldInspector();
                 return;
             }
 
-            FieldInspectorTitle.Text = result.Name + (result.Fields.Count == 0 ? " · Поля совпадают" : " · Изменённые поля");
-            FieldColumns.IsVisible = result.Fields.Count != 0;
-            FieldChanges.ItemsSource = result.Fields;
+            FieldInspectorTitle.Text = display.Name + (display.Fields.Length == 0 ? " · Поля совпадают" : " · Изменённые поля");
+            FieldColumns.IsVisible = display.Fields.Length != 0;
+            FieldChanges.ItemsSource = display.Fields;
             FieldInspector.IsVisible = true;
             Dispatcher.UIThread.Post(() =>
             {
@@ -50,6 +53,27 @@ public sealed partial class ExchangeComparison
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested) { }
         finally { if (pendingFields == work) pendingFields = null; }
+    }
+
+    private static (string Name, ComparedFieldDisplay[] Fields)? BuildFieldDisplay(ComparedLine row, bool ignoreOrder,
+        bool ignoreWhitespace, CancellationToken token)
+    {
+        var result = JsonComparison.InspectFields(row, ignoreOrder, ignoreWhitespace, token);
+        if (result == null) return null;
+        return (result.Name, result.Fields.Select(RenderField).ToArray());
+
+        ComparedFieldDisplay RenderField(ComparedJsonField field)
+        {
+            token.ThrowIfCancellationRequested();
+            string left = VisibleValue(field.Before);
+            string right = VisibleValue(field.After);
+            var changes = InlineComparison.Compare(left, right, token, ignoreWhitespace);
+            // JSON values of different types can have the same visible text.
+            if (changes.Length == 0 && left == right && left.Length > 0) changes = [new(0, left.Length, 0, right.Length)];
+            return new(field.Name, new(field.Before, false, changes), new(field.After, true, changes));
+        }
+
+        static string VisibleValue(ComparedJsonValue value) => value.IsMissing ? "" : value.Expanded ?? value.Text;
     }
 
     private void CloseFieldInspector(object? sender, RoutedEventArgs args)

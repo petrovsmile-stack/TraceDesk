@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace TraceDesk.Core;
 
-internal sealed record ComparedJsonValue(string Text, string? Expanded = null)
+internal sealed record ComparedJsonValue(string Text, string? Expanded = null, bool IsMissing = false)
 {
     public bool CanExpand => Expanded != null;
 }
@@ -140,7 +140,7 @@ internal static partial class JsonComparison
 
     private static ComparedJsonValue DisplayValue(JsonElement? value, string missing)
     {
-        if (value is not { } element) return new(missing);
+        if (value is not { } element) return new(missing, IsMissing: true);
         string text = element.ValueKind == JsonValueKind.String ? element.GetString()! : JsonSerializer.Serialize(element, ExchangeDiff.Pretty);
         if (element.ValueKind == JsonValueKind.Array) return new($"Элементов в массиве · {element.GetArrayLength()}", text);
         if (element.ValueKind == JsonValueKind.Object) return new($"Полей в объекте · {element.GetPropertyCount()}", text);

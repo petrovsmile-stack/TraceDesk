@@ -2114,12 +2114,55 @@ static void CheckComparisonInlineChanges(MainWindow owner)
             Response = new Packet { Status = 200,
                 Text = $"{{\"text\":\"https://{domain}/one {unchanged}https://{domain}/two\"}}" }
         }));
+        foreach (var (theme, _, _) in App.Themes)
+        {
+            app.ApplyTheme(theme);
+            foreach (string side in new[] { "Removed", "Added" })
+            {
+                Color background = ResourceColor("Surface"), row = ResourceColor($"Comparison{side}Row");
+                Color fragment = ResourceColor($"Comparison{side}Fragment");
+                var foregrounds = new[] { "Ink", "JsonKey", "ComparisonJsonString", "JsonNumber", "JsonLiteral", "JsonNull" };
+                Check(Contrast(background, row) >= 1.20 && Contrast(row, fragment) >= 1.25 &&
+                      Contrast(fragment, ResourceColor("Ink")) >= 4.5 && foregrounds.All(key => Contrast(row, ResourceColor(key)) >= 4.5),
+                    $"{theme} {side} row, fragment and text are visually distinct");
+            }
+        }
+
         foreach (var (theme, stringColor) in new[] { ("Harbor", "#F7BF8B"), ("Signal", "#F7BF8B"), ("Paper", "#8B401B") })
         {
             app.ApplyTheme(theme);
             compare.UpdatePalette();
-            CheckPane("LeftEditor", "втбрф", "DiffRemoved", Color.Parse(stringColor));
-            CheckPane("RightEditor", "wwwvtbru", "HighlightGreen", Color.Parse(stringColor));
+            CheckPane("LeftEditor", "втбрф", "ComparisonRemovedFragment", Color.Parse(stringColor));
+            CheckPane("RightEditor", "wwwvtbru", "ComparisonAddedFragment", Color.Parse(stringColor));
+            foreach (bool soft in new[] { false, true }) CheckPaintedRows(soft);
+        }
+
+        Color ResourceColor(string name) => ((ISolidColorBrush)app.Resources[name]!).Color;
+
+        void CheckPaintedRows(bool soft)
+        {
+            var left = compare.FindControl<DiffText>("LeftEditor")!;
+            var right = compare.FindControl<DiffText>("RightEditor")!;
+            left.SetAppearance(soft, false);
+            right.SetAppearance(soft, false);
+            var a = left.TextArea.TextView;
+            var b = right.TextArea.TextView;
+            Wait(() => a.VisualLinesValid && b.VisualLinesValid && a.VisualLines.Count > 1 && b.VisualLines.Count > 1);
+            using var frame = window.CaptureRenderedFrame()!;
+            using var encoded = new MemoryStream();
+            frame.Save(encoded);
+            encoded.Position = 0;
+            using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+            Color Paint(global::AvaloniaEdit.Rendering.TextView view, int index)
+            {
+                var line = view.VisualLines[index];
+                var point = view.TranslatePoint(new Point(view.Bounds.Width - 5, line.VisualTop - view.VerticalOffset + 2), window)!.Value;
+                var pixel = bitmap.GetPixel((int)point.X, (int)point.Y);
+                return Color.FromRgb(pixel.Red, pixel.Green, pixel.Blue);
+            }
+            Check(Paint(a, 0) == ResourceColor("Surface") && Paint(b, 0) == ResourceColor("Surface") &&
+                  Paint(a, 1) == ResourceColor("ComparisonRemovedRow") && Paint(b, 1) == ResourceColor("ComparisonAddedRow"),
+                $"{app.CurrentThemeKey} paints the full changed row in {(soft ? "soft" : "underlined")} mode");
         }
 
         void CheckPane(string name, string expected, string diffBrush, Color stringColor)
@@ -2135,7 +2178,7 @@ static void CheckComparisonInlineChanges(MainWindow owner)
             Check(prose.Length != 0 && prose.All(run => (run.Properties?.ForegroundBrush as ISolidColorBrush)?.Color == stringColor),
                 $"{app.CurrentThemeKey} {name} renders unchanged JSON strings in {stringColor}");
             var palette = App.Palettes[app.CurrentThemeKey];
-            var highlights = runs.Where(run => (run.Properties?.BackgroundBrush as ISolidColorBrush)?.Color == palette[diffBrush] &&
+            var highlights = runs.Where(run => (run.Properties?.BackgroundBrush as ISolidColorBrush)?.Color == ResourceColor(diffBrush) &&
                 (run.Properties?.ForegroundBrush as ISolidColorBrush)?.Color == palette["Ink"]);
             string diffText = string.Concat(highlights.Select(run => run.Text.ToString())).Replace(".", "", StringComparison.Ordinal);
             Check(diffText == expected + expected,
@@ -2320,17 +2363,24 @@ static void CheckInlineComparison(MainWindow owner)
 
 static void CheckComparisonFieldInspector(MainWindow owner)
 {
-    const string onboarding = "FEATURE_ONBOARDING", showcase = "FEATURE_SHOWCASE_EXCHANGE";
+    var app = (App)Application.Current!;
+    string originalTheme = app.CurrentThemeKey;
+    app.ApplyTheme("Signal");
+    const string onboarding = "FEATURE_ONBOARDING", showcase = "FEATURE_SHOWCASE_EXCHANGE", moon = "FEATURE_MOON";
     const string onboardingBefore = """{"state":1,"buttonTitle":"Открыть брокерский счет","link":"vtbinvest://LoginOpeningBrokerAccount","buttonOption":[{"id":1},{"id":2}]}""";
     const string onboardingAfter = """{"state":1,"buttonTitle":"Открыть брокерский счет в ВТБ Онлайн","link":"https://online.vtb.ru/i/ba"}""";
     const string favorites = """{"type":200,"key":"Favorites","title":"Избранное"}""";
     const string euroBondBefore = """{"type":16,"key":"EuroBond","title":"Еврооблигации"}""";
     const string euroBondAfter = """{"type":16,"key":"EuroBond","title":"Облигации в валюте"}""";
     string Showcase(string types) => "{\"availableTypes\":[" + types + "]}";
-    string Body(string settings, string types) => System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+    string context = string.Concat(Enumerable.Repeat(" unchanged text ", 25));
+    string longBefore = "OLD" + context + "AA", longAfter = "NEW" + context + "ZZ";
+    string Moon(string version, string description) => System.Text.Json.JsonSerializer.Serialize(new { version, description });
+    string Body(string settings, string types, string moonValue) => System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
     {
         [onboarding] = settings,
-        [showcase] = Showcase(types)
+        [showcase] = Showcase(types),
+        [moon] = moonValue
     });
     string ShowcaseLine(string types) => $"\"{showcase}\": " + System.Text.Json.JsonSerializer.Serialize(Showcase(types));
     const string euroBondPath = "availableTypes[key=\"EuroBond\"].title";
@@ -2345,8 +2395,8 @@ static void CheckComparisonFieldInspector(MainWindow owner)
     Check(inserted is [{ Name: "availableTypes[0]", After.Text: "added" }],
         "ordered arrays preserve matching elements on insertions with whitespace ignored");
 
-    string before = Body(onboardingBefore, favorites + "," + euroBondBefore);
-    string after = Body(onboardingAfter, favorites + "," + euroBondAfter);
+    string before = Body(onboardingBefore, favorites + "," + euroBondBefore, Moon("4.7.0", longBefore));
+    string after = Body(onboardingAfter, favorites + "," + euroBondAfter, Moon("4.6.0", longAfter));
     var originalOptions = owner.ComparisonOptions;
     owner.ComparisonOptions = new(Mode: ComparisonMode.FullText, Inline: true);
     var compare = new ExchangeComparison(owner);
@@ -2404,21 +2454,53 @@ static void CheckComparisonFieldInspector(MainWindow owner)
         Check(editor.SelectionLength > 0 && !panel.IsVisible, "dragging still selects text with field comparison enabled");
         ClickRow(155);
         var items = compare.FindControl<ItemsControl>("FieldChanges")!;
-        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedJsonField>().Count() == 3);
-        var changes = items.ItemsSource!.OfType<ComparedJsonField>().ToArray();
+        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedFieldDisplay>().Count() == 3);
+        var changes = items.ItemsSource!.OfType<ComparedFieldDisplay>().ToArray();
         Check(changes.Select(row => row.Name).SequenceEqual(new[] { "buttonTitle", "link", "buttonOption" }) &&
-            changes[0].After.Text.EndsWith("в ВТБ Онлайн", StringComparison.Ordinal) && changes[2].Before.CanExpand && changes[2].After.Text == "Удалено",
+            changes[0].After.Value.Text.EndsWith("в ВТБ Онлайн", StringComparison.Ordinal) &&
+            changes[2].Before.Value.CanExpand && changes[2].After.Value is { Text: "Удалено", IsMissing: true },
             "click opens changed nested fields and exposes the removed array");
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Wait(() => !panel.IsVisible);
 
         Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => IsChangedRow(line.FirstDocumentLine.LineNumber, showcase)));
         ClickRow(190, showcase);
-        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedJsonField>().Count() == 1);
-        var title = items.ItemsSource!.OfType<ComparedJsonField>().Single();
-        Check(title is { Name: euroBondPath, Before.Text: "Еврооблигации", After.Text: "Облигации в валюте" } &&
-            !title.Before.CanExpand && !title.After.CanExpand,
+        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedFieldDisplay>().Count() == 1);
+        var title = items.ItemsSource!.OfType<ComparedFieldDisplay>().Single();
+        Check(title is { Name: euroBondPath, Before.Value.Text: "Еврооблигации", After.Value.Text: "Облигации в валюте" } &&
+            !title.Before.Value.CanExpand && !title.After.Value.CanExpand,
             "click displays the exact change in EuroBond title without expanding the full array");
+
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        Wait(() => !panel.IsVisible);
+        int moonRow = editor.Rows.ToList().FindIndex(row => row.Changed && row.LeftText?.Contains(moon, StringComparison.Ordinal) == true);
+        editor.GoToRow(moonRow);
+        Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => IsChangedRow(line.FirstDocumentLine.LineNumber, moon)));
+        ClickRow(190, moon);
+        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedFieldDisplay>().Count() == 2);
+        IEnumerable<SelectableTextBlock> Values() => panel.GetVisualDescendants().OfType<SelectableTextBlock>()
+            .Where(block => block.Inlines?.OfType<Run>().Any(run => run.Background is ISolidColorBrush) == true);
+        Wait(() => panel.IsVisible && Values().Count() == 4);
+
+        void CheckValue(string value, string changed, string resource)
+        {
+            var block = Values().Single(item => string.Concat(item.Inlines!.OfType<Run>().Select(run => run.Text)) == value);
+            var brush = (ISolidColorBrush)Application.Current!.Resources[resource]!;
+            var highlighted = block.Inlines!.OfType<Run>().Where(run => run.Background is not null).ToArray();
+            Check(string.Concat(highlighted.Select(run => run.Text)) == changed &&
+                highlighted.All(run => run.Background is ISolidColorBrush actual && actual.Color == brush.Color),
+                "field value highlights only the changed characters using the color for its side");
+            block.SelectAll();
+            Check(block.SelectedText == value, "highlighting preserves selection and copying of the full field value");
+        }
+
+        CheckValue("4.7.0", "7", "ComparisonRemovedFragment");
+        CheckValue("4.6.0", "6", "ComparisonAddedFragment");
+        CheckValue(longBefore, "OLDAA", "ComparisonRemovedFragment");
+        CheckValue(longAfter, "NEWZZ", "ComparisonAddedFragment");
+        app.ApplyTheme("Paper");
+        CheckValue("4.7.0", "7", "ComparisonRemovedFragment");
+        CheckValue("4.6.0", "6", "ComparisonAddedFragment");
 
         using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json")));
         Check(settings.RootElement.GetProperty("SoftComparisonHighlight").GetBoolean() && settings.RootElement.GetProperty("InspectComparisonJsonFields").GetBoolean(),
@@ -2434,6 +2516,7 @@ static void CheckComparisonFieldInspector(MainWindow owner)
     {
         compare.Stop();
         window.Close();
+        app.ApplyTheme(originalTheme);
         owner.ComparisonOptions = originalOptions;
         owner.SaveComparisonAppearance();
     }

@@ -245,7 +245,8 @@ public sealed class DiffText : TextEditor
     internal static IBrush BrushFor(string key) =>
         Application.Current?.Resources.TryGetResource(key, null, out object? value) == true && value is IBrush brush ? brush : Brushes.Transparent;
 
-    private static string DiffBrush(bool right) => right ? "HighlightGreen" : "DiffRemoved";
+    private static string FragmentBrush(bool right) => right ? "ComparisonAddedFragment" : "ComparisonRemovedFragment";
+    private static string ChangedRowBrush(bool right) => right ? "ComparisonAddedRow" : "ComparisonRemovedRow";
     private static string MarkerBrush(bool right) => right ? "SocketOutgoing" : "Error";
 
     private sealed class LineColors(DiffText owner) : DocumentColorizingTransformer
@@ -287,7 +288,7 @@ public sealed class DiffText : TextEditor
                     int until = right ? change.RightEnd : change.LeftEnd;
                     Style(from, until, properties =>
                     {
-                        properties.SetBackgroundBrush(BrushFor(DiffBrush(right)));
+                        properties.SetBackgroundBrush(BrushFor(FragmentBrush(right)));
                         properties.SetForegroundBrush(BrushFor("Ink"));
                         if (owner.softHighlight) return;
                         var font = properties.Typeface;
@@ -327,10 +328,7 @@ public sealed class DiffText : TextEditor
                 var bounds = new Rect(0, line.VisualTop - view.VerticalOffset, view.Bounds.Width, line.Height);
                 if (row is { IsAnnotation: true }) drawing.DrawRectangle(BrushFor("Canvas"), null, bounds);
                 else if (row is { Changed: true } && owner.Content(row, index) != null)
-                {
-                    using var opacity = drawing.PushOpacity(owner.softHighlight ? .16 : .35);
-                    drawing.DrawRectangle(BrushFor(DiffBrush(owner.IsRightRow(index))), null, bounds);
-                }
+                    drawing.DrawRectangle(BrushFor(ChangedRowBrush(owner.IsRightRow(index))), null, bounds);
             }
         }
     }

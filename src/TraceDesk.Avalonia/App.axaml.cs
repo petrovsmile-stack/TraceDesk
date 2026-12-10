@@ -218,6 +218,19 @@ public sealed partial class App : Application
         Resources["ComparisonJsonString"] = theme.Key is "Harbor" or "Signal"
             ? Brush.Parse("#F7BF8B")
             : Resources["JsonString"];
+        // Compose both shades against the editor surface so the fragment stays distinct from the row.
+        byte rowStrength = theme.Key switch { "GrayMedium" => 23, "Meadow" => 38, _ => 42 };
+        byte fragmentStrength = theme.Key == "GrayMedium" ? (byte)59 : (byte)84;
+        SetComparisonColors("Removed", palette["Error"]);
+        SetComparisonColors("Added", palette["SocketOutgoing"]);
+
+        void SetComparisonColors(string side, Color hue)
+        {
+            SolidColorBrush Tint(byte strength) => new(JournalColorPaint.Blend(palette["Surface"],
+                Color.FromArgb(strength, hue.R, hue.G, hue.B)));
+            Resources[$"Comparison{side}Row"] = Tint(rowStrength);
+            Resources[$"Comparison{side}Fragment"] = Tint(fragmentStrength);
+        }
         if (theme.Key == "Harbor")
         {
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);
