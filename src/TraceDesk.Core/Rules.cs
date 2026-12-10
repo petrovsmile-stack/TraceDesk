@@ -51,6 +51,7 @@ public sealed class MapRule : EndpointRule
             || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase)) && Path == uri.AbsolutePath;
     }
     public int Status { get; set; } = 200;
+    public int DelayMs { get; set; }
     public List<Header> Headers { get; set; } = [];
     public string FilePath { get; set; } = "";
 }
@@ -257,7 +258,10 @@ public sealed class RuleEngine
             foreach (var rule in value.Breakpoints)
                 if (rule.Stage is not ("Request" or "Response" or "Both")) throw new ArgumentException("Неизвестный этап паузы.");
             foreach (var map in value.Maps)
+            {
+                if (map.DelayMs < 0) throw new ArgumentOutOfRangeException(nameof(map.DelayMs), "Задержка ответа должна быть неотрицательной.");
                 MessageEdits.ValidateResponse(map.Status, map.Headers);
+            }
             var serialized = JsonSerializer.SerializeToUtf8Bytes(value, Storage);
             var immutableCopy = JsonSerializer.Deserialize<RuleSet>(serialized)!;
             var disk = JsonSerializer.Deserialize<RuleSet>(serialized)!;
@@ -398,6 +402,7 @@ public sealed class RuleEngine
             note("Локальная подмена: " + map.Name);
             try
             {
+                if (map.DelayMs > 0) await Task.Delay(map.DelayMs, token).ConfigureAwait(false);
                 var bytes = await File.ReadAllBytesAsync(map.FilePath, token).ConfigureAwait(false);
                 response = new Packet { Status = map.Status, Headers = [.. map.Headers], Body = bytes };
                 MessageEdits.FixBodyHeaders(response);

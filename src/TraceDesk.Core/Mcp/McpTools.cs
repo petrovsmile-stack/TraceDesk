@@ -39,7 +39,7 @@ internal sealed record McpTool(string Name, string Description, McpTool.Schema I
 
     private static readonly string[] RequestFields = ["url", "method", "headers:array", "body", "bodyBase64"];
     private static readonly string[] RuleFields = ["name", "method", "host", "path", "stage", "pattern", "matchKind",
-        "format", "proxymanCode", "requestCode", "responseCode", "status:integer", "headers:array", "body", "bodyBase64"];
+        "format", "proxymanCode", "requestCode", "responseCode", "status:integer", "delayMs:integer", "headers:array", "body", "bodyBase64"];
     internal static readonly McpTool[] All =
     [
         Tool("journal_summary", "Last 100 journal entries with metadata."),

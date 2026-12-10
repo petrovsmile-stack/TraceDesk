@@ -23,6 +23,7 @@ internal static class HttpInspectorData
 
     internal static (string Message, string Note) RawMessage(Exchange row, bool response)
     {
+        if (row.IsTlsFailure) return ("", "Согласование TLS завершилось до получения HTTP-запроса.");
         if (row.IsTunnel) return ("", "Для этого TLS-туннеля сохранены только метаданные.");
         var packet = response ? row.Response : row.Request;
         var incoming = response && row.ClientKeepAlive.HasValue ? null : row.IncomingRequest;

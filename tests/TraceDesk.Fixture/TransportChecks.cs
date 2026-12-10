@@ -56,6 +56,7 @@ internal static class TransportChecks
             JournalFeatureChecks.Run();
             await CheckSocketCapture();
             WindowsRecovery(directory);
+            await CheckClientTlsFailure();
             await TlsAndTunnels(directory);
         }
         finally
@@ -90,6 +91,65 @@ internal static class TransportChecks
         var invalid = """{"Token":"secret","""u8.ToArray();
         Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, out _).Length == 0,
             "malformed JSON has no raw fallback");
+    }
+
+    internal static async Task CheckClientTlsFailure()
+    {
+        var dir = Directory.CreateTempSubdirectory("tracedesk-client-tls-");
+        const string host = "phone.example.test";
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = deadline.Token;
+        async Task<TcpClient> Connect(int port)
+        {
+            var client = new TcpClient();
+            try
+            {
+                await client.ConnectAsync(IPAddress.Loopback, port, token);
+                var stream = client.GetStream();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"CONNECT {host}:8443 HTTP/1.1\r\nHost: {host}:8443\r\n\r\n"), token);
+                using var reader = new StreamReader(stream, leaveOpen: true);
+                Check((await reader.ReadLineAsync(token))?.Contains("200") == true, "TLS check CONNECT accepted");
+                while (await reader.ReadLineAsync(token) is { Length: > 0 }) { }
+                return client;
+            }
+            catch { client.Dispose(); throw; }
+        }
+        try
+        {
+            await using (var session = new TraceSession(dir.FullName))
+            {
+                if (session.Certificates.RequiresPassphrase) session.UnlockCertificates(NewTestPassphrase());
+                session.SetInspectHost(host, true);
+                session.Start(0);
+                using (var client = await Connect(session.Port))
+                using (var tls = new SslStream(client.GetStream(), false, (_, _, _, _) => false))
+                {
+                    try
+                    {
+                        await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                            { TargetHost = host, EnabledSslProtocols = SslProtocols.Tls12 }, token);
+                        throw new InvalidOperationException("Client should reject the certificate.");
+                    }
+                    catch (AuthenticationException) { }
+                }
+                while (!session.Snapshot().Any(row => row.IsTlsFailure)) await Task.Delay(20, token);
+                using var stillNegotiating = await Connect(session.Port);
+                await session.StopAsync().WaitAsync(token);
+            }
+            await using var reopened = new TraceSession(dir.FullName);
+            var row = reopened.Snapshot().Single();
+            Check(row.IsTlsFailure && !row.IsTunnel && row.Host == host && new Uri(row.Request.Url).Port == 8443 &&
+                !string.IsNullOrEmpty(row.TlsError) && row.Request.Method.Length == 0 && row.Response.Status == 0,
+                "client handshake failure persists without HTTP metadata; stopping capture adds no failure");
+            using var har = new MemoryStream();
+            Check(reopened.WriteHar(har) == 1, "HAR reports skipped TLS event");
+            using var parsed = System.Text.Json.JsonDocument.Parse(har.ToArray());
+            Check(parsed.RootElement.GetProperty("log").GetProperty("entries").GetArrayLength() == 0, "HAR omits TLS events");
+            try { CaptureTools.Replay(row, false); }
+            catch (InvalidOperationException) { Console.WriteLine("PASS  Client TLS rejection, stop, persistence, HAR and replay"); return; }
+            throw new InvalidOperationException("TLS failures must not be replayed.");
+        }
+        finally { dir.Delete(true); }
     }
 
     internal static async Task CheckSocketCapture()

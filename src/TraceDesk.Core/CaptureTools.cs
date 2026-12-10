@@ -16,6 +16,7 @@ public static class CaptureTools
 
     public static Packet Replay(Exchange row, bool keepAuth)
     {
+        if (row.IsTlsFailure) throw new InvalidOperationException("Согласование TLS завершилось до получения HTTP-запроса.");
         if (row.IsTunnel) throw new InvalidOperationException("В журнале сохранены только метаданные туннеля.");
         if (row.RequestTruncated) throw new InvalidOperationException("Восстановите полное тело в редакторе.");
         var request = row.Request.Clone();
@@ -132,8 +133,21 @@ public static class CaptureTools
         return result;
     }
     private static readonly JsonSerializerOptions HarOptions = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
-    private static object Archive(IEnumerable<Exchange> rows) =>
-        new { log = new { version = "1.2", creator = new { name = "TraceDesk", version = "1.0" }, entries = rows.Select(Entry) } };
+    private static object Archive(IEnumerable<Exchange> rows, Action? onSkipped = null)
+    {
+        IEnumerable<object> Entries()
+        {
+            foreach (var row in rows)
+            {
+                if (row.IsTlsFailure) onSkipped?.Invoke();
+                else yield return Entry(row);
+            }
+        }
+        return new { log = new { version = "1.2", creator = new { name = "TraceDesk", version = "1.0" }, entries = Entries() } };
+    }
+
     public static string Har(IEnumerable<Exchange> rows) => JsonSerializer.Serialize(Archive(rows), HarOptions);
-    public static void WriteHar(Stream output, IEnumerable<Exchange> rows) => JsonSerializer.Serialize(output, Archive(rows), HarOptions);
+    public static void WriteHar(Stream output, IEnumerable<Exchange> rows) => WriteHar(output, rows, null);
+    internal static void WriteHar(Stream output, IEnumerable<Exchange> rows, Action? onSkipped) =>
+        JsonSerializer.Serialize(output, Archive(rows, onSkipped), HarOptions);
 }

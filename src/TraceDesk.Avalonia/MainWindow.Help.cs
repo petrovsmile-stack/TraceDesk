@@ -56,6 +56,33 @@ public sealed partial class MainWindow
         }});
     }
 
+    private string? savedReportPath;
+
+    private void DismissSavedReport(object? sender, RoutedEventArgs e)
+    {
+        savedReportPath = null;
+        SavedReportNotice.IsVisible = false;
+        SavedReportName.Text = "";
+        ToolTip.SetTip(SavedReportName, null);
+    }
+
+    private async void CopySavedReportPath(object? sender, RoutedEventArgs e)
+    {
+        if (savedReportPath is { } path) await CopyText(path);
+    }
+
+    private async void PrepareBugReport(object? sender, RoutedEventArgs e)
+    {
+        DismissSavedReport(null, e);
+        var report = new BugReportWindow(AppVersion, session.Running, session.Timings);
+        if (await WindowChrome.ShowDialog<string?>(report, this) is not { } path) return;
+        savedReportPath = path;
+        SavedReportName.Text = $"Сохранён отчёт «{Path.GetFileName(path)}»";
+        ToolTip.SetTip(SavedReportName, path);
+        SavedReportNotice.IsVisible = true;
+        CopyReportPath.Focus();
+    }
+
     private async void OpenDiagnosticsFolder(object? sender, RoutedEventArgs e)
     {
         var path = AppDiagnostics.DirectoryPath;

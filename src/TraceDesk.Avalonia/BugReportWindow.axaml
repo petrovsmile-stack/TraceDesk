@@ -1,0 +1,22 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="TraceDesk.Avalonia.BugReportWindow" Title="Подготовить отчёт об ошибке"
+        Width="590" Height="465" MinWidth="350" MinHeight="350" WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" Margin="14" RowSpacing="6">
+    <TextBlock Text="Описание проблемы" />
+    <TextBox x:Name="Description" Grid.Row="1" Classes="input" AcceptsReturn="True" Height="62"
+             TextWrapping="Wrap" AutomationProperties.Name="Описание проблемы" />
+    <WrapPanel Grid.Row="2">
+      <CheckBox x:Name="RuntimeInfo" Content="Среда выполнения" Margin="0,0,12,0" />
+      <CheckBox x:Name="CaptureInfo" Content="Состояние захвата" />
+    </WrapPanel>
+    <TextBlock Grid.Row="3" Text="Содержимое файла Markdown" />
+    <TextBox x:Name="Preview" Grid.Row="4" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+             AutomationProperties.Name="Содержимое файла Markdown" />
+    <TextBlock x:Name="ErrorText" Grid.Row="5" IsVisible="False" TextWrapping="Wrap" />
+    <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+      <Button Classes="tool" Content="Отмена" Click="Cancel" IsCancel="True" />
+      <Button Classes="tool primary" Content="Сохранить файл…" Click="Save" />
+    </StackPanel>
+  </Grid>
+</Window>

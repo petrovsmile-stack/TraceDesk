@@ -113,7 +113,7 @@ public sealed partial class MainWindow
         if (Journal.SelectedItem is Exchange entry && CanSeedRule(entry)) Run(() => OpenMapEditor(entry: entry));
     }
 
-    private static bool CanSeedRule(Exchange entry) => !entry.IsTunnel &&
+    private static bool CanSeedRule(Exchange entry) => !entry.IsTlsFailure && !entry.IsTunnel &&
         Uri.TryCreate(entry.Request.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https";
 
     private MenuItem CreateJournalRuleMenu(Exchange entry)
@@ -181,14 +181,20 @@ public sealed partial class MainWindow
         }
         string key = editing || entry == null ? "script:" + rule.Id : "script:exchange:" + entry.Id;
         if (ActivateWorkspace(key)) return;
+        AddScriptEditor(rule, entry, editing, !editing && entry != null, key, editing ? "Скрипт · " + rule.Name : "Новый скрипт");
+    }
+
+    private void AddScriptEditor(ScriptRule rule, Exchange? entry, bool editing, bool newDraft, string key, string title)
+    {
         ScriptRuleEditor editor = null!;
-        editor = new ScriptRuleEditor(this, engine, rule, editing, !editing && entry != null, saved =>
+        editor = new ScriptRuleEditor(this, session.Rules, rule, editing, newDraft, saved =>
         {
             ChangeWorkspaceKey(editor, "script:" + saved.Id);
             RenameWorkspace(editor, "Скрипт · " + saved.Name);
             RefreshRuleLists(RuleTool.Scripts, saved.Id);
-        }, () => CloseWorkspace(editor));
-        AddWorkspace(editor, editing ? "Скрипт · " + rule.Name : "Новый скрипт", key, editor.Dispose);
+        }, () => CloseWorkspace(editor), entry, example =>
+            AddScriptEditor(example, entry, false, true, "script:" + example.Id, "Черновик · " + example.Name));
+        AddWorkspace(editor, title, key, editor.Dispose);
     }
 
     private async Task EditBreakpoint(BreakpointRule? current, Exchange? entry = null)

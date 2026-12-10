@@ -29,7 +29,7 @@ internal sealed partial class McpService
             var row = session.FindEntry(id) ??
                 throw new KeyNotFoundException("Исходная запись не найдена.");
             var lease = row.RetainDetails();
-            if (row.IsTunnel || row.Socket != null) throw new InvalidOperationException("Выберите HTTP-запрос.");
+            if (row.IsTlsFailure || row.IsTunnel || row.Socket != null) throw new InvalidOperationException("Выберите HTTP-запрос.");
             if (row.RequestTruncated && !args.HasBody) throw new InvalidOperationException("Тело исходного запроса усечено. Укажите тело черновика.");
             request = CaptureTools.Replay(row, false);
             request.Headers.RemoveAll(header => SensitiveName(header.Name));
@@ -261,7 +261,7 @@ internal sealed partial class McpService
             requestCode = details ? script.RequestCode : null, responseCode = details ? script.ResponseCode : null },
         BreakpointRule point => new { point.Id, point.Name, point.Method, point.Enabled, point.Host, point.Path, point.Stage,
             pattern = point.Pattern == null ? null : Url(point.Pattern, sensitive), point.MatchKind },
-        MapRule map => new { map.Id, map.Name, map.Method, map.Enabled, pattern = Url(map.UrlExpression, sensitive), map.MatchKind, map.Status,
+        MapRule map => new { map.Id, map.Name, map.Method, map.Enabled, pattern = Url(map.UrlExpression, sensitive), map.MatchKind, map.Status, map.DelayMs,
             headers = details ? map.Headers.Select(header => !sensitive && SensitiveName(header.Name) ? header with { Value = Mask } : header).ToArray() : null },
         _ => throw new ArgumentException("Неизвестный тип правила.")
     };
@@ -292,6 +292,7 @@ internal sealed partial class McpService
                 map.Host = args.Text("host") ?? map.Host;
                 map.Path = args.Text("path") ?? map.Path;
                 map.Status = (int)args.Int("status", map.Status, 200, 599);
+                map.DelayMs = (int)args.Int("delayMs", map.DelayMs, 0, int.MaxValue);
                 if (args.Has("headers")) map.Headers = args.HeaderList();
                 break;
         }

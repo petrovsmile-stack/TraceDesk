@@ -25,6 +25,7 @@ public sealed partial class MainWindow
     {
         var label = ToolEditorUi.Button(title, () => ShowWorkspace(page));
         label.Classes.Add("workspaceTitle");
+        if (page is JournalPane) ShowScopeOnFocus(label);
         label.MaxWidth = 340;
         var close = ToolEditorUi.IconButton("Close", "Закрыть вкладку", () => CloseWorkspace(page));
         close.Classes.Add("workspaceClose");
@@ -63,9 +64,14 @@ public sealed partial class MainWindow
 
     private void ShowWorkspace(Control? page)
     {
+        if (activeWorkspace is SummaryPage previous && page != previous) previous.Observe(null);
         activeWorkspace = page;
-        ToolWorkspaces.IsVisible = page != null;
-        JournalToolbarBand.IsVisible = JournalWorkspace.IsVisible = JournalStatistics.IsVisible = page == null;
+        bool isJournal = page is null or JournalPane;
+        RenameJournalMenu.IsEnabled = page is JournalPane;
+        if (isJournal) ActivateJournal(page as JournalPane);
+        else if (page is SummaryPage summary) ActivateJournal(summary.OwnerPane);
+        ToolWorkspaces.IsVisible = !isJournal;
+        JournalToolbarBand.IsVisible = JournalWorkspace.IsVisible = JournalStatistics.IsVisible = isJournal;
         JournalTab.Classes.Set("current", page == null);
         foreach (var tab in workTabs)
         {
@@ -73,10 +79,17 @@ public sealed partial class MainWindow
             tab.Page.IsVisible = selected;
             tab.Header.Classes.Set("current", selected);
         }
+        RefreshTrafficSummary();
     }
 
     private void CloseWorkspace(Control page)
     {
+        if (page is JournalPane journal)
+        {
+            foreach (var child in workTabs.Select(item => item.Page).OfType<SummaryPage>()
+                .Where(summary => summary.OwnerPane == journal).ToArray()) CloseWorkspace(child);
+            if (journalPane == journal) ActivateJournal(null);
+        }
         int index = workTabs.FindIndex(item => item.Page == page);
         if (index < 0) return;
         var tab = workTabs[index];

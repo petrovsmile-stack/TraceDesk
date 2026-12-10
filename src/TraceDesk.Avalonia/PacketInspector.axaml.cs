@@ -142,8 +142,23 @@ public sealed partial class PacketInspector : UserControl
 
     internal void Show(Exchange? exchange)
     {
-        var packet = response ? exchange?.Response : exchange?.Request;
-        bool webSocket = exchange?.IsWebSocket == true;
+        bool failed = exchange?.IsTlsFailure == true;
+        TlsFailurePanel.IsVisible = failed;
+        Tabs.IsVisible = !failed;
+        bool handshakeFailed = failed && exchange!.TlsStage == ClientTlsStage.Handshake;
+        TlsCertificateSettings.IsVisible = response && journalLayout && handshakeFailed;
+        TlsFailureText.Text = "";
+        if (failed && exchange != null)
+        {
+            string stage = handshakeFailed ? "Согласование TLS" : "TLS установлен. Ожидание первого HTTP-запроса";
+            TlsFailureText.Text = response
+                ? $"{stage} · Клиент → TraceDesk\n{exchange.TlsError}" +
+                    (handshakeFailed ? "\n\nПроверьте, доверяет ли клиент сертификату TraceDesk." : "")
+                : $"{exchange.JournalStatus} · {exchange.JournalAddress}\n{JournalFormat.FormatTime(exchange.Started)} · {exchange.Source.DisplayName}\nHTTP-запрос не получен.";
+        }
+        var httpExchange = failed ? null : exchange;
+        var packet = response ? httpExchange?.Response : httpExchange?.Request;
+        bool webSocket = httpExchange?.IsWebSocket == true;
         apiBodySchema = null;
         jsonBody = null;
         bodyIssue = null;
@@ -153,7 +168,7 @@ public sealed partial class PacketInspector : UserControl
         bodyPending = packet != null && !webSocket;
         jsonContentType = packet is not null && !webSocket && HttpInspectorData.ContentType(packet)
             .Contains("json", StringComparison.OrdinalIgnoreCase);
-        UpdatePreviews(exchange);
+        UpdatePreviews(httpExchange);
         RefreshTimings();
         var fields = packet?.Headers;
         if (journalLayout)
@@ -165,7 +180,7 @@ public sealed partial class PacketInspector : UserControl
         else
         {
             headers.LoadInspectorText(string.Join(newline, (fields ?? []).Select(h => $"{h.Name}: {h.Value}")));
-            ResetJsonQueries(exchange);
+            ResetJsonQueries(httpExchange);
         }
         UpdateHeading();
         if (packet is null)

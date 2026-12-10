@@ -49,9 +49,15 @@ internal static class McpChecks
                 Require(unmasked.GetRawText().Contains("Bearer fixture-only", StringComparison.Ordinal),
                     "Explicit permission and opt-in must allow the fixture header.");
 
-                var rule = await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", status = 200, body = "{}" });
+                var rule = await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", status = 200, delayMs = 450, body = "{}" });
                 string ruleId = rule.GetProperty("rule").GetProperty("id").GetString()!;
                 string revision = rule.GetProperty("revision").GetString()!;
+                var saved = await Call("rule_get", new { kind = "map", id = ruleId });
+                Require(saved.GetProperty("rule").GetProperty("delayMs").GetInt32() == 450, "Map delay survives MCP create/get.");
+                await Call("rule_update", new { kind = "map", id = ruleId, revision, delayMs = -1 }, error: true);
+                var changed = await Call("rule_update", new { kind = "map", id = ruleId, revision, delayMs = 20 });
+                revision = changed.GetProperty("revision").GetString()!;
+                Require(session.Rules.Read().Maps.Single().DelayMs == 20, "MCP patches the stored map delay.");
                 await Call("rule_enable", new { kind = "map", id = ruleId, revision, enabled = true }, error: true);
                 service.AllowLoopbackActions = true;
                 await Call("rule_enable", new { kind = "map", id = ruleId, revision, enabled = true });

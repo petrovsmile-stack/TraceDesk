@@ -57,6 +57,11 @@ try
     }
     if (args is ["--verify-updates"]) return;
 
+    if (args.Length == 0 || args is ["--verify-bug-report"])
+    {
+        CheckBugReport(owner, directory.FullName);
+        if (args.Length != 0) { CheckTlsJournalRows(owner); return; }
+    }
     if (args is ["--verify-api-catalog"])
     {
         ApiCatalogChecks.Run(owner, directory.FullName);
@@ -65,6 +70,11 @@ try
     if (args is ["--verify-journal-autoscroll"])
     {
         CheckJournalAutoScrollSelection(owner);
+        return;
+    }
+    if (args is ["--verify-traffic-workspaces"])
+    {
+        CheckTrafficWorkspaces(owner);
         return;
     }
     if (args is ["--verify-reproduction-steps"])
@@ -133,6 +143,7 @@ try
     }
 
     CheckRuleEditors(owner);
+    if (args is ["--verify-rule-editors"]) return;
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
     var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
     Check(about.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "TraceDesk"),
@@ -1459,8 +1470,9 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Write("map-local/reply.json","HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 42\r\n\r\n{\"ok\":true}");
     var profile = ProxymanProfile.Read(source);
     Check(profile.Warnings.Count(w => w.Result == ProxymanProfile.Outcome.Skipped) == 3
-        && profile.Warnings.Single(w => w.Result == ProxymanProfile.Outcome.Adjusted).Entry == "map"
-        && profile.Included.SetEquals(["allow.test"]), "report distinguishes skipped entries from imported maps without delay");
+        && profile.Warnings.All(w => w.Result != ProxymanProfile.Outcome.Adjusted)
+        && profile.Maps.Single().Rule.DelayMs == 450
+        && profile.Included.SetEquals(["allow.test"]), "valid map delay is retained");
     var session = Field<TraceSession>(owner, "session");
     Window Open()
     {
@@ -1477,12 +1489,12 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Write("map-local/missing.json", "{}");
     preview.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Перечитать профиль"))
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    Wait(() => preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Замечания (3)"));
+    Wait(() => preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Замечания (2)"));
     Check(!preview.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == "missing"),
         "rereading the profile replaces resolved notices before import");
     preview.Close();
     Check(!session.Rules.Read().Maps.Any(), "cancel leaves destination rules intact");
-    void Apply(int added, bool skipMap = false)
+    void Apply(int added)
     {
         var dialog = Open();
         var sourceRow = (StackPanel)dialog.GetVisualDescendants().OfType<SelectableTextBlock>()
@@ -1492,27 +1504,19 @@ static void CheckProxymanImport(MainWindow owner, string directory)
         void Choose(string label) => sourceRow.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, label))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Choose("Преобразовать в хост");
-        if (skipMap)
-        {
-            var mapRow = (StackPanel)dialog.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Text == "map").Parent!;
-            mapRow.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Пропустить"))
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        }
         Choose("Пропустить");
         Choose("Преобразовать в хост");
         dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content,"Импортировать"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Wait(() => owner.FindControl<TextBlock>("Feedback")!.Text?.Contains($"Добавлено правил: {added}.") == true);
     }
-    Apply(2, skipMap: true);
-    Check(session.Rules.Read().Maps.Count == 0, "skipped map is not saved");
-    Apply(1);
+    Apply(3);
     var rules = session.Rules.Read();
     Check(rules.Breakpoints.Single() is { Enabled:false, Stage:"Response", Method:"GET" }
         && rules.Scripts.Single() is { ProxymanRequest:false, ProxymanResponse:true } && !rules.ScriptsEnabled,
         "group state, tool state, method and stages survive");
     var map = rules.Maps.Single();
-    Check(map.Status == 201 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
+    Check(map.Status == 201 && map.DelayMs == 450 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
         && File.ReadAllText(map.FilePath) == "{\"ok\":true}" && map.Headers.Single().Name == "Content-Type",
         "local response body, headers, status and matcher survive");
     using var journal = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "journal-ui.json")));
@@ -1929,6 +1933,271 @@ static void CheckImportedFileSources(MainWindow owner)
     session.Remove(session.Snapshot().Where(row => row.Host == "import.test").Select(row => row.Id));
     Call(owner, "RefreshJournal");
     Dispatcher.UIThread.RunJobs();
+}
+
+static void CheckTrafficWorkspaces(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var now = DateTimeOffset.UtcNow;
+    JournalImport.Entry Entry(string path, int status, int duration) => new(
+        new Packet { Url = "https://demo.test/" + path, Headers = [new("X-Source", "journal")] },
+        new Packet { Status = status, Text = """{"available":true}""", Headers = [new("Content-Type","application/json")] }, now, duration);
+    session.Import([Entry("one", 200, 1), Entry("two", 503, 60), Entry("three", 404, 15)]);
+    Call(owner, "RefreshJournal");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 3);
+    search.Text = "one";
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 1);
+    var first = journal.ItemsSource.Cast<Exchange>().Single();
+    journal.SelectedItem = first;
+    Call(owner, "DuplicateJournal", null, new RoutedEventArgs());
+    Wait(() => Equals(journal.SelectedItem, first) && search.Text == "one");
+    void Rename(string title)
+    {
+        var menu = owner.FindControl<MenuItem>("RenameJournalMenu")!;
+        Check(menu.IsEnabled, "rename is available for a journal copy");
+        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Wait(() => owner.OwnedWindows.Any(window => window.Title == "Переименовать вкладку журнала"));
+        var rename = owner.OwnedWindows.Single(window => window.Title == "Переименовать вкладку журнала");
+        rename.GetVisualDescendants().OfType<TextBox>().Single().Text = title;
+        rename.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Переименовать"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => !owner.OwnedWindows.Contains(rename));
+    }
+    Rename("Телефон");
+    search.Text = "two";
+    Wait(() => journal.ItemsSource.Cast<Exchange>().SingleOrDefault()?.Path == "/two");
+    var second = journal.ItemsSource.Cast<Exchange>().Single();
+    journal.SelectedItem = second;
+    Field<HashSet<string>>(owner, "hosts").Add("demo.test");
+    Call(owner, "ApplyFilters", false);
+    Call(owner, "OpenTrafficSummary", null, new RoutedEventArgs());
+    var panel = owner.FindControl<Panel>("ToolWorkspaces")!;
+    Wait(() => panel.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("5xx 1") == true));
+    var scope = panel.GetVisualDescendants().OfType<Expander>().Single();
+    Check(((TextBlock)scope.Header!).Text!.Contains("two") &&
+        panel.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.StartsWith("Телефон") == true),
+        "summary identifies named tab and search");
+    scope.IsExpanded = true;
+    Wait(() => scope.GetVisualDescendants().OfType<SelectableTextBlock>().Any(label =>
+        label.Text?.Contains("Поиск: «two»") == true && label.Text.Contains("Хосты: demo.test")));
+    panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Скопировать Markdown"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var markdown = owner.Clipboard!.TryGetTextAsync();
+    Wait(() => markdown.IsCompleted);
+    Check(markdown.Result is { } exported && exported.Contains("Телефон") && exported.Contains("Поиск: «two»") &&
+        exported.Contains("Хосты: demo.test"), "copied Markdown includes the two active restrictions and named tab");
+    var list = panel.GetVisualDescendants().OfType<ListBox>().Single();
+    list.SelectedIndex = 0;
+    panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Перейти к записи"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(search.Text == "two" && Equals(journal.SelectedItem, second), "summary opens original journal tab and row");
+    Call(owner, "ShowJournalWorkspace", null, new RoutedEventArgs());
+    Wait(() => search.Text == "one" && Equals(journal.SelectedItem, first));
+    session.Import([Entry("two/new/" + new string('x', 400), 200, 7)]);
+    Call(owner, "RefreshJournal");
+    Check(journal.ItemsSource.Cast<Exchange>().Single().Id == first.Id, "primary tab keeps its own search");
+    var header = owner.FindControl<StackPanel>("WorkspaceTabItems")!;
+    header.GetVisualDescendants().OfType<Button>().Single(button =>
+        AutomationProperties.GetName(button) == "Телефон" && AutomationProperties.GetHelpText(button)?.Contains("two") == true)
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => search.Text == "two" && journal.ItemsSource.Cast<Exchange>().Count() == 2 && Equals(journal.SelectedItem, second));
+    Call(owner, "DuplicateJournal", null, new RoutedEventArgs());
+    Rename("Браузер");
+    search.Text = "three";
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 1 && journal.ItemsSource.Cast<Exchange>().Single().Path == "/three");
+    var phone = header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Телефон");
+    var browser = header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Браузер");
+    Check(AutomationProperties.GetHelpText(browser)?.Contains("three") == true && AutomationProperties.GetHelpText(phone)?.Contains("two") == true,
+        "two named copies of the same host expose separate descriptions");
+    header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Закрыть вкладку «Браузер»")
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => search.Text == "two" && journal.ItemsSource.Cast<Exchange>().Count() == 2);
+    Field<HashSet<string>>(owner, "hosts").Clear();
+    Call(owner, "ApplyFilters", false);
+    Call(owner, "OpenTrafficSummary", null, new RoutedEventArgs());
+    Wait(() => !((TextBlock)scope.Header!).Text!.Contains("Хосты:"));
+    scope.IsExpanded = false;
+    owner.Width = 830;
+    owner.Height = 480;
+    owner.UpdateLayout();
+    Wait(() => list.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("/two/new/") == true));
+    var path = list.GetVisualDescendants().OfType<TextBlock>().Single(label => label.Text?.Contains("/two/new/") == true);
+    var line = (Grid)path.Parent!;
+    var metric = line.Children.OfType<TextBlock>().Single(label => label != path);
+    Check(path.TextTrimming == TextTrimming.CharacterEllipsis && metric.Text?.Contains("мс") == true &&
+        metric.Bounds.Width > 0 && metric.Bounds.Right <= list.Bounds.Width && path.Bounds.Right <= metric.Bounds.Left,
+        "right metric remains visible beside a long address at 830 pixels");
+    Call(owner, "ShowWorkspace", Field<Control>(owner, "journalPane"));
+    foreach (string command in new[] { "ClearJournal", "ClearJournalAndSteps" })
+    {
+        Call(owner, command, null, new RoutedEventArgs());
+        Wait(() => owner.OwnedWindows.Any(window => window.Title?.StartsWith("Очистить") == true));
+        var confirm = owner.OwnedWindows.Single(window => window.Title?.StartsWith("Очистить") == true);
+        Check(confirm.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("записей: 4") == true),
+            "shared clear shows total across tabs");
+        confirm.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Отмена"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => owner.OwnedWindows.All(window => window != confirm) && owner.FindControl<Button>("ClearJournalButton")!.IsEnabled);
+        Check(session.Snapshot().Length == 4, "cancel keeps rows in all tabs");
+    }
+    var summary = TrafficSummary.Create(System.Collections.Immutable.ImmutableList.Create(first, second));
+    Check(summary.Http == 2 && summary.ServerErrors.Single().Id == second.Id && summary.Slow[0].Id == second.Id &&
+        summary.Markdown("Выборка", 3).Contains($"№{second.Id}"), "summary ranks and exports matching exchanges");
+    var snapshot = ToolScriptPreview.Capture(second);
+    Check(snapshot.Description.Contains($"№{second.Id}") && snapshot.Request.Url == second.Request.Url &&
+        snapshot.Request.Headers.Contains(new Header("X-Source", "journal")) && snapshot.Response.Status == 503, "script preview uses selected exchange");
+    foreach (var example in ScriptExamples.All)
+        foreach (bool compatible in new[] { false, true })
+        {
+            var rule = compatible ? new ScriptRule { Format = ScriptRule.ProxymanFormat, ProxymanCode = example.CompatibleCode,
+                ProxymanRequest = !example.Response, ProxymanResponse = example.Response }
+                : new ScriptRule { RequestCode = example.Response ? "" : example.NativeCode, ResponseCode = example.Response ? example.NativeCode : "" };
+            var result = Task.Run(() => RuleEngine.PreviewScriptAsync(rule, snapshot.Request, snapshot.Response, default)).GetAwaiter().GetResult();
+            Check(!result.Log.Any(line => line.Contains("Ошибка скрипта")) && (example == ScriptExamples.All[0]
+                ? result.Request.Headers.Contains(new Header("X-Test", "local")) : example == ScriptExamples.All[1]
+                ? result.Response.Text.Contains("false") : result.Log.Any(line => line.Contains("503"))), "executable example " + example.Title);
+        }
+    Check(second.Response.Text.Contains("true"), "preview leaves the captured exchange intact");
+    header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Закрыть вкладку «Телефон»")
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => search.Text == "one" && Equals(journal.SelectedItem, first));
+    Console.WriteLine("Traffic workspace, summary and script example checks passed.");
+    search.Text = "";
+    session.Import(Enumerable.Range(0, 130).Select(i => Entry("scroll/" + i, 200, i)));
+    Call(owner, "RefreshJournal");
+    Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 134);
+    owner.FindControl<CheckBox>("AutoScroll")!.IsChecked = false;
+    journal.ScrollIntoView(journal.ItemsSource.Cast<Exchange>().ElementAt(80), null);
+    owner.UpdateLayout();
+    long FirstVisible()
+    {
+        var viewport = journal.GetVisualDescendants().OfType<DataGridRowsPresenter>().Single();
+        return viewport.GetVisualDescendants().OfType<DataGridRow>().Where(row =>
+            row.IsVisible && row.TranslatePoint(default, viewport) is { } point && point.Y < viewport.Bounds.Height &&
+            point.Y + row.Bounds.Height > 0).OrderBy(row => row.Index).Select(row => ((Exchange)row.DataContext!).Id).First();
+    }
+    long originalAnchor = FirstVisible();
+    Call(owner, "DuplicateJournal", null, new RoutedEventArgs());
+    Wait(() => { owner.UpdateLayout(); return FirstVisible() == originalAnchor; });
+    journal.ScrollIntoView(journal.ItemsSource.Cast<Exchange>().ElementAt(10), null);
+    owner.UpdateLayout();
+    Check(FirstVisible() != originalAnchor, "journal copy scrolls independently");
+    Call(owner, "ShowJournalWorkspace", null, new RoutedEventArgs());
+    Wait(() => { owner.UpdateLayout(); return FirstVisible() == originalAnchor; });
+    Console.WriteLine("Restored the original first visible row in a long journal.");
+    CheckExampleInsertion(owner, second);
+    CheckCompactMap(owner, second);
+}
+
+static void CheckCompactMap(MainWindow owner, Exchange entry)
+{
+    owner.Width = 830;
+    owner.Height = 480;
+    Call(owner, "OpenMapEditor", null, entry);
+    var editor = Field<Control>(owner, "activeWorkspace");
+    Wait(() => { owner.UpdateLayout(); return editor.GetVisualDescendants().OfType<ToolTextEditor>().Any(); });
+    var body = editor.GetVisualDescendants().OfType<ToolTextEditor>().Single();
+    var delay = editor.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Задержка ответа, мс");
+    var save = editor.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Сохранить");
+    Wait(() => { owner.UpdateLayout(); return body.TextArea.TextView.Bounds.Height >= body.TextArea.TextView.DefaultLineHeight * 3; });
+    delay.Text = "ошибка";
+    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => editor.GetVisualDescendants().OfType<ScrollViewer>().Any(scroll => scroll.GetVisualDescendants().OfType<TextBlock>()
+        .Any(label => label.IsEffectivelyVisible && label.Text?.StartsWith("Введите целую задержку") == true)));
+    Check(delay.IsFocused, "invalid delay is identified in the parameters and focused");
+    delay.Text = "3000";
+    body.Text = """{"available":"changed"}""";
+    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var map = Field<TraceSession>(owner, "session").Rules.Read().Maps.Single(rule => rule.DelayMs == 3000);
+    Check(File.ReadAllText(map.FilePath) == body.Text, "compact map editor saves delay and edited response");
+    double compact = body.TextArea.TextView.Bounds.Height;
+    var app = (App)Application.Current!;
+    app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+    owner.UpdateLayout();
+    var parameters = editor.GetVisualDescendants().OfType<ScrollViewer>().First(scroll => scroll.GetVisualDescendants().Contains(delay));
+    Check(parameters.Extent.Height > parameters.Viewport.Height && save.IsEffectivelyVisible, "large-font parameters can scroll while save stays available");
+    parameters.Offset = new Vector(0, parameters.Extent.Height);
+    Wait(() => parameters.Offset.Y > 0);
+    app.ApplyAppearance(new());
+    owner.Width = 1150;
+    owner.Height = 760;
+    Wait(() => { owner.UpdateLayout(); return body.TextArea.TextView.Bounds.Height > compact; });
+    Call(owner, "CloseWorkspace", editor);
+    Call(owner, "OpenMapEditor", map, null);
+    var reopened = Field<Control>(owner, "activeWorkspace");
+    Wait(() => reopened.GetVisualDescendants().OfType<ToolTextEditor>().Any());
+    Check(reopened.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Задержка ответа, мс").Text == "3000" &&
+        reopened.GetVisualDescendants().OfType<ToolTextEditor>().Single().Text == body.Text, "delay and body survive reopening the map editor");
+    Call(owner, "OpenMaps", null, new RoutedEventArgs());
+    var maps = Field<Control>(owner, "activeWorkspace");
+    Wait(() => maps.GetVisualDescendants().OfType<DataGrid>().Any(table => table.Columns.Any(column => Equals(column.Header, "Задержка, мс"))) &&
+        maps.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "3000"));
+    Console.WriteLine("Map body visible at 830×480 and expands at 1150×760.");
+}
+
+static void CheckExampleInsertion(MainWindow owner, Exchange entry)
+{
+    Call(owner, "OpenScriptEditor", null, entry);
+    var editor = owner.GetVisualDescendants().OfType<ScriptRuleEditor>().Single();
+    var tabs = editor.GetVisualDescendants().OfType<TabControl>().Single();
+    var request = (ToolTextEditor)((TabItem)tabs.Items[0]!).Content!;
+    var response = (ToolTextEditor)((TabItem)tabs.Items[1]!).Content!;
+    const string userCode = "console.log('мой код');\n";
+    request.Text = "// исходный запрос";
+    response.Text = userCode;
+    response.CaretOffset = userCode.Length;
+    int savedRules = Field<TraceSession>(owner, "session").Rules.Read().Scripts.Count;
+    Window Examples()
+    {
+        Click(editor, "Примеры…");
+        Wait(() => owner.OwnedWindows.Any(window => window.Title == "Примеры скриптов"));
+        return owner.OwnedWindows.Single(window => window.Title == "Примеры скриптов");
+    }
+    static void Click(Control control, string label) =>
+        control.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, label) || AutomationProperties.GetName(button) == label)
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var dialog = Examples();
+    var choices = dialog.GetVisualDescendants().OfType<ComboBox>().Single();
+    choices.SelectedIndex = 1;
+    Check(dialog.GetVisualDescendants().OfType<ToolTextEditor>().Single().Text == ScriptExamples.All[1].NativeCode,
+        "example dialog previews the selected code");
+    Click(dialog, "Вставить");
+    Wait(() => tabs.SelectedIndex == 1 && response.Text.Contains("JSON.parse"));
+    Check(response.Text.StartsWith(userCode) && request.Text == "// исходный запрос", "insertion targets the response and preserves existing text");
+    response.Undo();
+    Check(response.Text == userCode, "one undo restores the entire original draft");
+    dialog = Examples();
+    Click(dialog, "Отмена");
+    Wait(() => !owner.OwnedWindows.Contains(dialog));
+    Check(request.Text == "// исходный запрос" && response.Text == userCode &&
+        Field<TraceSession>(owner, "session").Rules.Read().Scripts.Count == savedRules, "cancel and insertion keep the rule unsaved");
+    editor.GetVisualDescendants().OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == "Формат скрипта")
+        .SelectedItem = ScriptRule.ProxymanFormat;
+    var original = (ToolTextEditor)((TabItem)tabs.Items[0]!).Content!;
+    const string hook = """function onResponse(context, url, request, response) { response.headers["X-Original"] = "yes"; return response; }""";
+    original.Text = hook;
+    foreach (int caret in new[] { hook.IndexOf("return", StringComparison.Ordinal), hook.Length })
+    {
+        original.CaretOffset = caret;
+        dialog = Examples();
+        dialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 2;
+        Click(dialog, "Открыть в новом черновике");
+        Wait(() => Field<Control>(owner, "activeWorkspace") is ScriptRuleEditor fresh && fresh != editor);
+        var draft = Field<ScriptRuleEditor>(owner, "activeWorkspace");
+        var code = (ToolTextEditor)((TabItem)draft.GetVisualDescendants().OfType<TabControl>().Single().Items[0]!).Content!;
+        Check(original.Text == hook && code.Text == ScriptExamples.All[2].CompatibleCode, "separate draft preserves occupied Proxyman handler");
+        var capture = ToolScriptPreview.Capture(entry);
+        ScriptPreview Run(string script) => Task.Run(() => RuleEngine.PreviewScriptAsync(new ScriptRule {
+            Format = ScriptRule.ProxymanFormat, ProxymanCode = script, ProxymanRequest = false, ProxymanResponse = true
+        }, capture.Request, capture.Response, default)).GetAwaiter().GetResult();
+        Check(Run(original.Text).Response.Headers.Contains(new Header("X-Original", "yes")) &&
+            Run(code.Text).Log.Any(line => line.Contains("503")) && Field<TraceSession>(owner, "session").Rules.Read().Scripts.Count == savedRules,
+            "both Proxyman drafts execute their own handler while remaining unsaved");
+        Click(draft, "Закрыть");
+        Wait(() => Field<Control>(owner, "activeWorkspace") == editor);
+    }
 }
 
 static void CheckJournalAutoScrollSelection(MainWindow owner)
@@ -3796,8 +4065,16 @@ static void CheckRuleEditors(MainWindow owner)
     Press(mapWarning);
     Check(!mapWarning.IsEffectivelyVisible && engine.Read().MapsEnabled && !engine.Read().Maps.Single().Enabled,
         "warning action enables the map tool without saving the draft");
+    var delay = mapEditor.GetVisualDescendants().OfType<TextBox>()
+        .Single(box => AutomationProperties.GetName(box) == "Задержка ответа, мс");
+    delay.Text = "-1";
     Press(mapSave);
-    Check(!mapSave.IsEnabled && engine.Read().Maps.Single().Enabled, "saving a map resets the draft");
+    Check(mapSave.IsEnabled && engine.Read().Maps.Single().DelayMs == 0 &&
+        mapEditor.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("Введите целую задержку") == true),
+        "invalid delay keeps the draft open and the old map intact");
+    delay.Text = "450";
+    Press(mapSave);
+    Check(!mapSave.IsEnabled && engine.Read().Maps.Single() is { Enabled: true, DelayMs: 450 }, "saving a map persists the delay and resets the draft");
     Call(owner, "CloseWorkspace", mapEditor);
 
     Call(owner, "OpenScriptEditor", script, null);
@@ -3839,6 +4116,125 @@ static T Field<T>(object target, string name) =>
 static void Call(object target, string name, params object?[] args) =>
     target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
         .Single(x => x.Name == name && x.GetParameters().Length == args.Length).Invoke(target, args);
+
+static void CheckTlsJournalRows(MainWindow owner)
+{
+    owner.Width = 830;
+    owner.Height = 480;
+    var session = Field<TraceSession>(owner, "session");
+    foreach (var stage in new[] { ClientTlsStage.Handshake, ClientTlsStage.FirstRequest })
+        Call(session, "RecordClientTlsFailure", new Uri("https://phone.example.test:8443"), "Телефон",
+            DateTimeOffset.UtcNow, 12L, stage, "Соединение закрыто");
+    Call(owner, "RefreshJournal");
+    var grid = owner.FindControl<DataGrid>("Journal")!;
+    var status = grid.Columns.Single(column => Equals(column.Header, "Статус"));
+    status.Width = new DataGridLength(status.MinWidth);
+    foreach (var row in session.Snapshot().Where(row => row.IsTlsFailure))
+    {
+        Wait(() => grid.ItemsSource.Cast<Exchange>().Any(item => item.Id == row.Id));
+        grid.SelectedItem = row;
+        grid.ScrollIntoView(row, status);
+        owner.UpdateLayout();
+        var label = grid.GetVisualDescendants().OfType<TextBlock>().Single(item =>
+            ReferenceEquals(item.DataContext, row) && item.Text == row.ShortJournalStatus);
+        var cell = label.GetVisualAncestors().OfType<DataGridCell>().First();
+        var right = label.TranslatePoint(new Point(label.TextLayout.Width, 0), cell)!.Value.X;
+        Check(right <= cell.Bounds.Width + 1 && AutomationProperties.GetName(label) == row.JournalStatus,
+            "compact TLS status fits minimum column with full accessible label: " + row.JournalStatus);
+        Check(owner.FindControl<SelectableTextBlock>("ConnectionAddress")!.Text == "phone.example.test:8443" &&
+            !owner.FindControl<UrlPreview>("ExchangeUrl")!.IsVisible && row.Request.Method == "" && row.Path == "",
+            "TLS selection displays the real endpoint and no HTTP URL or path");
+    }
+}
+
+static void CheckBugReport(MainWindow owner, string directory)
+{
+    Call(owner, "PrepareBugReport", null, new RoutedEventArgs());
+    var report = owner.OwnedWindows.OfType<BugReportWindow>().Single();
+    var description = report.FindControl<TextBox>("Description")!;
+    var preview = report.FindControl<TextBox>("Preview")!;
+    var runtime = report.FindControl<CheckBox>("RuntimeInfo")!;
+    var capture = report.FindControl<CheckBox>("CaptureInfo")!;
+    var app = (App)Application.Current!;
+    var theme = app.CurrentThemeKey;
+    try
+    {
+        report.Width = 430;
+        report.Height = 390;
+        foreach (string key in new[] { "Paper", "GrayDark", "Harbor" })
+        {
+            app.ApplyTheme(key);
+            Wait(() => preview.Bounds.Height > 0 && runtime.IsEffectivelyVisible && capture.IsEffectivelyVisible);
+        }
+        description.Text = "Проблема при переключении вкладок\nШаг 2";
+        Wait(() => preview.Text?.Contains("Шаг 2") == true);
+        Check(preview.IsReadOnly && preview.Text!.Contains("Версия TraceDesk") && !preview.Text.Contains("Среда —") &&
+            !preview.Text.Contains("Захват —") && !preview.Text.Contains(directory), "report begins with safe default fields");
+        runtime.IsChecked = true;
+        capture.IsChecked = true;
+        Wait(() => preview.Text!.Contains("Среда —") && preview.Text.Contains("Захват —"));
+        capture.IsChecked = false;
+        string path = Path.Combine(directory, "report.md");
+        var failed = report.SavePreview(Path.Combine(directory, "missing-directory", "report.md"));
+        Wait(() => failed.IsCompleted);
+        Check(failed.GetAwaiter().GetResult() == null && !owner.FindControl<Grid>("SavedReportNotice")!.IsVisible && report.FindControl<TextBlock>("ErrorText")!.IsVisible &&
+            description.Text!.Contains("Шаг 2"), "report remains editable after a write failure");
+        var saved = report.SavePreview(path);
+        Wait(() => saved.IsCompleted);
+        Check(saved.GetAwaiter().GetResult() == path && File.ReadAllText(path) == preview.Text && !preview.Text!.Contains("Захват —"),
+            "retry saves exactly the visible Markdown with selected diagnostics");
+        report.Close(saved.GetAwaiter().GetResult());
+        var notice = owner.FindControl<Grid>("SavedReportNotice")!;
+        Wait(() => notice.IsVisible);
+        Check(owner.FindControl<TextBlock>("SavedReportName")!.Text!.Contains(Path.GetFileName(path)) &&
+            !File.ReadAllText(path).Contains(path), "saved report identifies the chosen file without adding its path to Markdown");
+        var copyPath = owner.FindControl<Button>("CopyReportPath")!;
+        Wait(() => copyPath.IsFocused);
+        copyPath.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var readPath = owner.Clipboard!.TryGetTextAsync();
+        Wait(() => readPath.IsCompleted);
+        Check(readPath.GetAwaiter().GetResult() == path, "copy report path uses the chosen local file");
+        Call(owner, "PrepareBugReport", null, new RoutedEventArgs());
+        var cancelled = owner.OwnedWindows.OfType<BugReportWindow>().Single();
+        cancelled.Close();
+        Wait(() => !owner.OwnedWindows.Contains(cancelled));
+        Check(!notice.IsVisible, "cancelled report offers no previous file action");
+    }
+    finally { if (report.IsVisible) report.Close(); app.ApplyTheme(theme); }
+
+    var request = owner.FindControl<PacketInspector>("RequestInspector")!;
+    var response = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var failure = new Exchange { Request = new Packet { Url = "https://phone.example.test/", Method = "", HttpVersion = "" },
+        TlsError = "Соединение прервано клиентом.", TlsStage = ClientTlsStage.FirstRequest, Started = DateTimeOffset.Now };
+    request.Show(failure);
+    response.Show(failure);
+    Check(!response.FindControl<TabControl>("Tabs")!.IsVisible && request.FindControl<SelectableTextBlock>("TlsFailureText")!.Text!.Contains("phone.example.test:443") &&
+        response.FindControl<SelectableTextBlock>("TlsFailureText")!.Text!.Contains("Ожидание первого HTTP-запроса") &&
+        response.FindControl<SelectableTextBlock>("TlsFailureText")!.Text!.Contains(failure.TlsError), "TLS panels display authority, observed stage and cause");
+    var detail = response.FindControl<SelectableTextBlock>("TlsFailureText")!;
+    var cert = response.FindControl<Button>("TlsCertificateSettings")!;
+    Check(failure.ShortJournalStatus == "Закрыт" && failure.Path == "" && failure.JournalAddress == "phone.example.test:443" &&
+        detail.Text!.Contains("TLS установлен") && !detail.Text.Contains("сертификат") && !cert.IsVisible,
+        "closed TLS before HTTP has a compact status, endpoint and no handshake advice");
+    var handshake = new Exchange { Request = new Packet { Url = "https://[::1]:8443/", Method = "" },
+        TlsError = "Ошибка согласования.", TlsStage = ClientTlsStage.Handshake };
+    foreach (var key in new[] { "Paper", "Harbor" })
+    {
+        app.ApplyTheme(key);
+        response.Show(handshake);
+        Check(handshake.ShortJournalStatus == "Сбой" && handshake.JournalAddress == "[::1]:8443" && cert.IsVisible &&
+            detail.Text!.Contains(handshake.TlsError) && detail.Text.Contains("сертификат"), "handshake failure preserves diagnostic details in " + key);
+    }
+    cert.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => owner.OwnedWindows.Any(window => window.Title == "Сертификат HTTPS"));
+    owner.OwnedWindows.Single(window => window.Title == "Сертификат HTTPS").Close();
+    app.ApplyTheme(theme);
+    request.Show(null);
+    response.Show(null);
+    Check(response.FindControl<TabControl>("Tabs")!.IsVisible && !response.FindControl<ScrollViewer>("TlsFailurePanel")!.IsVisible,
+        "ordinary HTTP tabs return after leaving TLS row");
+    Console.WriteLine("PASS  Bug report preview, categories, retry, themes and TLS inspector");
+}
 
 static void Wait(Func<bool> done)
 {

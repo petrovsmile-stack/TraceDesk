@@ -54,6 +54,8 @@ internal readonly record struct JournalSource(string Name, bool IsFile = false)
     private static StringComparer NameComparer(bool isFile) => isFile ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 }
 
+public enum ClientTlsStage { Handshake, FirstRequest }
+
 public sealed class Exchange
 {
     private volatile Uri? cachedAddress;
@@ -78,7 +80,11 @@ public sealed class Exchange
     public string? SourceName => ImportedFileName ?? ClientApplication;
     internal JournalSource Source => new(SourceName ?? "", ImportedFileName != null);
     public string Host => Address?.Host ?? "";
-    public string Path => Address?.AbsolutePath ?? "";
+    public string Path => IsTlsFailure ? "" : Address?.AbsolutePath ?? "";
+    public string JournalAddress => IsTlsFailure && Address is { } peer ? $"{peer.Host}:{peer.Port}" : Request.Url;
+    public string ShortJournalStatus => IsTlsFailure
+        ? (TlsStage == ClientTlsStage.Handshake ? "Сбой" : "Закрыт")
+        : JournalStatus;
     public string Query => Address?.Query.TrimStart('?') ?? "";
     public bool UrlContains(string value) =>
         Request.Url.Contains(value, StringComparison.OrdinalIgnoreCase) ||
@@ -131,10 +137,16 @@ public sealed class Exchange
     internal bool? StoredImageResponse { get; init; }
     internal JournalResourceType? StoredResourceType { get; init; }
     internal bool IsWebSocket => Socket != null || Address?.Scheme is "ws" or "wss";
-    internal JournalResourceType ResourceType => IsTunnel || IsWebSocket
+    internal JournalResourceType ResourceType => IsTlsFailure || IsTunnel || IsWebSocket
         ? JournalResourceType.Other : StoredResourceType ?? JournalResource.Detect(Request, Response, Path);
     public bool RequestTruncated => RequestBytes > Request.StoredLength;
     public bool ResponseTruncated => ResponseBytes > Response.StoredLength;
+    public ClientTlsStage TlsStage { get; init; }
+    public string? TlsError { get; init; }
+    public bool IsTlsFailure => TlsError != null;
+    public string JournalStatus => IsTlsFailure
+        ? (TlsStage == ClientTlsStage.Handshake ? "Ошибка TLS" : "TLS без HTTP")
+        : Response.Status.ToString();
     public bool IsTunnel { get; init; }
     public SocketHistory? Socket { get; init; }
     public string Note { get; init; } = "";

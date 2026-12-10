@@ -18,6 +18,7 @@ internal sealed class JournalView : Collection<Exchange>, INotifyCollectionChang
     internal JournalView(IEnumerable<Exchange> sorted) : this(sorted.ToImmutableList().ToBuilder()) { }
     private JournalView(ImmutableList<Exchange>.Builder tree) : base(tree) => this.tree = tree;
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
+    internal ImmutableList<Exchange> Snapshot() => tree.ToImmutable();
 
     internal bool ContainsSorted(Exchange row) => tree.BinarySearch(row, Order) >= 0;
     internal void InsertSorted(Exchange row)

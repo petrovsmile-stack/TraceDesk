@@ -21,7 +21,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
     private bool disposed;
 
     internal ScriptRuleEditor(Window owner, RuleEngine engine, ScriptRule rule, bool editing, bool newFromExchange,
-        Action<ScriptRule> saved, Action close)
+        Action<ScriptRule> saved, Action close, Exchange? source, Action<ScriptRule> openExampleDraft)
     {
         this.engine = engine;
         Margin = new Thickness(12, 8, 12, 10);
@@ -66,7 +66,29 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         var formatBar = new DockPanel();
         var onRequest = new CheckBox { Content = "Запрос", IsChecked = rule.ProxymanRequest };
         var onResponse = new CheckBox { Content = "Ответ", IsChecked = rule.ProxymanResponse };
-        var selectors = Row(Label("Формат"), format, openFile, onRequest, onResponse);
+        var examples = Button("Примеры…", async () =>
+        {
+            bool compatible = IsProxyman();
+            bool separateDraft = compatible && !string.IsNullOrWhiteSpace(imported.Text);
+            if (await ScriptExamples.Choose(owner, compatible, onRequest.IsChecked == true,
+                onResponse.IsChecked == true, separateDraft) is not { } example || disposed) return;
+            if (separateDraft)
+            {
+                openExampleDraft(new ScriptRule { Name = example.Title, Enabled = false, Pattern = fields.Url,
+                    Method = fields.MethodValue, MatchKind = fields.MatchKind, Format = ScriptRule.ProxymanFormat,
+                    ProxymanCode = example.CompatibleCode, ProxymanRequest = !example.Response, ProxymanResponse = example.Response });
+                return;
+            }
+            var editor = compatible ? imported : example.Response ? response : request;
+            if (!compatible) tabs.SelectedIndex = example.Response ? 1 : 0;
+            string snippet = compatible ? example.CompatibleCode : example.NativeCode;
+            editor.Document.Replace(editor.SelectionStart, editor.SelectionLength, snippet + Environment.NewLine);
+            editor.Focus();
+        });
+        var selectors = Row(Label("Формат"), format, examples, openFile, onRequest, onResponse);
+        void UpdateExamples() => examples.IsEnabled = !IsProxyman() || onRequest.IsChecked == true || onResponse.IsChecked == true;
+        onRequest.IsCheckedChanged += (_, _) => UpdateExamples();
+        onResponse.IsCheckedChanged += (_, _) => UpdateExamples();
         DockPanel.SetDock(selectors, Dock.Left);
         help.Margin = new Thickness(8, 0, 0, 0);
         formatBar.Children.Add(selectors);
@@ -77,6 +99,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         void SetFormat()
         {
             bool compatible = IsProxyman();
+            UpdateExamples();
             if (compatible && tabs.SelectedItem is TabItem selected && Array.IndexOf(nativeTabs, selected) >= 0)
                 nativeIndex = tabs.SelectedIndex;
             openFile.IsVisible = compatible;
@@ -213,14 +236,15 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             saved(updated);
             Message(status, "Правило сохранено", "SocketOutgoing");
         }
-        void Preview()
+        async void Preview()
         {
-            Run(() =>
+            try
             {
                 var updated = ReadRule();
                 Validate(updated);
-                _ = ToolScriptPreview.Show(owner, updated);
-            });
+                await ToolScriptPreview.Show(owner, updated, source);
+            }
+            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
         }
 
         Add(this, Footer(status, Button("Проверить синтаксис", () => Run(() =>

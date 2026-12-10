@@ -143,7 +143,8 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
     private static object EntrySummary(Exchange row, bool sensitive) => new
     {
         row.Id, url = Url(row.Request.Url, sensitive), row.Host, row.Path, row.Started, row.DurationMs, row.Encrypted,
-        method = row.Request.Method, status = row.Response.Status, row.IsTunnel, webSocket = row.Socket != null,
+        method = row.IsTlsFailure ? null : row.Request.Method, status = row.IsTlsFailure ? (int?)null : row.Response.Status,
+        row.IsTlsFailure, row.IsTunnel, webSocket = row.Socket != null,
         row.Alias, row.Comment, row.Note, row.ClientApplication, row.ParentId, row.RequestBytes, row.ResponseBytes
     };
 
@@ -155,6 +156,7 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
 
     private static object ExchangeData(Exchange row, bool sensitive)
     {
+        if (row.IsTlsFailure) return new { exchange = EntrySummary(row, sensitive), tlsStage = row.TlsStage.ToString(), tlsError = row.TlsError };
         var result = new { exchange = EntrySummary(row, sensitive), request = PacketData(row.Request, sensitive),
             response = PacketData(row.Response, sensitive), row.RequestTruncated, row.ResponseTruncated };
         return result;
@@ -184,6 +186,7 @@ internal sealed partial class McpService(TraceSession session, CancellationToken
         {
             "response" => true, "request" => false, _ => throw new ArgumentException("Укажите сторону request или response.")
         };
+        if (row.IsTlsFailure) throw new InvalidOperationException("HTTP-обмен отсутствует из-за ошибки TLS.");
         if (row.IsTunnel) throw new InvalidOperationException("Для этого TLS-туннеля сохранены только метаданные.");
         var packet = response ? row.Response : row.Request;
         var incoming = raw && !response ? row.IncomingRequest : null;

@@ -112,6 +112,8 @@ public sealed partial class MainWindow
 
     private void WriteJournalConfiguration(JournalConfiguration configuration)
     {
+        if (journalPane != null && primaryJournalState is { } primary)
+            configuration = configuration with { Filter = primary.Filter, AppliedFilterSetName = primary.SetName };
         string temp = JournalConfigPath + ".tmp";
         try
         {

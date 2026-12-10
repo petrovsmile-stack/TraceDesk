@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     private async void RefreshApiHints(Exchange? entry)
     {
         SetApiHintsStatus(null);
-        if (!journalConfig.ApiHintsEnabled || entry == null)
+        if (!journalConfig.ApiHintsEnabled || entry == null || entry.IsTlsFailure)
         {
             RequestInspector.SetApiHints(null);
             ResponseInspector.SetApiHints(null);

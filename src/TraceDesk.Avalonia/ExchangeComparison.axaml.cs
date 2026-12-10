@@ -401,7 +401,7 @@ public sealed partial class ExchangeComparison : UserControl
         UpdateComments();
 
         static string Details(Exchange? entry) => entry == null ? "" :
-            $"#{entry.Id} · {entry.Request.Method} · {entry.Response.Status} · {JournalFormat.FormatTime(entry.Started)} · {JournalFormat.FormatDuration(entry.DurationMs)}";
+            $"#{entry.Id} · {entry.Request.Method} · {entry.JournalStatus} · {JournalFormat.FormatTime(entry.Started)} · {JournalFormat.FormatDuration(entry.DurationMs)}";
     }
 
     private void UpdateComments()

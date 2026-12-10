@@ -7,6 +7,7 @@ if (args.Contains("--benchmark-http-keepalive")) { await TimingBenchmark.CheckKe
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
 if (args.Contains("--verify-har-curl")) { await HarCurlChecks.Run(); return; }
 if (args.Contains("--verify-websocket")) { await TransportChecks.CheckSocketCapture(); return; }
+if (args.Contains("--verify-client-tls")) { await TransportChecks.CheckClientTlsFailure(); return; }
 if (args.Contains("--verify-https")) { await TransportChecks.RunAsync(); return; }
 if (args.Contains("--verify-phone-certificate")) { await SessionChecks.CheckPhoneCertificate(); return; }
 if (args.Contains("--verify-system-proxy")) { SystemProxyChecks.Run(); return; }

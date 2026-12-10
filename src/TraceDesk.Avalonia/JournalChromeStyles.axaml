@@ -81,6 +81,10 @@
     <Setter Property="Margin" Value="5,0,0,0" />
     <Setter Property="Padding" Value="5,0,0,0" />
   </Style>
+  <Style Selector="DataGrid.compactJournal Border.journalStatus.tlsEvent">
+    <Setter Property="Margin" Value="3,0" />
+    <Setter Property="Padding" Value="2,0" />
+  </Style>
   <Style Selector="Border.journalStatus.socketOpen">
     <Setter Property="ToolTip.Tip" Value="WebSocket открыт" />
     <Setter Property="AutomationProperties.ItemStatus" Value="WebSocket открыт" />

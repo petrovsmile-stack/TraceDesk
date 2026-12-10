@@ -71,7 +71,7 @@ internal static class JournalFilters
             {
                 "URL" => exact ? Test(row.Request.Url) : row.UrlContains(Value),
                 "Хост" => Test(row.Host), "Путь" => Test(row.Path), "Метод" => Test(row.Request.Method),
-                "Статус" => Test(row.Response.Status.ToString()), "Алиас" => Test(row.Alias),
+                "Статус" => Test(row.JournalStatus), "Алиас" => Test(row.Alias),
                 "Тело запроса" => Test(row.Request.Text), "Тело ответа" => Test(row.Response.Text),
                 "Заголовки запроса" => Test(Headers(row.Request)), "Заголовки ответа" => Test(Headers(row.Response)),
                 _ => false

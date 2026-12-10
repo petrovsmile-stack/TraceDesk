@@ -94,7 +94,7 @@
     </TabControl>
     <TextBlock x:Name="Caption" Foreground="{DynamicResource JournalText}" FontSize="{DynamicResource SecondaryFontSize}"
                Margin="7,6,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
-    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0"
+    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0" IsVisible="{Binding #Tabs.IsVisible}"
                 HorizontalAlignment="Right" VerticalAlignment="Top">
       <ToggleButton x:Name="TreeWrap" Classes="inspectorAction" IsVisible="{Binding #TreeTab.IsSelected}"
                     ToolTip.Tip="Перенос строк" AutomationProperties.Name="Перенос строк">
@@ -114,5 +114,12 @@
         <ComboBoxItem Content="Исходящие" Tag="К серверу" />
       </ComboBox>
     </StackPanel>
+    <ScrollViewer x:Name="TlsFailurePanel" IsVisible="False" Background="{DynamicResource Surface}">
+      <StackPanel Margin="12" Spacing="6">
+        <SelectableTextBlock x:Name="TlsFailureText" TextWrapping="Wrap" />
+        <Button x:Name="TlsCertificateSettings" IsVisible="False" Classes="tool" HorizontalAlignment="Left"
+                Content="Открыть настройки сертификата…" />
+      </StackPanel>
+    </ScrollViewer>
   </Panel>
 </UserControl>

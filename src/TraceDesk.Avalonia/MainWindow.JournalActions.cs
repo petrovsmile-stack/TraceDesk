@@ -85,7 +85,7 @@ public sealed partial class MainWindow
         {
             var multi = new List<Control> { Compare() };
             multi.Add(Command("Копировать URL выбранных запросов",
-                () => CopyText(string.Join(Environment.NewLine, rows.Select(row => row.Request.Url))), icon: "Copy"));
+                () => CopyText(string.Join(Environment.NewLine, rows.Select(row => row.JournalAddress))), icon: "Copy"));
             multi.Add(Export());
             multi.Add(Delete("Удалить из журнала"));
             return multi.ToArray();
@@ -113,7 +113,7 @@ public sealed partial class MainWindow
             return item;
         }
         var copy = Submenu("Копировать", "Copy",
-            Command("URL", () => CopyText(entry.Request.Url), icon: "Copy"), new Separator(), curlAuth,
+            Command(entry.IsTlsFailure ? "Адрес соединения" : "URL", () => CopyText(entry.JournalAddress), icon: "Copy"), new Separator(), curlAuth,
             CurlCommand("cURL для PowerShell", CaptureTools.Curl), CurlCommand("cURL для Bash", CaptureTools.CurlBash));
         var repeatAuth = CredentialOption("Сохранить исходные Authorization и Cookie", true);
         var repeat = Submenu("Повторить запрос", "Restore", repeatAuth,
@@ -195,7 +195,7 @@ public sealed partial class MainWindow
         {
             "Время" => entry.Started.ToLocalTime().ToString("HH:mm:ss.fff"),
             "Метод" => entry.Request.Method,
-            "Статус" => entry.Response.Status.ToString(),
+            "Статус" => entry.JournalStatus,
             "Хост" => entry.Host,
             "Алиас" => entry.Alias.Length == 0 ? entry.Path : entry.Alias,
             "Параметры запроса" => entry.RequestParameters,
@@ -209,7 +209,7 @@ public sealed partial class MainWindow
             "Приложение" => entry.Source.DisplayName,
             "Примечание" => entry.Note,
             "Комментарий" => entry.Comment,
-            _ => entry.Request.Url
+            _ => entry.JournalAddress
         };
 
     private void AnnotateEntry(Exchange row, bool pinned, string comment, string color)
@@ -249,7 +249,7 @@ public sealed partial class MainWindow
         }
         else if (Shortcut(e, "comment")) { e.Handled = true; await EditEntryComment(row); }
         else if (Shortcut(e, "alias")) { e.Handled = true; await EditEntryAlias(row); }
-        else if (Shortcut(e, "replay") && row is { IsTunnel: false, Socket: null }) { e.Handled = true; OpenRequestEditor(row); }
+        else if (Shortcut(e, "replay") && row is { IsTlsFailure: false, IsTunnel: false, Socket: null }) { e.Handled = true; OpenRequestEditor(row); }
     }
 
     private static string GlobalAliasKey(Exchange row) => $"{row.Request.Method} {row.Path}";

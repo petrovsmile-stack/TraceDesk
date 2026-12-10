@@ -10,21 +10,20 @@ internal sealed class ToolScriptPreview
 {
     private sealed record MessageView(TextBox StartLine, TextBox Type, ToolTextEditor Source, ToolTextEditor Result, TextBlock Metadata);
 
-    internal static async Task Show(Window owner, ScriptRule rule)
+    internal static async Task Show(Window owner, ScriptRule rule, Exchange? source = null)
     {
+        var (originalRequest, originalResponse, description) = source == null
+            ? Sample(rule) : await Task.Run(() => Capture(source));
         var dialog = new Window
         {
             Title = "Пробный запуск скрипта", Width = 950, Height = 620, MinWidth = 680, MinHeight = 430,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var status = Note();
-        var (requestTab, request) = AddMessage("Запрос", "HTTP-метод", rule.Method == "ANY" ? "POST" : rule.Method, """{"limit": 2}""", status);
-        var (responseTab, response) = AddMessage("Ответ", "HTTP-статус", "200", """
-            [
-              { "id": 1, "name": "Тестовый товар", "available": true },
-              { "id": 2, "name": "Другой товар", "available": false }
-            ]
-            """, status);
+        var (requestTab, request) = AddMessage("Запрос", "HTTP-метод", originalRequest.Method, originalRequest.Text, status);
+        var (responseTab, response) = AddMessage("Ответ", "HTTP-статус", originalResponse.Status.ToString(), originalResponse.Text, status);
+        request.Type.Text = ContentType(originalRequest);
+        response.Type.Text = ContentType(originalResponse);
         var console = new ToolTextEditor("Консоль пробного запуска", editable: false, language: "") { WordWrap = true };
         var tabs = new TabControl
         {
@@ -32,7 +31,7 @@ internal sealed class ToolScriptPreview
             SelectedIndex = rule.Format == ScriptRule.ProxymanFormat || string.IsNullOrWhiteSpace(rule.RequestCode) ? 1 : 0
         };
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8, Margin = new Thickness(12) };
-        Add(root, Note($"Тестовый обмен · {TraceSession.SampleUrl} · выполняется локально, без отправки запроса."), 0);
+        Add(root, Note(description + " · выполняется локально, без отправки запроса."), 0);
         Add(root, tabs, 1);
         var run = Button("Выполнить", () => { }, primary: true);
         Add(root, Footer(status, Button("Закрыть", dialog.Close), run), 2);
@@ -51,15 +50,10 @@ internal sealed class ToolScriptPreview
                     response.StartLine.Focus();
                     throw new ArgumentException("Введите HTTP-статус от 200 до 599.");
                 }
-                var testRequest = new Packet
-                {
-                    Url = TraceSession.SampleUrl, Method = new HttpMethod(request.StartLine.Text?.Trim() ?? "").Method,
-                    Headers = [new Header("Content-Type", request.Type.Text?.Trim() ?? "")], Text = request.Source.Text
-                };
-                var testResponse = new Packet
-                {
-                    Status = httpStatus, Headers = [new Header("Content-Type", response.Type.Text?.Trim() ?? "")], Text = response.Source.Text
-                };
+                var testRequest = Edited(originalRequest, request);
+                testRequest.Method = new HttpMethod(request.StartLine.Text?.Trim() ?? "").Method;
+                var testResponse = Edited(originalResponse, response);
+                testResponse.Status = httpStatus;
                 request.Result.Text = response.Result.Text = console.Text = "";
                 request.Metadata.Text = response.Metadata.Text = "";
                 Message(status, "Выполняется…");
@@ -75,6 +69,48 @@ internal sealed class ToolScriptPreview
             finally { if (!token.IsCancellationRequested) run.IsEnabled = true; }
         };
         await WindowChrome.ShowDialog(dialog, owner, "Script");
+    }
+
+    private static (Packet, Packet, string) Sample(ScriptRule rule) =>
+        (new Packet { Url = TraceSession.SampleUrl, Method = rule.Method == "ANY" ? "POST" : rule.Method,
+             Headers = [new("Content-Type", "application/json")], Text = """{"limit": 2}""" },
+         new Packet { Status = 200, Headers = [new("Content-Type", "application/json")], Text = """
+             [
+               { "id": 1, "name": "Тестовый товар", "available": true },
+               { "id": 2, "name": "Другой товар", "available": false }
+             ]
+             """ }, $"Тестовый обмен · {TraceSession.SampleUrl}");
+
+    internal static (Packet Request, Packet Response, string Description) Capture(Exchange source)
+    {
+        var lease = source.RetainDetails();
+        try
+        {
+            var request = source.Request.Copy(TraceSession.BodyLimit);
+            var response = source.Response.Copy(TraceSession.BodyLimit);
+            string description = $"Запись №{source.Id} · {request.Url}";
+            if (source.RequestTruncated || source.ResponseTruncated ||
+                request.Body.LongLength < source.RequestBytes || response.Body.LongLength < source.ResponseBytes)
+                description += " · тело показано частично";
+            return (request, response, description);
+        }
+        finally { GC.KeepAlive(lease); }
+    }
+
+    private static string ContentType(Packet packet) =>
+        packet.Headers.FirstOrDefault(header => header.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))?.Value ?? "";
+
+    private static Packet Edited(Packet original, MessageView view)
+    {
+        var copy = original.Clone();
+        if (view.Source.Text != original.Text) copy.Text = view.Source.Text;
+        string type = view.Type.Text?.Trim() ?? "";
+        if (type != ContentType(original))
+        {
+            copy.Headers.RemoveAll(header => header.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase));
+            if (type.Length > 0) copy.Headers.Add(new("Content-Type", type));
+        }
+        return copy;
     }
 
     private static void ShowResult(MessageView view, Packet packet, string startLine)

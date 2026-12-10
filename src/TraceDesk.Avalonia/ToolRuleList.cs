@@ -81,6 +81,7 @@ internal sealed class ToolRuleList : Grid
             case RuleTool.Maps:
                 Column("URL", nameof(MapRule.UrlExpression), new DataGridLength(1, DataGridLengthUnitType.Star));
                 Column("Статус", nameof(MapRule.Status), new DataGridLength(80));
+                Column("Задержка, мс", nameof(MapRule.DelayMs), new DataGridLength(110));
                 break;
             case RuleTool.Scripts:
                 Column("Условие", nameof(ScriptRule.MatchKind), new DataGridLength(100));

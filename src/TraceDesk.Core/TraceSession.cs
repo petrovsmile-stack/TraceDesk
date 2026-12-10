@@ -83,6 +83,7 @@ public sealed class TraceSession : IAsyncDisposable
                     return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
                         new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
                 });
+            transport.ClientTlsFailed += RecordClientTlsFailure;
             transport.SocketOpened += RecordSocket;
             transport.RecordsHost = host => IncludeInJournal?.Invoke(host) != false;
             sequence = journal.LastId;
@@ -117,6 +118,18 @@ public sealed class TraceSession : IAsyncDisposable
             if (message.Kind == "disconnect") socket.Close();
             return writes.EnqueueAsync(id, message);
         };
+    }
+
+    private void RecordClientTlsFailure(Uri peer, string? application, DateTimeOffset started, long duration, ClientTlsStage stage, string error)
+    {
+        if (IncludeInJournal?.Invoke(peer.Host) == false) return;
+        StoreNow(new Exchange
+        {
+            Id = BeginExchange().Id, Started = started, DurationMs = duration, ClientApplication = application,
+            Request = new Packet { Url = peer.AbsoluteUri, Method = "", HttpVersion = "" },
+            Response = new Packet { Method = "", HttpVersion = "" }, TlsStage = stage, TlsError = error,
+            Note = stage == ClientTlsStage.Handshake ? "Ошибка TLS · Клиент → TraceDesk" : "TLS закрыт до HTTP · Клиент → TraceDesk"
+        });
     }
 
     public void SetInspectHost(string host, bool enabled)
@@ -553,10 +566,10 @@ public sealed class TraceSession : IAsyncDisposable
     }
 
     public Exchange[] Snapshot() { FlushJournalAsync().GetAwaiter().GetResult(); lock (gate) return rows.ToArray(); }
-    internal void WriteHar(Stream output, IReadOnlyList<long>? selected = null)
+    internal int WriteHar(Stream output, IReadOnlyList<long>? selected = null)
     {
         FlushJournalAsync().GetAwaiter().GetResult();
-        journal.WriteHar(output, selected);
+        return journal.WriteHar(output, selected);
     }
 
     public ReproductionStep[] ReadReproductionSteps() => journal.ReadReproductionSteps();

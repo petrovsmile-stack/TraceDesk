@@ -232,7 +232,10 @@ internal sealed class ProxymanProfile
                 var data = Asset("map-local", Str(Get(e, "localFile"), "path"));
                 var map = new MapRule { Pattern = expression, MatchKind = "Regex" };
                 var body = ReadResponse(map, data);
-                if (Get(Get(e, "advanceSettings"), "delayMs").ToString() is not ("" or "0"))
+                string delay = Get(Get(e, "advanceSettings"), "delayMs").ToString();
+                if (int.TryParse(delay, out int ms) && ms >= 0)
+                    map.DelayMs = ms;
+                else if (delay.Length != 0)
                     Warnings.Add(new(Outcome.Adjusted, "Локальные подмены", name,
                         "Новая подмена сохранится со статусом, заголовками и телом ответа, без искусственной задержки.",
                         "Можно перенести ответ без задержки или пропустить эту подмену.", MapId: id));

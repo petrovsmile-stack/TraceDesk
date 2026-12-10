@@ -131,11 +131,13 @@ public sealed partial class MainWindow : Window
 
         RequestInspector.Configure(false, journal: true);
         ResponseInspector.Configure(true, journal: true);
+        ResponseInspector.TlsCertificateSettings.Click += OpenHttpsCertificates;
         RequestInspector.TreeWrapClicked += ToggleWrap;
         ResponseInspector.TreeWrapClicked += ToggleWrap;
         Journal.ContextMenu = CreateJournalMenu();
         HostSidebar.ContextMenu = CreateHostSidebarMenu();
         StartJournalActions();
+        ShowScopeOnFocus(JournalTab);
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
         FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
@@ -143,7 +145,7 @@ public sealed partial class MainWindow : Window
         StartJournalColors();
         StartApiHints();
         AutoScroll.IsChecked = settings.AutoScroll;
-        AutoScroll.IsCheckedChanged += (_, _) => SavePreferences();
+        AutoScroll.IsCheckedChanged += (_, _) => { if (!switchingJournal) SavePreferences(); };
         UpdateWrap();
         UpdateCaptureStatus();
 
@@ -207,7 +209,8 @@ public sealed partial class MainWindow : Window
 
     private void SavePreferences() => Run(() =>
     {
-        settings = settings with { AutoScroll = AutoScroll.IsChecked == true };
+        settings = settings with { AutoScroll = journalPane != null && primaryJournalState != null
+            ? primaryJournalState.AutoScroll : AutoScroll.IsChecked == true };
         WritePreferences(settings);
     });
 
@@ -524,6 +527,7 @@ public sealed partial class MainWindow : Window
         var updates = filterUpdates = new HashSet<long>();
         var matches = CreateFilter();
         bool readsDetails = FilterReadsDetails;
+        string scope = DescribeJournalScope();
         var snapshot = entries.Values.ToArray();
         var token = operation.Token;
         JournalView Build()
@@ -557,13 +561,27 @@ public sealed partial class MainWindow : Window
                 scrollToLatest |= candidates.Count != 0;
             }
             var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
+            var restore = pendingJournalRestore;
+            var sort = restore?.Sort ?? Journal.CollectionView?.SortDescriptions.ToArray() ?? [];
             visibleEntries = view;
+            PublishJournalScope(scope);
             reproductionStepViewReady = viewedReproductionStep != null;
             Journal.ItemsSource = view;
+            if (Journal.CollectionView is { } collection && !collection.SortDescriptions.SequenceEqual(sort))
+            {
+                using var sortChange = collection.DeferRefresh();
+                collection.SortDescriptions.Clear();
+                foreach (var description in sort) collection.SortDescriptions.Add(description);
+            }
             foreach (var row in selected)
                 if (view.ContainsSorted(row)) Journal.SelectedItems.Add(row);
             UpdateCounts();
-            if (scrollToLatest) ScrollToLatestEntry();
+            if (restore != null)
+            {
+                pendingJournalRestore = null;
+                RestoreJournalPosition(restore);
+            }
+            else if (scrollToLatest) ScrollToLatestEntry();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) Feedback.Text = ex.Message; }
@@ -597,6 +615,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateCounts()
     {
+        RefreshTrafficSummary();
         CountLabel.Text = $"Показано {visibleEntries.Count:N0} из {entries.Count:N0}";
         UpdateReproductionStepRows();
         UpdateEmptyJournal();
@@ -777,8 +796,12 @@ public sealed partial class MainWindow : Window
         {
             selectedDetails = null;
             ExchangeTitle.Text = entry is null ? "" : $"#{entry.Id}";
-            ExchangeUrl.Text = entry?.Request.Url;
-            ToolTip.SetTip(ExchangeTitle, entry == null ? null : $"#{entry.Id} · {entry.Request.Method} · {entry.Response.Status}");
+            bool tlsEvent = entry?.IsTlsFailure == true;
+            ExchangeUrl.Text = tlsEvent ? null : entry?.Request.Url;
+            ExchangeUrl.IsVisible = !tlsEvent;
+            ConnectionAddress.Text = tlsEvent ? entry?.JournalAddress : null;
+            ConnectionAddress.IsVisible = tlsEvent;
+            ToolTip.SetTip(ExchangeTitle, entry == null ? null : $"#{entry.Id} · {entry.Request.Method} · {entry.JournalStatus}");
             RequestInspector.Show(entry);
             ResponseInspector.Show(entry);
             RefreshApiHints(entry);
@@ -901,12 +924,13 @@ public sealed partial class MainWindow : Window
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                await Task.Run(() =>
+                int skipped = await Task.Run(() =>
                 {
                     using var archive = File.Create(temp);
-                    session.WriteHar(archive, selected?.Select(row => row.Id).ToArray());
+                    return session.WriteHar(archive, selected?.Select(row => row.Id).ToArray());
                 });
                 File.Move(temp, path, true);
+                if (skipped > 0) Feedback.Text = $"HAR сохранён. Пропущено событий TLS без HTTP-запроса: {skipped}.";
             }
             finally { File.Delete(temp); }
         }

@@ -66,6 +66,8 @@ internal sealed record ExchangeDiff(IReadOnlyList<ComparedLine> Rows, IReadOnlyL
 
         string Content(Exchange entry)
         {
+            if (entry.IsTlsFailure)
+                return options.Section == 0 ? (response ? entry.TlsError! : entry.Note + " · " + entry.Host) : "";
             var packet = response ? entry.Response : entry.Request;
             if (options.Section == 0) return response ? $"{packet.HttpVersion} {packet.Status} {packet.StatusText}".TrimEnd()
                 : $"{packet.Method} {packet.Url} {packet.HttpVersion}";

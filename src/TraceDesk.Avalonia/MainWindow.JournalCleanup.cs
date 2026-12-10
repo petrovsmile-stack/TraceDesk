@@ -22,12 +22,25 @@ public sealed partial class MainWindow
         ClearJournalButton.IsEnabled = JournalCleanupOptionsButton.IsEnabled = false;
         try
         {
+            bool shared = workTabs.Any(tab => tab.Page is JournalPane);
+            if (includeSteps || shared)
+            {
+                string title = includeSteps ? "Очистить журнал и шаги воспроизведения" : "Очистить общий журнал";
+                string question = includeSteps ? "Удалить все записи журнала и шаги воспроизведения?" : "Удалить все записи журнала?";
+                if (shared)
+                {
+                    int count = await Task.Run(() => session.Snapshot().Length);
+                    question = $"В общем журнале сейчас записей: {count:N0}. Изменение затронет все вкладки.\n" + question;
+                }
+                if (!await Dialog(title, ToolEditorUi.Note(question), "Очистить")) return;
+            }
             if (includeSteps)
             {
-                if (!await Dialog("Очистить журнал и шаги воспроизведения",
-                    ToolEditorUi.Note("Удалить все записи журнала и шаги воспроизведения?"), "Очистить")) return;
                 await Task.Run(session.Clear);
                 reproductionStepDraft = null;
+                if (primaryJournalState != null) primaryJournalState = primaryJournalState with { Step = null };
+                foreach (var pane in workTabs.Select(tab => tab.Page).OfType<JournalPane>())
+                    pane.State = pane.State with { Step = null };
                 ShowReproductionStep(null);
                 Feedback.Text = "Журнал и шаги воспроизведения очищены.";
             }
@@ -88,6 +101,8 @@ public sealed partial class MainWindow
             var dialog = new JournalCleanupWindow(session, anchor,
                 restrictions.Length > 0 || viewedReproductionStep != null ? CreateFilter(throwOnExpired: true) : null,
                 scope, restrictions, allowOutsideFilter: viewedReproductionStep == null);
+            if (workTabs.Any(tab => tab.Page is JournalPane))
+                dialog.Title = "Выборочная очистка общего журнала";
             if (anchor != null) Journal.ScrollIntoView(anchor, null);
             if (Bounds.Width > 670)
             {

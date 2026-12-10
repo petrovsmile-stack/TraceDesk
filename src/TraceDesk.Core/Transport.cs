@@ -25,6 +25,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     // A buffered HTTP exchange retains at most three 1 MiB journal bodies; frames retain 32 KiB.
     private readonly JournalProducerBudget httpProducers = new(16);
     private readonly JournalProducerBudget socketProducers = new(32);
+    internal event Action<Uri, string?, DateTimeOffset, long, ClientTlsStage, string>? ClientTlsFailed;
     internal Func<string, bool>? RecordsHost { get; set; }
     private readonly Dictionary<TcpClient, (string Host, bool Inspected)> tunnels = new();
     private readonly object tunnelGate = new();
@@ -190,7 +191,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     }
 
     private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer,
-        Func<CancellationToken, Task<string?>> resolveApplication, CancellationToken token)
+        Func<CancellationToken, Task<string?>> resolveApplication, CancellationToken token, Action<Exception>? firstRequestFailed = null)
     {
         bool committed = false;
         JournalProducerBudget.Lease? producer = null;
@@ -206,6 +207,12 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             try { requestLine = await wire.Line(readDeadline.Token); }
             catch (OperationCanceledException) when (readDeadline.IsCancellationRequested)
             {
+                return false;
+            }
+            catch (Exception ex) when (firstRequestFailed != null && !token.IsCancellationRequested &&
+                ex is AuthenticationException or IOException or SocketException)
+            {
+                firstRequestFailed(ex);
                 return false;
             }
             var words = requestLine.Split(' ');
@@ -227,14 +234,40 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                     await Established(wire, token);
                     committed = true;
                     using var secured = new SslStream(wire, leaveInnerStreamOpen: true);
-                    await secured.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                    var started = DateTimeOffset.Now;
+                    long tlsStart = Stopwatch.GetTimestamp();
+                    string? source = application ?? (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+                    void RecordFailure(ClientTlsStage stage, Exception ex)
                     {
-                        ServerCertificate = leaf,
-                        ApplicationProtocols = [SslApplicationProtocol.Http11],
-                        EnabledSslProtocols = SslProtocols.None
-                    }, readDeadline.Token);
+                        string detail = ex switch
+                        {
+                            OperationCanceledException => "Истекло время согласования TLS.",
+                            EndOfStreamException => "Клиент закрыл соединение до отправки HTTP-запроса.",
+                            _ => ex.Message
+                        };
+                        if (ex.InnerException is { } cause && cause.Message != detail) detail += " " + cause.Message;
+                        ClientTlsFailed?.Invoke(peer, source, started,
+                            (long)Stopwatch.GetElapsedTime(tlsStart).TotalMilliseconds, stage, detail);
+                    }
+                    try
+                    {
+                        await secured.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                        {
+                            ServerCertificate = leaf,
+                            ApplicationProtocols = [SslApplicationProtocol.Http11],
+                            EnabledSslProtocols = SslProtocols.None
+                        }, readDeadline.Token);
+                    }
+                    catch (Exception ex) when (!token.IsCancellationRequested &&
+                        ex is AuthenticationException or IOException or SocketException or OperationCanceledException)
+                    {
+                        RecordFailure(ClientTlsStage.Handshake, ex);
+                        return false;
+                    }
                     var tlsWire = new TransportWire(secured);
-                    while (await ServeMessage(client, tlsWire, peer, resolveApplication, token).ConfigureAwait(false)) { }
+                    Action<Exception>? firstRequest = ex => RecordFailure(ClientTlsStage.FirstRequest, ex);
+                    while (await ServeMessage(client, tlsWire, peer, resolveApplication, token, firstRequest).ConfigureAwait(false))
+                        firstRequest = null;
                     return false;
                 }
                 using var remote = await ConnectToHostAsync(new DnsEndPoint(peer.IdnHost.Trim('[', ']'), peer.Port), readDeadline.Token);

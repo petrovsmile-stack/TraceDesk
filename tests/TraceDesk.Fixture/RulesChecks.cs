@@ -11,6 +11,7 @@ internal static class RulesChecks
             await CheckQueries();
             await TransformChecks.RunAsync();
             await CheckScriptsAndMocks(directory);
+            await CheckMapDelay(directory);
             await ProxymanScriptChecks.RunAsync(directory);
             await CheckPauses(directory);
             Console.WriteLine("PASS  Rules, Map Local, JavaScript, pause queue, JSONPath and jq");
@@ -46,6 +47,32 @@ internal static class RulesChecks
         Task.FromResult(new Packet { Status = 200, Text = request.Text });
 
     private static Packet Request() => new() { Method = "POST", Url = "http://localhost/test", Text = "before" };
+
+    private static async Task CheckMapDelay(string directory)
+    {
+        var engine = new RuleEngine(Path.Combine(directory, "delay"));
+        var map = new MapRule { Path = "/test", DelayMs = 100 };
+        byte[] expected = [0, 255, 13, 10];
+        engine.SaveMap(map, expected);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var request = Request();
+        request.Clock = new(null);
+        var reply = await engine.ProcessAsync(request, Echo, _ => { }, default);
+        Check(clock.ElapsedMilliseconds >= 85 && reply.Body.SequenceEqual(expected), "задержка до выдачи исходных байтов");
+        Check(request.Clock.Finish().Phases.Any(phase => phase.Stage == TimingStage.Map && phase.Microseconds >= 85000),
+            "задержка учтена в тайминге локальной подмены");
+        map.DelayMs = 60000;
+        engine.SaveMap(map, expected);
+        using var cancel = new CancellationTokenSource();
+        var pending = engine.ProcessAsync(Request(), Echo, _ => { }, cancel.Token);
+        var other = Request();
+        other.Url += "/other";
+        Check((await engine.ProcessAsync(other, Echo, _ => { }, default)).Status == 200 && !pending.IsCompleted,
+            "соседний запрос не ждёт подмену");
+        cancel.Cancel();
+        try { await pending; throw new InvalidOperationException("Пропущена отмена ожидающей подмены."); }
+        catch (OperationCanceledException) { }
+    }
 
     private static async Task CheckScriptsAndMocks(string directory)
     {
