@@ -12,6 +12,8 @@ internal sealed record JsonFieldDiff(string Name, IReadOnlyList<ComparedJsonFiel
 
 internal static partial class JsonComparison
 {
+    private readonly record struct FieldArrayItem(JsonElement Element, int Index, string MatchKey);
+
     internal static bool CanInspectFields(ComparedLine row) => row.Changed &&
         (row.LeftText == null || !EncodedLiteral(row.LeftText, out _).IsEmpty) &&
         (row.RightText == null || !EncodedLiteral(row.RightText, out _).IsEmpty) &&
@@ -52,14 +54,85 @@ internal static partial class JsonComparison
                     return;
                 }
 
+                if (a is { ValueKind: JsonValueKind.Array } oldArray && b is { ValueKind: JsonValueKind.Array } newArray)
+                {
+                    AppendArray(oldArray, newArray, path.Length == 0 ? "$" : path);
+                    return;
+                }
+
                 if (a.HasValue && b.HasValue && (ignoreOrder
                         ? SortKey(a.Value, token, ignoreWhitespace) == SortKey(b.Value, token, ignoreWhitespace)
                         : SameNode(a.Value, b.Value, token, ignoreWhitespace))) return;
                 fields.Add(new(path.Length == 0 ? "$" : path, DisplayValue(a, "Отсутствовало"), DisplayValue(b, "Удалено")));
             }
+
+            void AppendArray(JsonElement a, JsonElement b, string path)
+            {
+                var leftValues = a.EnumerateArray().ToArray();
+                var rightValues = b.EnumerateArray().ToArray();
+                string? identity = FindIdentity(leftValues, rightValues, token);
+                var oldItems = Prepare(leftValues);
+                var newItems = Prepare(rightValues);
+                var pairs = LineComparison.Align(string.Join('\n', oldItems.Select(item => item.MatchKey)),
+                    string.Join('\n', newItems.Select(item => item.MatchKey)), token);
+                foreach (var pair in pairs)
+                {
+                    if (identity == null && !pair.Changed) continue;
+                    FieldArrayItem? oldItem = pair.LeftNumber is int x ? oldItems[x - 1] : null;
+                    FieldArrayItem? newItem = pair.RightNumber is int y ? newItems[y - 1] : null;
+                    if (identity != null && pair.Changed && oldItem is { } removed && newItem is { } added)
+                    {
+                        Append(removed.Element, null, ItemPath(removed));
+                        Append(null, added.Element, ItemPath(added));
+                        continue;
+                    }
+                    var item = newItem ?? oldItem;
+                    if (item is { } present) Append(oldItem?.Element, newItem?.Element, ItemPath(present));
+                }
+
+                string ItemPath(FieldArrayItem item) => identity == null ? $"{path}[{item.Index}]" : $"{path}[{identity}={item.MatchKey}]";
+
+                FieldArrayItem[] Prepare(JsonElement[] values)
+                {
+                    var items = new FieldArrayItem[values.Length];
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var value = values[i];
+                        string key = identity != null ? SortKey(value.GetProperty(identity), token)
+                            : SortKey(value, token, ignoreWhitespace, ignoreOrder);
+                        items[i] = new(value, i, key);
+                    }
+                    if (ignoreOrder) items = items.OrderBy(item => item.MatchKey, StringComparer.Ordinal).ToArray();
+                    return items;
+                }
+            }
         }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { return null; }
+    }
+
+    private static string? FindIdentity(JsonElement[] left, JsonElement[] right, CancellationToken token)
+    {
+        foreach (string field in new[] { "key", "id" })
+        {
+            var oldKeys = UniqueKeys(left, field);
+            if (oldKeys is { Count: > 0 } && UniqueKeys(right, field) is { } newKeys && oldKeys.Overlaps(newKeys))
+                return field;
+        }
+        return null;
+
+        HashSet<string>? UniqueKeys(JsonElement[] values, string name)
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var value in values)
+            {
+                token.ThrowIfCancellationRequested();
+                if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(name, out var key) ||
+                    key.ValueKind is not (JsonValueKind.String or JsonValueKind.Number) || !keys.Add(SortKey(key, token))) return null;
+            }
+            return keys;
+        }
     }
 
     private static ILookup<string, JsonElement> Properties(JsonElement? value) => (value?.EnumerateObject().ToArray() ?? [])

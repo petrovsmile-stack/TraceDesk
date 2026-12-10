@@ -2320,8 +2320,33 @@ static void CheckInlineComparison(MainWindow owner)
 
 static void CheckComparisonFieldInspector(MainWindow owner)
 {
-    const string before = """{"FEATURE_ONBOARDING":"{\"state\":1,\"buttonTitle\":\"Открыть брокерский счет\",\"link\":\"vtbinvest://LoginOpeningBrokerAccount\",\"buttonOption\":[{\"id\":1},{\"id\":2}]}"}""";
-    const string after = """{"FEATURE_ONBOARDING":"{\"state\":1,\"buttonTitle\":\"Открыть брокерский счет в ВТБ Онлайн\",\"link\":\"https://online.vtb.ru/i/ba\"}"}""";
+    const string onboarding = "FEATURE_ONBOARDING", showcase = "FEATURE_SHOWCASE_EXCHANGE";
+    const string onboardingBefore = """{"state":1,"buttonTitle":"Открыть брокерский счет","link":"vtbinvest://LoginOpeningBrokerAccount","buttonOption":[{"id":1},{"id":2}]}""";
+    const string onboardingAfter = """{"state":1,"buttonTitle":"Открыть брокерский счет в ВТБ Онлайн","link":"https://online.vtb.ru/i/ba"}""";
+    const string favorites = """{"type":200,"key":"Favorites","title":"Избранное"}""";
+    const string euroBondBefore = """{"type":16,"key":"EuroBond","title":"Еврооблигации"}""";
+    const string euroBondAfter = """{"type":16,"key":"EuroBond","title":"Облигации в валюте"}""";
+    string Showcase(string types) => "{\"availableTypes\":[" + types + "]}";
+    string Body(string settings, string types) => System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>
+    {
+        [onboarding] = settings,
+        [showcase] = Showcase(types)
+    });
+    string ShowcaseLine(string types) => $"\"{showcase}\": " + System.Text.Json.JsonSerializer.Serialize(Showcase(types));
+    const string euroBondPath = "availableTypes[key=\"EuroBond\"].title";
+    var rearranged = new ComparedLine(1, ShowcaseLine(favorites + "," + euroBondBefore),
+        1, ShowcaseLine(euroBondAfter + "," + favorites));
+    var unordered = JsonComparison.InspectFields(rearranged, ignoreOrder: true, ignoreWhitespace: false, default)!;
+    Check(unordered.Fields is [{ Name: euroBondPath }] &&
+        JsonComparison.InspectFields(rearranged, ignoreOrder: false, ignoreWhitespace: false, default)!.Fields.Count > 1,
+        "array field comparison pairs reordered entries by their unique key in unordered mode");
+    var spacing = new ComparedLine(1, ShowcaseLine("\"a b\",\"c\""), 1, ShowcaseLine("\"added\",\"ab\",\"c\""));
+    var inserted = JsonComparison.InspectFields(spacing, ignoreOrder: false, ignoreWhitespace: true, default)!.Fields;
+    Check(inserted is [{ Name: "availableTypes[0]", After.Text: "added" }],
+        "ordered arrays preserve matching elements on insertions with whitespace ignored");
+
+    string before = Body(onboardingBefore, favorites + "," + euroBondBefore);
+    string after = Body(onboardingAfter, favorites + "," + euroBondAfter);
     var originalOptions = owner.ComparisonOptions;
     owner.ComparisonOptions = new(Mode: ComparisonMode.FullText, Inline: true);
     var compare = new ExchangeComparison(owner);
@@ -2338,19 +2363,19 @@ static void CheckComparisonFieldInspector(MainWindow owner)
         var editor = compare.FindControl<DiffText>("InlineEditor")!;
         var panel = compare.FindControl<Border>("FieldInspector")!;
         var view = editor.TextArea.TextView;
-        bool IsChangedRow(int lineNumber) => (uint)(lineNumber - 1) < (uint)editor.Rows.Count &&
-            editor.Rows[lineNumber - 1].Changed && editor.Rows[lineNumber - 1].LeftText?.Contains("FEATURE_ONBOARDING") == true;
+        bool IsChangedRow(int lineNumber, string name = onboarding) => (uint)(lineNumber - 1) < (uint)editor.Rows.Count &&
+            editor.Rows[lineNumber - 1].Changed && editor.Rows[lineNumber - 1].LeftText?.Contains(name, StringComparison.Ordinal) == true;
         Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => IsChangedRow(line.FirstDocumentLine.LineNumber)));
 
-        Point RowPoint(double x)
+        Point RowPoint(double x, string name = onboarding)
         {
-            var line = view.VisualLines.First(item => IsChangedRow(item.FirstDocumentLine.LineNumber));
+            var line = view.VisualLines.First(item => IsChangedRow(item.FirstDocumentLine.LineNumber, name));
             return view.TranslatePoint(new Point(x, line.VisualTop - view.VerticalOffset + view.DefaultLineHeight / 2), window)!.Value;
         }
 
-        void ClickRow(double x)
+        void ClickRow(double x, string name = onboarding)
         {
-            var point = RowPoint(x);
+            var point = RowPoint(x, name);
             window.MouseMove(point);
             window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
             window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
@@ -2386,6 +2411,14 @@ static void CheckComparisonFieldInspector(MainWindow owner)
             "click opens changed nested fields and exposes the removed array");
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Wait(() => !panel.IsVisible);
+
+        Wait(() => view.VisualLinesValid && view.VisualLines.Any(line => IsChangedRow(line.FirstDocumentLine.LineNumber, showcase)));
+        ClickRow(190, showcase);
+        Wait(() => panel.IsVisible && items.ItemsSource?.OfType<ComparedJsonField>().Count() == 1);
+        var title = items.ItemsSource!.OfType<ComparedJsonField>().Single();
+        Check(title is { Name: euroBondPath, Before.Text: "Еврооблигации", After.Text: "Облигации в валюте" } &&
+            !title.Before.CanExpand && !title.After.CanExpand,
+            "click displays the exact change in EuroBond title without expanding the full array");
 
         using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json")));
         Check(settings.RootElement.GetProperty("SoftComparisonHighlight").GetBoolean() && settings.RootElement.GetProperty("InspectComparisonJsonFields").GetBoolean(),

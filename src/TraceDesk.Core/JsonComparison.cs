@@ -41,16 +41,16 @@ internal static partial class JsonComparison
         };
     }
 
-    private static string Serialize(JsonElement value, CancellationToken token, bool ignoreWhitespace = false)
+    private static string Serialize(JsonElement value, CancellationToken token, bool ignoreWhitespace = false, bool ignoreArrayOrder = true)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
-        Write(writer, value, token, ignoreWhitespace);
+        Write(writer, value, token, ignoreWhitespace, ignoreArrayOrder);
         writer.Flush();
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    private static void Write(Utf8JsonWriter writer, JsonElement value, CancellationToken token, bool ignoreWhitespace)
+    private static void Write(Utf8JsonWriter writer, JsonElement value, CancellationToken token, bool ignoreWhitespace, bool ignoreArrayOrder)
     {
         token.ThrowIfCancellationRequested();
         switch (value.ValueKind)
@@ -60,10 +60,13 @@ internal static partial class JsonComparison
                 foreach (var group in value.EnumerateObject().GroupBy(property => property.Name, StringComparer.Ordinal)
                              .OrderBy(group => group.Key, StringComparer.Ordinal))
                 {
-                    if (group.Count() == 1)
+                    if (group.Count() == 1 || !ignoreArrayOrder)
                     {
-                        writer.WritePropertyName(group.Key);
-                        Write(writer, group.First().Value, token, ignoreWhitespace);
+                        foreach (var member in group)
+                        {
+                            writer.WritePropertyName(group.Key);
+                            Write(writer, member.Value, token, ignoreWhitespace, ignoreArrayOrder);
+                        }
                         continue;
                     }
                     foreach (var member in group.Select(property => SortKey(property.Value, token, ignoreWhitespace)).Order(StringComparer.Ordinal))
@@ -76,9 +79,9 @@ internal static partial class JsonComparison
                 break;
             case JsonValueKind.Array:
                 writer.WriteStartArray();
-                if (value.GetArrayLength() <= 1)
+                if (value.GetArrayLength() <= 1 || !ignoreArrayOrder)
                 {
-                    foreach (var child in value.EnumerateArray()) Write(writer, child, token, ignoreWhitespace);
+                    foreach (var child in value.EnumerateArray()) Write(writer, child, token, ignoreWhitespace, ignoreArrayOrder);
                 }
                 else
                 {
@@ -97,12 +100,12 @@ internal static partial class JsonComparison
         }
     }
 
-    private static string SortKey(JsonElement value, CancellationToken token, bool ignoreWhitespace = false)
+    private static string SortKey(JsonElement value, CancellationToken token, bool ignoreWhitespace = false, bool ignoreArrayOrder = true)
     {
         token.ThrowIfCancellationRequested();
         return value.ValueKind switch
         {
-            JsonValueKind.Object or JsonValueKind.Array => Serialize(value, token, ignoreWhitespace),
+            JsonValueKind.Object or JsonValueKind.Array => Serialize(value, token, ignoreWhitespace, ignoreArrayOrder),
             JsonValueKind.String when ignoreWhitespace => LineComparison.WithoutWhitespace(JsonSerializer.Serialize(value.GetString())),
             JsonValueKind.String => JsonSerializer.Serialize(value.GetString()),
             _ => value.GetRawText()
