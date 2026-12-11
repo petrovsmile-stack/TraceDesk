@@ -323,7 +323,7 @@ public sealed partial class MainWindow
         bool compact = IsJournalToolbarCompact;
         bool showField = !compact || !string.IsNullOrEmpty(UrlSearch.Text) || UrlSearch.IsKeyboardFocusWithin ||
             FlyoutBase.GetAttachedFlyout(UrlHistoryButton)?.IsOpen == true;
-        UrlSearch.Width = compact ? 80 : 270;
+        UrlSearch.Width = compact ? 120 : 270;
         UrlSearch.Watermark = compact ? "Поиск" : "Поиск по URL, методу, статусу…";
         UrlSearchIcon.IsVisible = !compact;
         ClearUrlSearchButton.Classes.Set("compactSearchAction", compact);

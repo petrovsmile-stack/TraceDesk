@@ -203,7 +203,7 @@ internal static partial class JournalColorChecks
                 Check(journal.ItemsSource!.Cast<Exchange>().All(row => row.Response.Status == 503),
                     "the actual keyboard shortcut and text input filter the two 503 rows");
                 var caret = presenter.TextLayout.HitTestTextPosition(3);
-                Check(search.Bounds.Width == 80 && presenter.IsEffectivelyVisible && presenter.Bounds.Width > caret.Right + 1 &&
+                Check(search.Bounds.Width == 120 && presenter.IsEffectivelyVisible && presenter.Bounds.Width > caret.Right + 1 &&
                     clear.IsEffectivelyVisible && history.IsEffectivelyVisible,
                     "the narrow text presenter has room for all three characters and their caret beside both actions");
             }
