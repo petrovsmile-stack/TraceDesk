@@ -216,6 +216,17 @@
     <Setter Property="Height" Value="25" />
     <Setter Property="Padding" Value="3,0" />
   </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command.inline.compactSearchAction">
+    <Setter Property="Width" Value="17" />
+    <Setter Property="MinWidth" Value="17" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="Button#FilterButton /template/ ContentPresenter#PART_ContentPresenter,
+                   Button#FilterButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button#FilterButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command.captureMain, Grid.journalToolbar Button.tool.command.captureOptions">
     <Setter Property="Height" Value="26" />
   </Style>
@@ -239,21 +250,6 @@
   </Style>
   <Style Selector="Grid.journalToolbar">
     <Setter Property="MinHeight" Value="44" />
-  </Style>
-  <Style Selector="ScrollViewer#FilterTagStrip /template/ ScrollBar#PART_HorizontalScrollBar:horizontal">
-    <Setter Property="Margin" Value="4,0,4,2" />
-    <Setter Property="Background" Value="Transparent" />
-    <Style Selector="^ /template/ Thumb">
-      <Setter Property="RenderTransform" Value="none" />
-      <Style Selector="^ /template/ Border">
-        <Setter Property="Margin" Value="0,2" />
-        <Setter Property="CornerRadius" Value="2" />
-        <Setter Property="Background" Value="{DynamicResource InputLine}" />
-      </Style>
-      <Style Selector="^:pointerover /template/ Border, ^:pressed /template/ Border">
-        <Setter Property="Background" Value="{DynamicResource Muted}" />
-      </Style>
-    </Style>
   </Style>
   <Style Selector="TextBox.journalSearch">
     <Setter Property="CornerRadius" Value="8" />
@@ -280,19 +276,6 @@
   </Style>
   <Style Selector="Border.filterBadge TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
-  </Style>
-  <Style Selector="Border.searchKeyHint">
-    <Setter Property="Background" Value="{DynamicResource FilterInputSurface}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="5" />
-    <Setter Property="Padding" Value="4,2" />
-  </Style>
-  <Style Selector="Border.searchKeyHint.compact">
-    <Setter Property="IsVisible" Value="False" />
-  </Style>
-  <Style Selector="Border.searchKeyHint TextBlock">
-    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
   </Style>
   <Style Selector="Border.journalSelectionBar, Border.appliedFilter">
     <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
@@ -378,15 +361,20 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Padding" Value="3,0" />
-    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="MinHeight" Value="18" />
+    <Setter Property="Height" Value="18" />
     <Setter Property="MinWidth" Value="22" />
     <Setter Property="CornerRadius" Value="4" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
   </Style>
+  <Style Selector="Button.tool.filterTag /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
   <Style Selector="Button.tool.filterTag:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                    Button.tool.filterTag:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Button.sourceAction">

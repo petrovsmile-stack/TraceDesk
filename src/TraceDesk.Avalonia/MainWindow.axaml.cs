@@ -61,7 +61,6 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         sidebarWidth = JournalWorkspace.ColumnDefinitions[0].Width;
-        if (OperatingSystem.IsMacOS()) SearchShortcutHint.Text = "⌘ K";
         directory = dataDirectory;
         profileDirectory = profile ?? directory;
         string storageDirectory = storage?.DirectoryPath ?? profileDirectory;
@@ -141,7 +140,11 @@ public sealed partial class MainWindow : Window
         EnableJournalTabRename(JournalTab, null);
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
-        FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
+        StartFilterTagScrolling();
+        UrlSearch.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsKeyboardFocusWithinProperty) UpdateUrlSearchLayout();
+        };
         StartJournalConfiguration();
         StartJournalColors();
         StartApiHints();
@@ -340,11 +343,12 @@ public sealed partial class MainWindow : Window
     private string? NetworkProxyAddress => session.Running && session.NetworkAddress is { } address
         ? $"{address}:{session.Port}" : null;
 
+    private bool IsJournalToolbarCompact => JournalToolbar.Bounds.Width is > 0 and < 980;
+
     private void UpdateJournalToolbarLayout(object? sender, SizeChangedEventArgs e)
     {
-        bool showLabels = JournalToolbar.Bounds.Width >= 980;
-        CaptureLabel.IsVisible = FilterLabel.IsVisible = showLabels;
-        SearchShortcutBadge.Classes.Set("compact", !showLabels || JournalSearchRegion.Bounds.Width < 170);
+        CaptureLabel.IsVisible = FilterLabel.IsVisible = !IsJournalToolbarCompact;
+        UpdateUrlSearchLayout();
     }
 
     private void UpdateCaptureStatus()
@@ -747,7 +751,11 @@ public sealed partial class MainWindow : Window
         UpdateSearchCommands();
         ScheduleUrlSearch();
     }
-    private void ClearUrlSearch(object? sender, RoutedEventArgs e) => UrlSearch.Clear();
+    private void ClearUrlSearch(object? sender, RoutedEventArgs e)
+    {
+        FocusUrlSearch(sender, e);
+        UrlSearch.Clear();
+    }
     private void ClearSimpleFilters(object? sender, RoutedEventArgs e) => ApplyFilterSet(new(0, 0, []));
 
     private void ClearHosts(object? sender, RoutedEventArgs e)

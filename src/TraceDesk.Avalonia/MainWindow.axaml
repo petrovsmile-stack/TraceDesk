@@ -122,7 +122,7 @@
             SizeChanged="UpdateJournalToolbarLayout">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="3*" MaxWidth="{DynamicResource JournalSearchMaxWidth}" />
+          <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
@@ -171,18 +171,20 @@
           <Button x:Name="ReproductionStepsButton" Classes="tool command" Content="Шаги" Click="OpenReproductionStepCommands"
                   ToolTip.Tip="Шаги воспроизведения" AutomationProperties.Name="Шаги воспроизведения" />
         </StackPanel>
-        <Grid Grid.Column="1" x:Name="JournalSearchRegion" Classes="journalSearchBox" SizeChanged="UpdateJournalToolbarLayout">
+        <Grid Grid.Column="1" x:Name="JournalSearchRegion" Classes="journalSearchBox">
+          <Button x:Name="CompactSearchButton" Classes="tool command" IsVisible="False"
+                  Width="29" MinWidth="29" Padding="0" Click="FocusUrlSearch"
+                  ToolTip.Tip="Поиск по URL, методу, статусу" AutomationProperties.Name="Поиск по URL, методу, статусу">
+            <local:IconGlyph Kind="Search" Width="14" Height="14" />
+          </Button>
           <TextBox x:Name="UrlSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Поиск по URL, методу, статусу…" Padding="2,0"
-                   VerticalContentAlignment="Center"
+                   Width="270" VerticalContentAlignment="Center"
                    AutomationProperties.Name="Поиск по URL, методу, статусу" TextChanged="UrlSearchChanged">
             <TextBox.InnerLeftContent>
-              <local:IconGlyph Kind="Search" Width="14" Height="14" Margin="7,0,5,0" Foreground="{DynamicResource Muted}" />
+              <local:IconGlyph x:Name="UrlSearchIcon" Kind="Search" Width="14" Height="14" Margin="7,0,5,0" Foreground="{DynamicResource Muted}" />
             </TextBox.InnerLeftContent>
             <TextBox.InnerRightContent>
               <StackPanel Orientation="Horizontal" Spacing="1" Margin="4,0,3,0" VerticalAlignment="Center">
-                <Border x:Name="SearchShortcutBadge" Classes="searchKeyHint" VerticalAlignment="Center">
-                  <TextBlock x:Name="SearchShortcutHint" Text="Ctrl K" Classes="mono" FontSize="10" />
-                </Border>
                 <Button x:Name="ClearUrlSearchButton" Classes="tool command inline" Click="ClearUrlSearch" IsVisible="False"
                         ToolTip.Tip="Очистить поиск" AutomationProperties.Name="Очистить поиск">
                   <local:IconGlyph Kind="Close" Width="13" Height="13" />
@@ -196,8 +198,8 @@
           </TextBox>
         </Grid>
         <ScrollViewer Grid.Column="2" x:Name="FilterTagStrip" IsVisible="False" Background="Transparent"
-                      VerticalContentAlignment="Center" AllowAutoHide="False"
-                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                      VerticalContentAlignment="Center"
+                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
           <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
         </ScrollViewer>
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">

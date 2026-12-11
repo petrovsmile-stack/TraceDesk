@@ -156,7 +156,7 @@ public sealed partial class MainWindow
             e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) &&
             !RequestInspector.IsKeyboardFocusWithin && !ResponseInspector.IsKeyboardFocusWithin)
         {
-            UrlSearch.Focus();
+            FocusUrlSearch(null, e);
             UrlSearch.SelectAll();
             e.Handled = true;
         }

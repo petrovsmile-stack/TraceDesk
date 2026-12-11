@@ -44,11 +44,11 @@
     <Style Selector="^ Grid.journalToolbar">
       <Setter Property="MinHeight" Value="54" />
     </Style>
-    <Style Selector="^ Grid.journalToolbar Button.tool.command">
+    <Style Selector="^ Grid.journalToolbar Button.tool.command:not(.compactSearchAction)">
       <Setter Property="MinWidth" Value="34" />
       <Setter Property="Padding" Value="9,0" />
     </Style>
-    <Style Selector="^ Grid.journalToolbar Button.tool.command.inline, ^ Grid.journalToolbar Button.tool.command.captureOptions">
+    <Style Selector="^ Grid.journalToolbar Button.tool.command.inline:not(.compactSearchAction), ^ Grid.journalToolbar Button.tool.command.captureOptions">
       <Setter Property="MinWidth" Value="24" />
       <Setter Property="Padding" Value="3,0" />
     </Style>
@@ -73,9 +73,6 @@
     <Style Selector="^ local|UrlPreview.exchangeUrl">
       <Setter Property="FontFamily" Value="{DynamicResource UiFont}" />
       <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
-    <Style Selector="^ Border.searchKeyHint">
-      <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="^ ContentControl.durationBadge /template/ Border#DurationTint">
       <Setter Property="IsVisible" Value="False" />

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -122,14 +123,115 @@ public sealed partial class MainWindow
         });
     }
 
+    private IPointer? filterTagPointer;
+    private double filterTagPressX;
+    private double filterTagPressOffset;
+
+    private double FilterTagScrollRange => Math.Max(0, FilterTagStrip.Extent.Width - FilterTagStrip.Viewport.Width);
+
+    private void StartFilterTagScrolling()
+    {
+        FilterTagStrip.ScrollChanged += (_, _) => UpdateFilterTagFade();
+        FilterTagStrip.SizeChanged += (_, _) => UpdateFilterTagFade();
+        FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
+        FilterTagStrip.AddHandler(PointerPressedEvent, BeginFilterTagDrag, RoutingStrategies.Tunnel);
+        AddHandler(PointerMovedEvent, MoveFilterTagDrag, RoutingStrategies.Tunnel);
+        AddHandler(PointerReleasedEvent, EndFilterTagDrag, RoutingStrategies.Tunnel);
+        FilterTagStrip.PointerCaptureLost += (_, e) =>
+        {
+            if (e.Source == FilterTagStrip && filterTagPointer == e.Pointer) filterTagPointer = null;
+        };
+        Deactivated += (_, _) =>
+        {
+            var pointer = filterTagPointer;
+            filterTagPointer = null;
+            if (pointer?.Captured == FilterTagStrip) pointer.Capture(null);
+        };
+    }
+
+    private void UpdateFilterTagFade()
+    {
+        double width = FilterTagStrip.Viewport.Width;
+        double offset = FilterTagStrip.Offset.X;
+        bool fadeLeft = offset > 0.5;
+        bool fadeRight = FilterTagScrollRange - offset > 0.5;
+        if (width <= 0 || (!fadeLeft && !fadeRight))
+        {
+            FilterTagStrip.OpacityMask = null;
+            return;
+        }
+
+        double edge = Math.Min(16 / width, 0.5);
+        Color left = fadeLeft ? Colors.Transparent : Colors.White;
+        Color right = fadeRight ? Colors.Transparent : Colors.White;
+        if (FilterTagStrip.OpacityMask is LinearGradientBrush current &&
+            current.GradientStops[0].Color == left && current.GradientStops[1].Offset == edge &&
+            current.GradientStops[^1].Color == right) return;
+
+        FilterTagStrip.OpacityMask = new LinearGradientBrush
+        {
+            StartPoint = RelativePoint.TopLeft,
+            EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+            GradientStops =
+            [
+                new(left, 0),
+                new(Colors.White, edge),
+                new(Colors.White, 1 - edge),
+                new(right, 1)
+            ]
+        };
+    }
+
+    private void BeginFilterTagDrag(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Pointer.Type != PointerType.Mouse ||
+            e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed ||
+            FilterTagScrollRange <= 0) return;
+
+        filterTagPointer = e.Pointer;
+        filterTagPressX = e.GetPosition(this).X;
+        filterTagPressOffset = FilterTagStrip.Offset.X;
+    }
+
+    private void MoveFilterTagDrag(object? sender, PointerEventArgs e)
+    {
+        if (filterTagPointer != e.Pointer) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            filterTagPointer = null;
+            if (e.Pointer.Captured == FilterTagStrip) e.Pointer.Capture(null);
+            return;
+        }
+
+        double delta = e.GetPosition(this).X - filterTagPressX;
+        if (e.Pointer.Captured != FilterTagStrip)
+        {
+            if (Math.Abs(delta) < 4) return;
+            e.Pointer.Capture(FilterTagStrip);
+        }
+        SetFilterTagOffset(filterTagPressOffset - delta);
+        e.Handled = true;
+    }
+
+    private void EndFilterTagDrag(object? sender, PointerReleasedEventArgs e)
+    {
+        if (filterTagPointer != e.Pointer || e.InitialPressMouseButton != MouseButton.Left) return;
+        filterTagPointer = null;
+        if (e.Pointer.Captured != FilterTagStrip) return;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void SetFilterTagOffset(double offset) =>
+        FilterTagStrip.Offset = new Vector(Math.Clamp(offset, 0, FilterTagScrollRange), 0);
+
     private void ScrollFilterTags(object? sender, PointerWheelEventArgs e)
     {
-        double scrollableWidth = FilterTagStrip.Extent.Width - FilterTagStrip.Viewport.Width;
-        if (e.Delta.Y == 0 || e.Delta.X != 0 || scrollableWidth <= 0) return;
+        double delta = e.Delta.X != 0 ? e.Delta.X : e.Delta.Y;
+        if (delta == 0 || FilterTagScrollRange <= 0) return;
 
         const double wheelStep = 50;
-        var offset = FilterTagStrip.Offset;
-        FilterTagStrip.Offset = new Vector(Math.Clamp(offset.X - e.Delta.Y * wheelStep, 0, scrollableWidth), offset.Y);
+        SetFilterTagOffset(FilterTagStrip.Offset.X - delta * wheelStep);
         e.Handled = true;
     }
 
@@ -211,6 +313,30 @@ public sealed partial class MainWindow
         if (ClearUrlSearchButton == null || ClearFiltersButton == null) return;
         ClearUrlSearchButton.IsVisible = !string.IsNullOrEmpty(UrlSearch.Text);
         ClearFiltersButton.IsEnabled = viewedReproductionStep == null && HasJournalConditions;
+        UpdateUrlSearchLayout();
+    }
+
+    private void UpdateUrlSearchLayout()
+    {
+        if (CompactSearchButton == null || UrlHistoryButton == null) return;
+
+        bool compact = IsJournalToolbarCompact;
+        bool showField = !compact || !string.IsNullOrEmpty(UrlSearch.Text) || UrlSearch.IsKeyboardFocusWithin ||
+            FlyoutBase.GetAttachedFlyout(UrlHistoryButton)?.IsOpen == true;
+        UrlSearch.Width = compact ? 80 : 270;
+        UrlSearch.Watermark = compact ? "Поиск" : "Поиск по URL, методу, статусу…";
+        UrlSearchIcon.IsVisible = !compact;
+        ClearUrlSearchButton.Classes.Set("compactSearchAction", compact);
+        UrlHistoryButton.Classes.Set("compactSearchAction", compact);
+        UrlSearch.IsVisible = showField;
+        CompactSearchButton.IsVisible = !showField;
+    }
+
+    private void FocusUrlSearch(object? sender, RoutedEventArgs e)
+    {
+        UrlSearch.IsVisible = true;
+        UrlSearch.Focus();
+        UpdateUrlSearchLayout();
     }
 
     private static JournalFilterSet NormalizeFilterSet(JournalFilterSet set)
@@ -281,7 +407,8 @@ public sealed partial class MainWindow
         foreach (string value in journalConfig.UrlHistory)
             menu.Items.Add(Command(value, () => { UrlSearch.Text = value; RememberUrl(); return Task.CompletedTask; }));
         if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "История пока пуста", IsEnabled = false });
-        global::Avalonia.Controls.Primitives.FlyoutBase.SetAttachedFlyout(UrlHistoryButton, menu);
+        menu.Closed += (_, _) => UpdateUrlSearchLayout();
+        FlyoutBase.SetAttachedFlyout(UrlHistoryButton, menu);
         menu.ShowAt(UrlHistoryButton);
     }
 

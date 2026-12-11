@@ -164,8 +164,6 @@ internal static partial class JournalColorChecks
             owner.Width = 1200;
             wait(() => Math.Abs(owner.ClientSize.Width - 1200) <= 1);
             CheckCompact(6, "+10");
-            wait(() => Find<Border>(owner, "SearchShortcutBadge").IsEffectivelyVisible);
-            Check(Find<Border>(owner, "SearchShortcutBadge").IsEffectivelyVisible, "the wide search keeps its visible shortcut");
             OpenWithEnter();
             Capture(owner, screenshots, "quick-stack-harbor-wide.png");
             Escape();
@@ -184,12 +182,14 @@ internal static partial class JournalColorChecks
         {
             var search = Find<TextBox>(owner, "UrlSearch");
             var journal = Find<DataGrid>(owner, "Journal");
-            var shortcut = Find<Border>(owner, "SearchShortcutBadge");
             var clear = Find<Button>(owner, "ClearUrlSearchButton");
             var history = Find<Button>(owner, "UrlHistoryButton");
             var presenter = Find<TextPresenter>(search, "PART_TextPresenter");
-            Check(!shortcut.IsEffectivelyVisible && history.IsEffectivelyVisible,
-                "the narrow toolbar hides the search shortcut hint and keeps history visible");
+            var compactSearch = Find<Button>(owner, "CompactSearchButton");
+            Check(compactSearch.IsEffectivelyVisible && !search.IsEffectivelyVisible,
+                "the narrow toolbar shows just the search icon when empty and unfocused");
+            ClickOn(compactSearch);
+            wait(() => search.IsFocused && search.IsEffectivelyVisible && !compactSearch.IsEffectivelyVisible);
 
             void TypeStatus()
             {
@@ -203,7 +203,7 @@ internal static partial class JournalColorChecks
                 Check(journal.ItemsSource!.Cast<Exchange>().All(row => row.Response.Status == 503),
                     "the actual keyboard shortcut and text input filter the two 503 rows");
                 var caret = presenter.TextLayout.HitTestTextPosition(3);
-                Check(presenter.IsEffectivelyVisible && presenter.Bounds.Width > caret.Right + 1 &&
+                Check(search.Bounds.Width == 80 && presenter.IsEffectivelyVisible && presenter.Bounds.Width > caret.Right + 1 &&
                     clear.IsEffectivelyVisible && history.IsEffectivelyVisible,
                     "the narrow text presenter has room for all three characters and their caret beside both actions");
             }
@@ -220,6 +220,7 @@ internal static partial class JournalColorChecks
             Escape();
             ClickOn(clear);
             wait(() => string.IsNullOrEmpty(search.Text) && journal.ItemsSource?.Cast<Exchange>().Count() == 5);
+            wait(() => search.IsFocused && history.IsEffectivelyVisible);
             ClickOn(history);
             var menu = (MenuFlyout)FlyoutBase.GetAttachedFlyout(history)!;
             wait(() => menu.IsOpen);

@@ -193,7 +193,6 @@ public sealed partial class App : Application
         Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Hover"];
         Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
         bool studio = theme.Key == "Studio";
-        Resources["JournalSearchMaxWidth"] = studio ? 720d : 420d;
         bool signal = theme.Key == "Signal";
         Resources["SearchField"] = theme.Key switch
         {

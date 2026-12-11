@@ -797,11 +797,8 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
     var searchBox = owner.FindControl<TextBox>("UrlSearch")!;
     Point Position(Control control) => control.TranslatePoint(default, toolbar)!.Value;
-    Avalonia.Controls.Primitives.ScrollBar ScrollBar() => strip.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
-        .Single(bar => bar.Name == "PART_HorizontalScrollBar");
-    Avalonia.Controls.Primitives.Thumb? ScrollThumb() => ScrollBar().GetVisualDescendants()
-        .OfType<Avalonia.Controls.Primitives.Thumb>().SingleOrDefault();
-    Border? ScrollThumbFill() => ScrollThumb()?.GetVisualDescendants().OfType<Border>().SingleOrDefault();
+    bool IsScrollBarVisible() => strip.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
+        .Any(bar => bar.Name == "PART_HorizontalScrollBar" && bar.IsEffectivelyVisible);
     Wait(() => strip.Bounds.Width > 0 && strip.IsEffectivelyVisible);
     Check(Position(strip).X >= Position(searchBox).X + searchBox.Bounds.Width &&
         Position(strip).X + strip.Bounds.Width <= Position(filterButton).X,
@@ -810,7 +807,7 @@ static void CheckJournalFilterEditor(MainWindow owner)
     owner.Width = Math.Max(width, 1800);
     Wait(() => owner.ClientSize.Width >= 1799);
     owner.UpdateLayout();
-    Check(strip.Extent.Width <= strip.Viewport.Width && !ScrollBar().IsEffectivelyVisible,
+    Check(strip.Extent.Width <= strip.Viewport.Width && !IsScrollBarVisible(),
         $"the filter scrollbar is hidden when all chips fit (extent {strip.Extent.Width}, viewport {strip.Viewport.Width})");
     Button FilterAction(string label)
     {
@@ -892,7 +889,6 @@ static void CheckJournalFilterEditor(MainWindow owner)
     var filterLabel = owner.FindControl<TextBlock>("FilterLabel")!;
     var filterBadge = owner.FindControl<Border>("FilterBadge")!;
     var filterSets = owner.FindControl<Button>("FilterSetsButton")!;
-    var searchShortcut = owner.FindControl<Border>("SearchShortcutBadge")!;
     double labeledFilterWidth = filterButton.Bounds.Width;
     owner.Width = owner.MinWidth;
     Wait(() => owner.ClientSize.Width <= owner.MinWidth + 1 && strip.Extent.Width > strip.Viewport.Width);
@@ -901,32 +897,30 @@ static void CheckJournalFilterEditor(MainWindow owner)
         filterButton.GetVisualDescendants().OfType<IconGlyph>().Any(icon => icon.Kind == "Filter" && icon.IsEffectivelyVisible) &&
         AutomationProperties.GetName(filterButton) == "Фильтры журнала",
         "the narrow filter button hides its label and keeps the icon, count, presets and accessible name");
-    Check(searchBox.IsEffectivelyVisible && !searchShortcut.IsEffectivelyVisible,
-        "the narrow toolbar keeps the search box and hides its shortcut hint");
+    var compactSearch = owner.FindControl<Button>("CompactSearchButton")!;
+    Check(compactSearch.IsEffectivelyVisible && !searchBox.IsEffectivelyVisible,
+        "empty search collapses to its icon in the narrow toolbar");
     var tags = owner.FindControl<StackPanel>("FilterTags")!;
     strip.Offset = default;
     owner.UpdateLayout();
     var firstChip = tags.Children[0];
     owner.MouseMove(outside);
-    var thumbFill = ScrollThumbFill()!;
-    Check(ScrollBar().IsEffectivelyVisible && ScrollThumb()!.Bounds.Height == 8 && thumbFill.Bounds.Height == 4 &&
-        thumbFill.CornerRadius == new CornerRadius(2) && Position(thumbFill).Y > Position(firstChip).Y + firstChip.Bounds.Height,
-        "overflow shows a thin rounded scrollbar below the filter chips");
-    foreach (var theme in new[] { "Signal", "Paper", "Harbor" })
-    {
-        app.ApplyTheme(theme);
-        owner.UpdateLayout();
-        Wait(() => Equals(ScrollThumbFill()?.Background, app.Resources["InputLine"]));
-    }
-    thumbFill = ScrollThumbFill()!;
-    var thumbPoint = thumbFill.TranslatePoint(new Rect(thumbFill.Bounds.Size).Center, owner)!.Value;
-    owner.MouseMove(thumbPoint);
-    Wait(() => Equals(thumbFill.Background, app.Resources["Muted"]));
-    owner.MouseDown(thumbPoint, MouseButton.Left, RawInputModifiers.None);
-    var draggedPoint = thumbPoint + new Vector(18, 0);
-    owner.MouseMove(draggedPoint);
-    owner.MouseUp(draggedPoint, MouseButton.Left, RawInputModifiers.None);
-    Check(strip.Offset.X > 0, "dragging the filter scrollbar still reveals more chips");
+    Check(!IsScrollBarVisible() && strip.OpacityMask is LinearGradientBrush startFade &&
+        startFade.GradientStops[0].Color.A == 255 && startFade.GradientStops[^1].Color.A == 0,
+        "overflow fades only the trailing edge at the start without showing a scrollbar");
+    var dragStart = strip.TranslatePoint(new Point(strip.Viewport.Width / 2, firstChip.Bounds.Center.Y), owner)!.Value;
+    var dragEnd = dragStart - new Vector(18, 0);
+    owner.MouseMove(dragStart);
+    owner.MouseDown(dragStart, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseMove(dragEnd, RawInputModifiers.LeftMouseButton);
+    owner.MouseUp(dragEnd, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => strip.Offset.X > 0 && strip.OpacityMask is LinearGradientBrush fade && fade.GradientStops[0].Color.A == 0);
+    owner.MouseDown(dragEnd, MouseButton.Left, RawInputModifiers.None);
+    owner.MouseMove(dragStart, RawInputModifiers.LeftMouseButton);
+    owner.MouseUp(dragStart, MouseButton.Left, RawInputModifiers.None);
+    Wait(() => strip.Offset.X == 0);
+    Check(journal.ItemsSource.Cast<Exchange>().Count() == 2,
+        "dragging the filter chips back and forth leaves the applied filters active");
     double gapX = firstChip.Bounds.Right + tags.Spacing / 2;
     strip.Offset = new Vector(Math.Max(0, gapX - strip.Viewport.Width / 2), 0);
     owner.UpdateLayout();
@@ -944,10 +938,10 @@ static void CheckJournalFilterEditor(MainWindow owner)
         "the mouse wheel scrolls the narrow filter strip horizontally in both directions, including over gaps");
     var lastFilterAction = FilterAction("Убрать условие «/alpha»");
     Check(lastFilterAction.Focus(NavigationMethod.Tab), "the last filter remains reachable by keyboard");
-    Wait(() => strip.Offset.X > 0 &&
+    Wait(() => Position(lastFilterAction).X >= Position(strip).X - 1 &&
         Position(lastFilterAction).X + lastFilterAction.Bounds.Width <= Position(strip).X + strip.Viewport.Width + 1);
     owner.Width = width;
-    Wait(() => filterLabel.IsEffectivelyVisible && searchShortcut.IsEffectivelyVisible);
+    Wait(() => filterLabel.IsEffectivelyVisible && searchBox.Bounds.Width == 270);
     dialog = Open();
     Press(dialog, "Очистить все фильтры");
     Press(dialog, "Применить к журналу");
