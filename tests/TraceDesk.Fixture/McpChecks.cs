@@ -49,20 +49,27 @@ internal static class McpChecks
                 Require(unmasked.GetRawText().Contains("Bearer fixture-only", StringComparison.Ordinal),
                     "Explicit permission and opt-in must allow the fixture header.");
 
-                var rule = await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", status = 200, delayMs = 450, body = "{}" });
+                await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", delayMs = 450 }, error: true);
+                var rule = await Call("rule_create", new { kind = "delay", pattern = "http://127.0.0.1/items", delayMs = 450 });
                 string ruleId = rule.GetProperty("rule").GetProperty("id").GetString()!;
                 string revision = rule.GetProperty("revision").GetString()!;
-                var saved = await Call("rule_get", new { kind = "map", id = ruleId });
-                Require(saved.GetProperty("rule").GetProperty("delayMs").GetInt32() == 450, "Map delay survives MCP create/get.");
-                await Call("rule_update", new { kind = "map", id = ruleId, revision, delayMs = -1 }, error: true);
-                var changed = await Call("rule_update", new { kind = "map", id = ruleId, revision, delayMs = 20 });
+                var saved = await Call("rule_get", new { kind = "delay", id = ruleId });
+                Require(saved.GetProperty("rule").GetProperty("delayMs").GetInt32() == 450, "Response delay survives MCP create/get.");
+                await Call("rule_update", new { kind = "delay", id = ruleId, revision, delayMs = -1 }, error: true);
+                var changed = await Call("rule_update", new { kind = "delay", id = ruleId, revision, delayMs = 20 });
                 revision = changed.GetProperty("revision").GetString()!;
-                Require(session.Rules.Read().Maps.Single().DelayMs == 20, "MCP patches the stored map delay.");
-                await Call("rule_enable", new { kind = "map", id = ruleId, revision, enabled = true }, error: true);
+                Require(session.Rules.Read().Delays.Single().DelayMs == 20, "MCP patches the stored delay.");
+                await Call("rule_enable", new { kind = "delay", id = ruleId, revision, enabled = true }, error: true);
                 service.AllowLoopbackActions = true;
-                await Call("rule_enable", new { kind = "map", id = ruleId, revision, enabled = true });
-                await Call("rule_update", new { kind = "map", id = ruleId, revision, name = "stale" }, error: true);
-                Require(session.Rules.Read().Maps.Single().Enabled, "An approved rule must be enabled.");
+                var enabled = await Call("rule_enable", new { kind = "delay", id = ruleId, revision, enabled = true });
+                await Call("rule_update", new { kind = "delay", id = ruleId, revision, name = "stale" }, error: true);
+                Require(session.Rules.Read().Delays.Single().Enabled, "An approved rule must be enabled.");
+                var listed = await Call("rules_list", new { kind = "delay" });
+                Require(listed.GetProperty("rules").GetArrayLength() == 1, "The delay list includes the new rule.");
+                await Call("rule_delete", new { kind = "delay", id = ruleId, revision = enabled.GetProperty("revision").GetString() });
+                var map = await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", status = 200, body = "{}" });
+                Require(!map.GetProperty("rule").TryGetProperty("delayMs", out _) && session.Rules.Read().Delays.Count == 0,
+                    "Map Local contains no delay and deleting a delay persists.");
             }
             finally
             {

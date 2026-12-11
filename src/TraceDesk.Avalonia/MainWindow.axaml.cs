@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window
         if (OperatingSystem.IsWindows())
         {
             ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
-            ExtendClientAreaTitleBarHeightHint = 44;
+            UpdateCaptionHeightHint(1);
             ExtendClientAreaToDecorationsHint = true;
             Opened += (_, _) =>
             {
@@ -138,6 +138,7 @@ public sealed partial class MainWindow : Window
         HostSidebar.ContextMenu = CreateHostSidebarMenu();
         StartJournalActions();
         ShowScopeOnFocus(JournalTab);
+        EnableJournalTabRename(JournalTab, null);
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
         FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
@@ -164,6 +165,9 @@ public sealed partial class MainWindow : Window
         journalSizeTimer.Start();
         Closing += CloseSession;
     }
+
+    internal void UpdateCaptionHeightHint(double scale) =>
+        ExtendClientAreaTitleBarHeightHint = CaptionMenu.MinHeight * scale;
 
     private void CaptionPointerPressed(object? sender, PointerPressedEventArgs e)
     {
@@ -773,8 +777,10 @@ public sealed partial class MainWindow : Window
         if (!show) sidebarWidth = columns[0].Width;
         columns[0].Width = show ? sidebarWidth : new GridLength(0);
         columns[1].Width = new GridLength(show ? 4 : 0);
-        HostSidebar.IsVisible = SidebarSplitter.IsVisible = HostPanelMenu.IsChecked = show;
+        HostSidebar.IsVisible = SidebarSplitter.IsVisible = show;
         HostToggleIcon.Kind = show ? "SidebarOpen" : "SidebarClosed";
+        IconGlyph.SetMenuIcon(HostPanelMenu, HostToggleIcon.Kind);
+        AutomationProperties.SetHelpText(HostPanelMenu, show ? "Открыта" : "Скрыта");
         string label = show ? "Скрыть панель хостов" : "Показать панель хостов";
         ToolTip.SetTip(HostToggle, label);
         AutomationProperties.SetName(HostToggle, label);

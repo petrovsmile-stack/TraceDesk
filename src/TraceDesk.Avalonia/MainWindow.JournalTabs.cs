@@ -25,6 +25,7 @@ public sealed partial class MainWindow
     }
 
     private JournalPane? journalPane;
+    private string primaryJournalTitle = "Журнал";
     private JournalState? primaryJournalState;
     private JournalState? pendingJournalRestore;
     private int nextJournalNumber = 2;
@@ -42,7 +43,7 @@ public sealed partial class MainWindow
     private void PublishJournalScope(string description)
     {
         publishedJournalScope = description;
-        var title = journalPane?.Title ?? "Журнал";
+        var title = journalPane?.Title ?? primaryJournalTitle;
         var button = journalPane == null ? JournalTab : workTabs.FirstOrDefault(tab => tab.Page == journalPane)?.Title;
         if (button == null) return;
         AutomationProperties.SetHelpText(button, description);
@@ -59,19 +60,44 @@ public sealed partial class MainWindow
         title.LostFocus += (_, _) => ToolTip.SetIsOpen(title, false);
     }
 
+    private void EnableJournalTabRename(Button title, JournalPane? pane)
+    {
+        title.DoubleTapped += async (_, e) =>
+        {
+            e.Handled = true;
+            ShowWorkspace(pane);
+            await RenameJournalTab(pane);
+        };
+    }
+
     private async void RenameJournal(object? sender, RoutedEventArgs e)
     {
-        if (activeWorkspace is not JournalPane pane) return;
-        var input = ToolEditorUi.Input(pane.Title, "Название вкладки");
+        if (activeWorkspace is null or JournalPane)
+            await RenameJournalTab(activeWorkspace as JournalPane);
+    }
+
+    private async Task RenameJournalTab(JournalPane? pane)
+    {
+        var input = ToolEditorUi.Input(pane?.Title ?? primaryJournalTitle, "Название вкладки");
         input.MaxLength = 100;
         input.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() => { input.Focus(); input.SelectAll(); });
         if (!await Dialog("Переименовать вкладку журнала", input, "Переименовать",
                 validate: () => !string.IsNullOrWhiteSpace(input.Text))) return;
-        pane.Title = input.Text!.Trim();
-        RenameWorkspace(pane, pane.Title);
+        string title = input.Text!.Trim();
+        if (pane == null)
+        {
+            primaryJournalTitle = title;
+            JournalTab.Content = title;
+            AutomationProperties.SetName(JournalTab, title);
+        }
+        else
+        {
+            pane.Title = title;
+            RenameWorkspace(pane, title);
+        }
         PublishJournalScope(publishedJournalScope);
         foreach (var summary in workTabs.Select(item => item.Page).OfType<SummaryPage>().Where(page => page.OwnerPane == pane))
-            RenameWorkspace(summary, "Сводка · " + pane.Title);
+            RenameWorkspace(summary, "Сводка · " + title);
     }
 
     private JournalState ReadJournalState()
@@ -87,7 +113,7 @@ public sealed partial class MainWindow
             anchor, Journal.CollectionView?.SortDescriptions.ToArray() ?? []);
     }
 
-    private void DuplicateJournal(object? sender, RoutedEventArgs e)
+    private void AddJournalTab(object? sender, RoutedEventArgs e)
     {
         var pane = new JournalPane(nextJournalNumber++, pendingJournalRestore ?? ReadJournalState());
         AddWorkspace(pane, pane.Title, $"journal-{pane.Number}");

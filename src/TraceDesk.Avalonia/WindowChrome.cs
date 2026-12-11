@@ -12,7 +12,7 @@ namespace TraceDesk.Avalonia;
 
 internal sealed class WindowChrome : Grid
 {
-    private const double CaptionHeight = 40;
+    private const double CaptionHeight = 32;
     internal LayoutTransformControl Body { get; }
 
     internal static void Show(Window window, Window owner, string icon = "Wave")
@@ -113,7 +113,7 @@ internal sealed class WindowChrome : Grid
     {
         var button = new Button
         {
-            Content = new IconGlyph { Kind = icon, Width = 13, Height = 13 }, Classes = { "captionAction" }
+            Content = new IconGlyph { Kind = icon, Width = 13, Height = 13 }, Classes = { "captionAction" }, MinHeight = 0
         };
         SetActionLabel(button, label);
         button.Click += (_, _) => click();

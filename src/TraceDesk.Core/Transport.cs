@@ -309,9 +309,6 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             bool completedStream = false;
             request.DeliverStream = async (reply, source, length, ct) =>
             {
-                if (ResponseHasBody(request.Method, reply.Status) && length > TransportWire.BodyLimit)
-                    throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
-                foreach (var header in reply.Headers) TransportWire.ValidateHeader(header);
                 committed = true;
                 await DeliverResponseBody(wire, source, reply, request.Method, length, keepAlive, ct);
                 completedStream = reply.TransferError == null;
@@ -400,7 +397,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         deadline.CancelAfter(responseTimeout);
         try
         {
-            return await SendAndReadAsync(request, deadline.Token).ConfigureAwait(false);
+            return await SendAndReadAsync(request, deadline).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested &&
             (deadline.IsCancellationRequested || ex.InnerException is TimeoutException))
@@ -409,8 +406,10 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         }
     }
 
-    private async Task<Packet> SendAndReadAsync(Packet request, CancellationToken token)
+    private async Task<Packet> SendAndReadAsync(Packet request, CancellationTokenSource deadline)
     {
+        var token = deadline.Token;
+        long started = Stopwatch.GetTimestamp();
         var url = new Uri(request.Url);
         if (url.Scheme is not ("http" or "https") || url.UserInfo.Length != 0) throw new InvalidDataException("Ожидается URL HTTP или HTTPS.");
         RejectListener(url);
@@ -452,12 +451,19 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         using var content = await response.Content.ReadAsStreamAsync(token);
         var packet = new Packet { Status = (int)response.StatusCode, HttpVersion = $"HTTP/{response.Version}",
             StatusText = response.ReasonPhrase ?? "", Headers = TransportWire.EndToEnd(normalized) };
+        var length = response.Content.Headers.ContentLength;
+        if (ResponseHasBody(request.Method, packet.Status) && length > TransportWire.BodyLimit)
+            throw new IOException("Ответ превышает лимит обработки 64 МиБ.");
+        foreach (var header in packet.Headers) TransportWire.ValidateHeader(header);
+        bool streaming = request.StreamAllowed && request.DeliverStream != null;
+        if (streaming && request.BeforeUpstreamResponse is { } beforeStream)
+            await WaitBeforeDelivery(beforeStream).ConfigureAwait(false);
         if (request.AdmitCapture != null && ResponseHasBody(request.Method, packet.Status) &&
-            response.Content.Headers.ContentLength != 0)
+            length != 0)
             await request.AdmitCapture(token).ConfigureAwait(false);
-        if (request.StreamAllowed && request.DeliverStream != null)
+        if (streaming)
         {
-            await request.DeliverStream(packet, content, response.Content.Headers.ContentLength, token).ConfigureAwait(false);
+            await request.DeliverStream!(packet, content, length, token).ConfigureAwait(false);
             return packet;
         }
         using var data = new MemoryStream();
@@ -469,7 +475,21 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             data.Write(buffer, 0, n);
         }
         packet.Body = data.ToArray();
+        if (request.BeforeUpstreamResponse is { } beforeBuffered)
+            await WaitBeforeDelivery(beforeBuffered).ConfigureAwait(false);
         return packet;
+
+        async Task WaitBeforeDelivery(Func<CancellationToken, Task> wait)
+        {
+            // Only upstream work consumes the response timeout; stopping capture still cancels the wait.
+            deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+            var remaining = responseTimeout - Stopwatch.GetElapsedTime(started);
+            if (responseTimeout != Timeout.InfiniteTimeSpan && remaining <= TimeSpan.Zero) deadline.Cancel();
+            token.ThrowIfCancellationRequested();
+            await wait(token).ConfigureAwait(false);
+            if (responseTimeout != Timeout.InfiniteTimeSpan) deadline.CancelAfter(remaining);
+            clock?.Switch(TimingStage.Body);
+        }
     }
 
     private static IEnumerable<Header> Flatten(System.Net.Http.Headers.HttpHeadersNonValidated headers) =>

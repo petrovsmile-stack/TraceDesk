@@ -43,6 +43,23 @@ AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOp
     .SetupWithoutStarting();
 AvaloniaSynchronizationContext.InstallIfNeeded();
 
+if (OperatingSystem.IsWindows() && (args.Length == 0 || args is ["--verify-caption-menu"]))
+{
+    var captionProfile = Directory.CreateTempSubdirectory("tracedesk-caption-check-");
+    var captionWindow = new MainWindow(captionProfile.FullName, SystemProxyConnection.Create(captionProfile.FullName));
+    try
+    {
+        captionWindow.Show();
+        CheckCompactMainCaption(captionWindow);
+    }
+    finally
+    {
+        captionWindow.Close();
+        Wait(() => !captionWindow.IsVisible);
+        captionProfile.Delete(true);
+    }
+}
+
 var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
 File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
 var proxy = SystemProxyConnection.Create(directory.FullName);
@@ -75,6 +92,11 @@ try
     if (args is ["--verify-traffic-workspaces"])
     {
         CheckTrafficWorkspaces(owner);
+        return;
+    }
+    if (args is ["--verify-proxyman-import"])
+    {
+        CheckProxymanImport(owner, directory.FullName);
         return;
     }
     if (args is ["--verify-reproduction-steps"])
@@ -520,9 +542,11 @@ static void CheckJournalFilterEditor(MainWindow owner)
         windowCaption.SetCurrentValue(Visual.IsVisibleProperty, true);
         dialog.UpdateLayout();
         var captionActions = windowCaption.GetVisualDescendants().OfType<Button>().ToArray();
-        Check(windowCaption.Bounds.Height == 40 && captionActions.Select(AutomationProperties.GetName)
+        Check(windowCaption.Bounds.Height == 32 && dialog.ExtendClientAreaTitleBarHeightHint == 32 &&
+            captionActions.All(b => b.Bounds.Size == new Size(44, 31) && b.Content is IconGlyph icon &&
+                icon.Bounds.Size == new Size(13, 13)) && captionActions.Select(AutomationProperties.GetName)
             .SequenceEqual(["Свернуть окно", "Развернуть окно", "Закрыть окно"]),
-            "the 40-pixel filter caption provides one set of window actions");
+            "the 32-DIP filter caption provides three 44 × 31 window actions above its divider");
         CheckRenderedCaptionBoundary(dialog, windowCaption);
         Press(dialog, "Развернуть окно");
         Wait(() => dialog.WindowState == WindowState.Maximized);
@@ -1470,9 +1494,8 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Write("map-local/reply.json","HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 42\r\n\r\n{\"ok\":true}");
     var profile = ProxymanProfile.Read(source);
     Check(profile.Warnings.Count(w => w.Result == ProxymanProfile.Outcome.Skipped) == 3
-        && profile.Warnings.All(w => w.Result != ProxymanProfile.Outcome.Adjusted)
-        && profile.Maps.Single().Rule.DelayMs == 450
-        && profile.Included.SetEquals(["allow.test"]), "valid map delay is retained");
+        && profile.Warnings.Any(w => w.Result == ProxymanProfile.Outcome.Adjusted && w.MapId == profile.Maps.Single().Rule.Id)
+        && profile.Included.SetEquals(["allow.test"]), "import preview identifies a map with a delay");
     var session = Field<TraceSession>(owner, "session");
     Window Open()
     {
@@ -1489,7 +1512,7 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Write("map-local/missing.json", "{}");
     preview.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Перечитать профиль"))
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    Wait(() => preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Замечания (2)"));
+    Wait(() => preview.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Замечания (3)"));
     Check(!preview.GetVisualDescendants().OfType<SelectableTextBlock>().Any(t => t.Text == "missing"),
         "rereading the profile replaces resolved notices before import");
     preview.Close();
@@ -1516,7 +1539,7 @@ static void CheckProxymanImport(MainWindow owner, string directory)
         && rules.Scripts.Single() is { ProxymanRequest:false, ProxymanResponse:true } && !rules.ScriptsEnabled,
         "group state, tool state, method and stages survive");
     var map = rules.Maps.Single();
-    Check(map.Status == 201 && map.DelayMs == 450 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
+    Check(map.Status == 201 && rules.Delays.Count == 0 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
         && File.ReadAllText(map.FilePath) == "{\"ok\":true}" && map.Headers.Single().Name == "Content-Type",
         "local response body, headers, status and matcher survive");
     using var journal = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "journal-ui.json")));
@@ -1529,6 +1552,40 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Check(prefs.RootElement.GetProperty("Port").GetInt32() == 18222, "proxy port persists");
     Apply(0);
     Check(session.Rules.Read().Maps.Single().FilePath == map.FilePath, "repeat import reuses existing records and body");
+}
+
+static void CheckCompactMainCaption(MainWindow owner)
+{
+    var app = (App)Application.Current!;
+    var menu = owner.FindControl<Menu>("CaptionMenu")!;
+    var brand = owner.FindControl<StackPanel>("CaptionBrand")!;
+    var mark = brand.Children.OfType<Border>().Single();
+    var label = brand.Children.OfType<TextBlock>().Single();
+    var buttons = owner.FindControl<StackPanel>("CaptionButtons")!;
+    owner.Width = 830;
+    owner.Height = 480;
+    buttons.SetCurrentValue(Visual.IsVisibleProperty, true);
+    owner.UpdateLayout();
+    Check(mark.Bounds.Size == new Size(12, 12) && mark.Padding == new Thickness(1) &&
+        mark.CornerRadius == new CornerRadius(3) && mark.Child is IconGlyph wave &&
+        wave.Bounds.Size == new Size(10, 10) && wave.StrokeThickness == 2.4 &&
+        label.FontSize == 14 && label.FontWeight == FontWeight.Bold && label.Bounds.Left - mark.Bounds.Right == 6,
+        "the main caption centers a 10-DIP wave in a 12-DIP badge beside the TraceDesk title");
+    Check(menu.Bounds.Height == 35 && buttons.Children.OfType<Button>().All(b =>
+            b.Bounds.Size == new Size(44, 35) && b.Content is IconGlyph glyph && glyph.Bounds.Size == new Size(13, 13)) &&
+        menu.Bounds.Right < buttons.Bounds.Left,
+        "the 830-DIP main caption fits its menu, drag region and three window actions in 35 DIP");
+    foreach (int percent in new[] { 125, 150, 100 })
+    {
+        app.ApplyAppearance(new AppearanceSettings(Scale: percent));
+        Call(app, "ScaleContent", owner);
+        owner.UpdateLayout();
+        double height = menu.TranslatePoint(new Point(0, menu.Bounds.Height), owner)!.Value.Y -
+            menu.TranslatePoint(default, owner)!.Value.Y;
+        Check(Math.Abs(height - 35 * percent / 100d) <= 1 &&
+            Math.Abs(height - owner.ExtendClientAreaTitleBarHeightHint) <= 1,
+            $"the main caption and Windows title-bar hint follow interface scale {percent}%");
+    }
 }
 
 static void CheckNativeCaptionMenu(MainWindow owner)
@@ -1584,7 +1641,17 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var toolbarBand = owner.FindControl<Border>("JournalToolbarBand")!;
     var captureGroup = capture.FindAncestorOfType<Border>()!;
     var workspace = owner.FindControl<Grid>("JournalWorkspace")!;
-    var hostPanel = Find(view, "Панель хостов");
+    var hostPanel = Find(view, "Панель хостов · Открыта");
+    var hostPanelSource = owner.FindControl<MenuItem>("HostPanelMenu")!;
+    var hostCounts = view.Items.OfType<NativeMenuItem>()
+        .Single(item => item.Header?.StartsWith("Счётчик запросов в хостах") == true);
+    var hostCountsSource = owner.FindControl<MenuItem>("HostCountsMenu")!;
+    string? countHeader = hostCounts.Header;
+    hostCounts.Command!.Execute(null);
+    Check(hostCounts.ToggleType == NativeMenuItemToggleType.None && hostCounts.Header != countHeader &&
+        Equals(hostCounts.Header, $"{hostCountsSource.Header} · {AutomationProperties.GetHelpText(hostCountsSource)}"),
+        "native View menu reports the counter state in its label");
+    hostCounts.Command.Execute(null);
     owner.UpdateLayout();
     Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value;
     Check(toggle.Bounds.Size == new Size(28, 28) && glyph.Bounds.Size == toggle.Bounds.Size &&
@@ -1622,14 +1689,16 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     double sidebarWidth = sidebar.Bounds.Width;
     hostPanel.Command!.Execute(null);
     owner.UpdateLayout();
-    Check(!hostPanel.IsChecked && !sidebar.IsEffectivelyVisible && !splitter.IsEffectivelyVisible &&
+    Check(hostPanel.ToggleType == NativeMenuItemToggleType.None && hostPanel.Header == "Панель хостов · Скрыта" &&
+        hostPanelSource.Icon is IconGlyph { Kind: "SidebarClosed" } && !sidebar.IsEffectivelyVisible && !splitter.IsEffectivelyVisible &&
         workspace.ColumnDefinitions[0].ActualWidth == 0 && workspace.ColumnDefinitions[1].ActualWidth == 0 &&
         toggle.Content is IconGlyph { Kind: "SidebarClosed" }, "hiding the host panel frees both columns and updates its toolbar icon");
     Check(toggle.Focus(NavigationMethod.Tab), "the host toggle accepts keyboard focus");
     owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     Wait(() => sidebar.IsEffectivelyVisible && sidebar.Bounds.Width == sidebarWidth);
-    Check(hostPanel.IsChecked && splitter.IsEffectivelyVisible && toggle.Content is IconGlyph { Kind: "SidebarOpen" },
+    Check(hostPanel.Header == "Панель хостов · Открыта" && hostPanelSource.Icon is IconGlyph { Kind: "SidebarOpen" } &&
+        splitter.IsEffectivelyVisible && toggle.Content is IconGlyph { Kind: "SidebarOpen" },
         "the toolbar button restores the host panel width and synchronizes the View menu");
 
     var mcp = Find(settings, "Доступ MCP…");
@@ -1648,6 +1717,8 @@ static void CheckAppearanceMenu(MainWindow owner)
     Check(settings.Items.Contains(owner.FindControl<MenuItem>("WrapMenu")!) &&
         view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
         "wrap in Settings and typography icon in View");
+    Check(view.Items.OfType<MenuItem>().All(item => item.Icon is IconGlyph glyph && ToolbarIcons.Paths.ContainsKey(glyph.Kind)),
+        "each View menu item has an icon");
     settings.IsSubMenuOpen = true;
     var wrap = owner.FindControl<MenuItem>("WrapMenu")!;
     bool original = wrap.IsChecked;
@@ -1867,7 +1938,8 @@ static void CheckHostUpdates(MainWindow owner)
     var counts = Field<Dictionary<string, Border>>(owner, "hostBadges");
     var totalCount = owner.FindControl<TextBlock>("AllHostsCount")!;
     var countMenu = owner.FindControl<MenuItem>("HostCountsMenu")!;
-    Check(countMenu.IsChecked && totalCount.IsVisible && counts.Values.All(badge => badge.IsVisible),
+    Check(Equals(countMenu.Header, "Счётчик запросов в хостах") && countMenu.ToggleType == MenuItemToggleType.None &&
+        countMenu.Icon is IconGlyph { Kind: "Eye" } && totalCount.IsVisible && counts.Values.All(badge => badge.IsVisible),
         "host counts are visible by default");
 
     void ToggleCountsFromContextMenu(Control source, ContextMenu menu, bool visible)
@@ -1880,7 +1952,8 @@ static void CheckHostUpdates(MainWindow owner)
         owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
         Wait(() => menu.IsOpen);
         var option = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, countMenu.Header));
-        Check(option.ToggleType == MenuItemToggleType.CheckBox && option.IsChecked == visible,
+        Check(option.ToggleType == MenuItemToggleType.None && option.Icon is IconGlyph icon &&
+            icon.Kind == (visible ? "Eye" : "EyeOff"),
             "the host context menu reflects the current counter setting");
         option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.Close();
@@ -1889,7 +1962,7 @@ static void CheckHostUpdates(MainWindow owner)
     var sidebar = owner.FindControl<Grid>("HostSidebar")!;
     ToggleCountsFromContextMenu(owner.FindControl<Button>("AllHostsButton")!, sidebar.ContextMenu!, true);
     Add("c.test", "/one");
-    Check(!countMenu.IsChecked && !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
+    Check(countMenu.Icon is IconGlyph { Kind: "EyeOff" } && !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
         "the sidebar context menu hides total and per-host counters and updates the View menu");
     using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
         Check(!config.RootElement.GetProperty("ShowHostCounts").GetBoolean(), "hidden host counters are saved");
@@ -1898,7 +1971,8 @@ static void CheckHostUpdates(MainWindow owner)
     ToggleCountsFromContextMenu(hostRow, hostMenu, false);
     Check(hostMenu.ItemsView.OfType<MenuItem>().Any(item => Equals(item.Header, "Закрепить хост")),
         "the host row context menu keeps its host commands");
-    Check(countMenu.IsChecked && totalCount.IsVisible && counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
+    Check(countMenu.Icon is IconGlyph { Kind: "Eye" } && totalCount.IsVisible &&
+        counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
         "the host row context menu restores current counts and updates the View menu");
 }
 
@@ -1951,13 +2025,29 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 1);
     var first = journal.ItemsSource.Cast<Exchange>().Single();
     journal.SelectedItem = first;
-    Call(owner, "DuplicateJournal", null, new RoutedEventArgs());
+    var view = owner.FindControl<Menu>("CaptionMenu")!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "_Вид"));
+    var addTab = view.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Добавить вкладку журнала"));
+    addTab.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     Wait(() => Equals(journal.SelectedItem, first) && search.Text == "one");
-    void Rename(string title)
+    void Rename(string title, Button? tab = null)
     {
-        var menu = owner.FindControl<MenuItem>("RenameJournalMenu")!;
-        Check(menu.IsEnabled, "rename is available for a journal copy");
-        menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        if (tab == null)
+        {
+            var menu = owner.FindControl<MenuItem>("RenameJournalMenu")!;
+            Check(menu.IsEnabled, "rename is available from the View menu");
+            menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        else
+        {
+            owner.UpdateLayout();
+            var point = tab.TranslatePoint(new Rect(tab.Bounds.Size).Center, owner)!.Value;
+            owner.MouseMove(point);
+            for (int click = 0; click < 2; click++)
+            {
+                owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+                owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            }
+        }
         Wait(() => owner.OwnedWindows.Any(window => window.Title == "Переименовать вкладку журнала"));
         var rename = owner.OwnedWindows.Single(window => window.Title == "Переименовать вкладку журнала");
         rename.GetVisualDescendants().OfType<TextBox>().Single().Text = title;
@@ -1965,7 +2055,10 @@ static void CheckTrafficWorkspaces(MainWindow owner)
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Wait(() => !owner.OwnedWindows.Contains(rename));
     }
-    Rename("Телефон");
+    var header = owner.FindControl<StackPanel>("WorkspaceTabItems")!;
+    var secondary = header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Журнал 2");
+    Rename("Телефон", secondary);
+    Check(AutomationProperties.GetName(secondary) == "Телефон", "double-click renames an added journal tab");
     search.Text = "two";
     Wait(() => journal.ItemsSource.Cast<Exchange>().SingleOrDefault()?.Path == "/two");
     var second = journal.ItemsSource.Cast<Exchange>().Single();
@@ -1993,17 +2086,19 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     panel.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Перейти к записи"))
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Check(search.Text == "two" && Equals(journal.SelectedItem, second), "summary opens original journal tab and row");
-    Call(owner, "ShowJournalWorkspace", null, new RoutedEventArgs());
+    var primary = owner.FindControl<Button>("JournalTab")!;
+    Rename("Основной журнал", primary);
+    Check(Equals(primary.Content, "Основной журнал") && AutomationProperties.GetName(primary) == "Основной журнал",
+        "double-click switches to and renames the primary journal tab");
     Wait(() => search.Text == "one" && Equals(journal.SelectedItem, first));
     session.Import([Entry("two/new/" + new string('x', 400), 200, 7)]);
     Call(owner, "RefreshJournal");
     Check(journal.ItemsSource.Cast<Exchange>().Single().Id == first.Id, "primary tab keeps its own search");
-    var header = owner.FindControl<StackPanel>("WorkspaceTabItems")!;
     header.GetVisualDescendants().OfType<Button>().Single(button =>
         AutomationProperties.GetName(button) == "Телефон" && AutomationProperties.GetHelpText(button)?.Contains("two") == true)
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => search.Text == "two" && journal.ItemsSource.Cast<Exchange>().Count() == 2 && Equals(journal.SelectedItem, second));
-    Call(owner, "DuplicateJournal", null, new RoutedEventArgs());
+    addTab.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     Rename("Браузер");
     search.Text = "three";
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 1 && journal.ItemsSource.Cast<Exchange>().Single().Path == "/three");
@@ -2079,7 +2174,7 @@ static void CheckTrafficWorkspaces(MainWindow owner)
             point.Y + row.Bounds.Height > 0).OrderBy(row => row.Index).Select(row => ((Exchange)row.DataContext!).Id).First();
     }
     long originalAnchor = FirstVisible();
-    Call(owner, "DuplicateJournal", null, new RoutedEventArgs());
+    addTab.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     Wait(() => { owner.UpdateLayout(); return FirstVisible() == originalAnchor; });
     journal.ScrollIntoView(journal.ItemsSource.Cast<Exchange>().ElementAt(10), null);
     owner.UpdateLayout();
@@ -2099,24 +2194,18 @@ static void CheckCompactMap(MainWindow owner, Exchange entry)
     var editor = Field<Control>(owner, "activeWorkspace");
     Wait(() => { owner.UpdateLayout(); return editor.GetVisualDescendants().OfType<ToolTextEditor>().Any(); });
     var body = editor.GetVisualDescendants().OfType<ToolTextEditor>().Single();
-    var delay = editor.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Задержка ответа, мс");
+    var status = editor.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "HTTP-статус");
     var save = editor.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Сохранить");
     Wait(() => { owner.UpdateLayout(); return body.TextArea.TextView.Bounds.Height >= body.TextArea.TextView.DefaultLineHeight * 3; });
-    delay.Text = "ошибка";
-    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    Wait(() => editor.GetVisualDescendants().OfType<ScrollViewer>().Any(scroll => scroll.GetVisualDescendants().OfType<TextBlock>()
-        .Any(label => label.IsEffectivelyVisible && label.Text?.StartsWith("Введите целую задержку") == true)));
-    Check(delay.IsFocused, "invalid delay is identified in the parameters and focused");
-    delay.Text = "3000";
     body.Text = """{"available":"changed"}""";
     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    var map = Field<TraceSession>(owner, "session").Rules.Read().Maps.Single(rule => rule.DelayMs == 3000);
-    Check(File.ReadAllText(map.FilePath) == body.Text, "compact map editor saves delay and edited response");
+    var map = Field<TraceSession>(owner, "session").Rules.Read().Maps.Single(rule => rule.Pattern == entry.Request.Url);
+    Check(File.ReadAllText(map.FilePath) == body.Text, "compact map editor saves the edited response");
     double compact = body.TextArea.TextView.Bounds.Height;
     var app = (App)Application.Current!;
     app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
     owner.UpdateLayout();
-    var parameters = editor.GetVisualDescendants().OfType<ScrollViewer>().First(scroll => scroll.GetVisualDescendants().Contains(delay));
+    var parameters = editor.GetVisualDescendants().OfType<ScrollViewer>().First(scroll => scroll.GetVisualDescendants().Contains(status));
     Check(parameters.Extent.Height > parameters.Viewport.Height && save.IsEffectivelyVisible, "large-font parameters can scroll while save stays available");
     parameters.Offset = new Vector(0, parameters.Extent.Height);
     Wait(() => parameters.Offset.Y > 0);
@@ -2128,12 +2217,13 @@ static void CheckCompactMap(MainWindow owner, Exchange entry)
     Call(owner, "OpenMapEditor", map, null);
     var reopened = Field<Control>(owner, "activeWorkspace");
     Wait(() => reopened.GetVisualDescendants().OfType<ToolTextEditor>().Any());
-    Check(reopened.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Задержка ответа, мс").Text == "3000" &&
-        reopened.GetVisualDescendants().OfType<ToolTextEditor>().Single().Text == body.Text, "delay and body survive reopening the map editor");
+    Check(!reopened.GetVisualDescendants().OfType<TextBox>().Any(box => AutomationProperties.GetName(box) == "Задержка ответа, мс") &&
+        reopened.GetVisualDescendants().OfType<ToolTextEditor>().Single().Text == body.Text, "reopened map editor preserves its body and has no delay setting");
     Call(owner, "OpenMaps", null, new RoutedEventArgs());
     var maps = Field<Control>(owner, "activeWorkspace");
-    Wait(() => maps.GetVisualDescendants().OfType<DataGrid>().Any(table => table.Columns.Any(column => Equals(column.Header, "Задержка, мс"))) &&
-        maps.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "3000"));
+    Wait(() => maps.GetVisualDescendants().OfType<DataGrid>().Any());
+    Check(!maps.GetVisualDescendants().OfType<DataGrid>().Single().Columns.Any(column => Equals(column.Header, "Задержка, мс")),
+        "local maps do not expose a delay column");
     Console.WriteLine("Map body visible at 830×480 and expands at 1150×760.");
 }
 
@@ -4065,17 +4155,49 @@ static void CheckRuleEditors(MainWindow owner)
     Press(mapWarning);
     Check(!mapWarning.IsEffectivelyVisible && engine.Read().MapsEnabled && !engine.Read().Maps.Single().Enabled,
         "warning action enables the map tool without saving the draft");
-    var delay = mapEditor.GetVisualDescendants().OfType<TextBox>()
-        .Single(box => AutomationProperties.GetName(box) == "Задержка ответа, мс");
-    delay.Text = "-1";
     Press(mapSave);
-    Check(mapSave.IsEnabled && engine.Read().Maps.Single().DelayMs == 0 &&
-        mapEditor.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("Введите целую задержку") == true),
-        "invalid delay keeps the draft open and the old map intact");
-    delay.Text = "450";
-    Press(mapSave);
-    Check(!mapSave.IsEnabled && engine.Read().Maps.Single() is { Enabled: true, DelayMs: 450 }, "saving a map persists the delay and resets the draft");
+    Check(!mapSave.IsEnabled && engine.Read().Maps.Single().Enabled, "saving a map resets the draft");
     Call(owner, "CloseWorkspace", mapEditor);
+
+    var toolsMenu = owner.FindControl<Menu>("CaptionMenu")!.Items.OfType<MenuItem>()
+        .Single(item => Equals(item.Header, "_Инструменты"));
+    toolsMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Задержка"))
+        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    var delays = Field<Control>(owner, "activeWorkspace");
+    Wait(() => delays.GetVisualDescendants().OfType<DataGrid>().Any());
+    Check(delays.GetVisualDescendants().OfType<DataGrid>().Single().Columns.Any(c => Equals(c.Header, "Задержка, мс")),
+        "the separate delay tool lists its rules with a duration");
+    Press(FindButton(delays, "Создать"));
+    var delayEditor = owner.OwnedWindows.Single(w => w.Title == "Задержка");
+    TextBox Input(Window window, string name) => window.GetVisualDescendants().OfType<TextBox>()
+        .Single(box => AutomationProperties.GetName(box) == name);
+    Input(delayEditor, "Название правила").Text = "Каталог";
+    Input(delayEditor, "URL").Text = url;
+    var duration = Input(delayEditor, "Задержка ответа, мс");
+    duration.Text = "-1";
+    var saveDelay = FindButton(delayEditor, "Сохранить");
+    Press(saveDelay);
+    Check(delayEditor.IsVisible && engine.Read().Delays.Count == 0, "invalid delay keeps the draft open");
+    duration.Text = "450";
+    Press(FindButton(delayEditor, "Включить инструмент"));
+    Press(saveDelay);
+    Wait(() => !delayEditor.IsVisible);
+    var saved = engine.Read();
+    Check(saved.DelaysEnabled && saved.Delays.Single() is { Pattern: url, Name: "Каталог", DelayMs: 450, Enabled: true }
+        && saved.Maps.Single().Enabled, "saving a delay preserves its URL, duration and independent map rule");
+    Press(FindButton(delays, "Изменить"));
+    delayEditor = owner.OwnedWindows.Single(w => w.Title == "Задержка");
+    duration = Input(delayEditor, "Задержка ответа, мс");
+    Check(duration.Text == "450", "the delay reopens with its saved duration");
+    duration.Text = "0";
+    Press(FindButton(delayEditor, "Сохранить"));
+    Wait(() => !delayEditor.IsVisible);
+    Check(engine.Read().Delays.Single().DelayMs == 0, "a zero delay is saved");
+    Press(FindButton(delays, "Вкл. / выкл."));
+    Check(!engine.Read().Delays.Single().Enabled && engine.Read().Maps.Single().Enabled, "delays toggle independently of maps");
+    Press(FindButton(delays, "Удалить"));
+    Check(engine.Read().Delays.Count == 0 && engine.Read().Maps.Count == 1, "deleting a delay keeps the map");
+    Call(owner, "CloseWorkspace", delays);
 
     Call(owner, "OpenScriptEditor", script, null);
     var scriptEditor = Field<Control>(owner, "activeWorkspace");

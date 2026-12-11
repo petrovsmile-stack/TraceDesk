@@ -220,7 +220,8 @@ public sealed partial class MainWindow
             Journal.Focus();
             return true;
         }, CopyText) { OwnerPane = origin };
-        AddWorkspace(page, origin == null ? "Сводка выборки" : $"Сводка · {origin.Title}", key);
+        AddWorkspace(page, origin == null && primaryJournalTitle == "Журнал"
+            ? "Сводка выборки" : $"Сводка · {origin?.Title ?? primaryJournalTitle}", key);
     }
 
     private async void RefreshTrafficSummary()
@@ -235,7 +236,7 @@ public sealed partial class MainWindow
             {
                 page.Dirty = false;
                 var view = visibleEntries;
-                string source = page.OwnerPane?.Title ?? "Журнал";
+                string source = page.OwnerPane?.Title ?? primaryJournalTitle;
                 string scope = publishedJournalScope;
                 var summary = await page.Calculate(view);
                 if (closing || activeWorkspace != page) return;

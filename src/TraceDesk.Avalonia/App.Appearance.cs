@@ -61,5 +61,6 @@ public sealed partial class App
             window.Content = layout;
         }
         layout.LayoutTransform = new ScaleTransform(interfaceScale, interfaceScale);
+        if (OperatingSystem.IsWindows() && window is MainWindow main) main.UpdateCaptionHeightHint(interfaceScale);
     }
 }

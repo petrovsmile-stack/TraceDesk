@@ -11,16 +11,16 @@
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
     <Grid ColumnDefinitions="Auto,Auto,*,Auto">
       <Border Grid.ColumnSpan="4" Classes="windowCaption" IsHitTestVisible="False" />
-      <StackPanel x:Name="CaptionBrand" Orientation="Horizontal" Spacing="8"
+      <StackPanel x:Name="CaptionBrand" Orientation="Horizontal" Spacing="6"
                   Margin="8,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
         <Border Classes="brandMark">
-          <local:IconGlyph Kind="Wave" Width="17" Height="17" Foreground="{DynamicResource OnAccent}" />
+          <local:IconGlyph Kind="Wave" Width="10" Height="10" StrokeThickness="2.4" Foreground="{DynamicResource OnAccent}" />
         </Border>
         <TextBlock Text="TraceDesk" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
       </StackPanel>
       <Border x:Name="CaptionDragArea" Grid.ColumnSpan="3" IsVisible="False" Background="Transparent"
               PointerPressed="CaptionPointerPressed" />
-      <Menu Grid.Column="1" x:Name="CaptionMenu" MinHeight="44" Background="Transparent"
+      <Menu Grid.Column="1" x:Name="CaptionMenu" MinHeight="35" Background="Transparent"
             Foreground="{DynamicResource Ink}" AutomationProperties.Name="Главное меню">
         <MenuItem Header="_Файл">
           <MenuItem Header="Загрузить HAR…" local:IconGlyph.MenuIcon="Import" Click="ImportHar" />
@@ -41,12 +41,13 @@
           </MenuItem>
           <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
           <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
-          <MenuItem x:Name="HostPanelMenu" Header="Панель хостов" ToggleType="CheckBox" IsChecked="True" Click="ToggleSidebar" />
+          <MenuItem x:Name="HostPanelMenu" Header="Панель хостов" local:IconGlyph.MenuIcon="SidebarOpen"
+                    AutomationProperties.HelpText="Открыта" Click="ToggleSidebar" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
-          <MenuItem Header="Сводка выборки" Click="OpenTrafficSummary" />
-          <MenuItem Header="Дублировать вкладку журнала" Click="DuplicateJournal" />
-          <MenuItem x:Name="RenameJournalMenu" Header="Переименовать вкладку журнала…" IsEnabled="False" Click="RenameJournal" />
-          <MenuItem x:Name="HostCountsMenu" Header="Счётчики хостов" ToggleType="CheckBox" Click="ToggleHostCounts" />
+          <MenuItem Header="Сводка выборки" local:IconGlyph.MenuIcon="Summary" Click="OpenTrafficSummary" />
+          <MenuItem Header="Добавить вкладку журнала" local:IconGlyph.MenuIcon="Add" Click="AddJournalTab" />
+          <MenuItem x:Name="RenameJournalMenu" Header="Переименовать вкладку журнала…" local:IconGlyph.MenuIcon="Edit" Click="RenameJournal" />
+          <MenuItem x:Name="HostCountsMenu" Header="Счётчик запросов в хостах" local:IconGlyph.MenuIcon="Eye" Click="ToggleHostCounts" />
         </MenuItem>
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />
@@ -56,6 +57,7 @@
           <Separator />
           <MenuItem Header="Брейкпоинты" local:IconGlyph.MenuIcon="Pause" Click="OpenBreakpoints" />
           <MenuItem Header="Локальная подмена" local:IconGlyph.MenuIcon="Map" Click="OpenMaps" />
+          <MenuItem Header="Задержка" local:IconGlyph.MenuIcon="Clock" Click="OpenDelays" />
           <MenuItem Header="Скрипты" local:IconGlyph.MenuIcon="Script" Click="OpenScripts" />
           <MenuItem Header="Очередь пауз" local:IconGlyph.MenuIcon="Pause" Click="OpenPauseQueue" />
           <Separator />

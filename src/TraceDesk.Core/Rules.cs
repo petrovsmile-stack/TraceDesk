@@ -25,17 +25,6 @@ public abstract class EndpointRule : Rule
         && (Pattern != null ? UrlMatcher.Matches(packet.Url, Pattern, MatchKind) :
             (Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase) || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase))
             && Path == uri.AbsolutePath);
-}
-
-public sealed class BreakpointRule : EndpointRule
-{
-    public string Stage { get; set; } = "Both";
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string Address => Pattern ?? Host + Path;
-}
-
-public sealed class MapRule : EndpointRule
-{
     [System.Text.Json.Serialization.JsonIgnore]
     public string UrlExpression => Pattern ?? LegacyExpression();
     private string LegacyExpression()
@@ -50,8 +39,23 @@ public sealed class MapRule : EndpointRule
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) && (Host.Equals(uri.IdnHost, StringComparison.OrdinalIgnoreCase)
             || Host.Equals(uri.Authority, StringComparison.OrdinalIgnoreCase)) && Path == uri.AbsolutePath;
     }
-    public int Status { get; set; } = 200;
+}
+
+public sealed class BreakpointRule : EndpointRule
+{
+    public string Stage { get; set; } = "Both";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Address => Pattern ?? Host + Path;
+}
+
+public sealed class DelayRule : EndpointRule
+{
     public int DelayMs { get; set; }
+}
+
+public sealed class MapRule : EndpointRule
+{
+    public int Status { get; set; } = 200;
     public List<Header> Headers { get; set; } = [];
     public string FilePath { get; set; } = "";
 }
@@ -91,10 +95,12 @@ public sealed class RuleSet
 {
     public bool BreakpointsEnabled { get; set; } = true;
     public bool MapsEnabled { get; set; } = true;
+    public bool DelaysEnabled { get; set; } = true;
     public bool ScriptsEnabled { get; set; } = true;
     public List<ScriptRule> Scripts { get; set; } = [];
     public List<BreakpointRule> Breakpoints { get; set; } = [];
     public List<MapRule> Maps { get; set; } = [];
+    public List<DelayRule> Delays { get; set; } = [];
 }
 
 public sealed class PendingPause
@@ -144,11 +150,27 @@ public sealed class RuleEngine
     {
         _directory = Path.GetFullPath(dataDir);
         _settingsPath = Path.Combine(_directory, "rules.json");
-        _state = File.Exists(_settingsPath)
-            ? JsonSerializer.Deserialize<RuleSet>(File.ReadAllBytes(_settingsPath)) ?? new()
-            : new();
+        _state = File.Exists(_settingsPath) ? ReadSettings(_settingsPath) : new();
         foreach (var map in _state.Maps)
             if (!string.IsNullOrWhiteSpace(map.FilePath)) map.FilePath = Path.GetFullPath(map.FilePath, _directory);
+    }
+
+    private static RuleSet ReadSettings(string path)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+        var root = document.RootElement;
+        var rules = root.Deserialize<RuleSet>() ?? new();
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(nameof(rules.Maps), out var maps)) return rules;
+        var delayIds = rules.Delays.Select(rule => rule.Id).ToHashSet();
+        foreach (var (map, fields) in rules.Maps.Zip(maps.EnumerateArray()))
+        {
+            if (!fields.TryGetProperty(nameof(DelayRule.DelayMs), out var delay) ||
+                delay.ValueKind != JsonValueKind.Number || !delay.TryGetInt32(out int ms) || ms <= 0 || !delayIds.Add(map.Id)) continue;
+            // A delay on a mock must never start delaying traffic to the real origin after an upgrade.
+            rules.Delays.Add(new() { Id = map.Id, Name = map.Name, Method = map.Method, Host = map.Host, Path = map.Path,
+                Pattern = map.Pattern, MatchKind = map.MatchKind, DelayMs = ms, Enabled = false });
+        }
+        return rules;
     }
 
     public event Action? PendingChanged;
@@ -241,7 +263,7 @@ public sealed class RuleEngine
                     throw new ArgumentException("Неизвестный режим сопоставления URL.");
                 if (rule.MatchKind == "Regex") _ = new Regex(rule.Pattern, RegexOptions.None, TimeSpan.FromMilliseconds(100));
             }
-            foreach (var rule in value.Breakpoints.Cast<EndpointRule>().Concat(value.Maps))
+            foreach (var rule in value.Breakpoints.Cast<EndpointRule>().Concat(value.Maps).Concat(value.Delays))
             {
                 if (rule is { Pattern: not null } map)
                 {
@@ -257,11 +279,10 @@ public sealed class RuleEngine
             }
             foreach (var rule in value.Breakpoints)
                 if (rule.Stage is not ("Request" or "Response" or "Both")) throw new ArgumentException("Неизвестный этап паузы.");
+            foreach (var delay in value.Delays)
+                if (delay.DelayMs < 0) throw new ArgumentOutOfRangeException(nameof(delay.DelayMs), "Задержка ответа должна быть неотрицательной.");
             foreach (var map in value.Maps)
-            {
-                if (map.DelayMs < 0) throw new ArgumentOutOfRangeException(nameof(map.DelayMs), "Задержка ответа должна быть неотрицательной.");
                 MessageEdits.ValidateResponse(map.Status, map.Headers);
-            }
             var serialized = JsonSerializer.SerializeToUtf8Bytes(value, Storage);
             var immutableCopy = JsonSerializer.Deserialize<RuleSet>(serialized)!;
             var disk = JsonSerializer.Deserialize<RuleSet>(serialized)!;
@@ -386,23 +407,30 @@ public sealed class RuleEngine
         request.Url = prepared.Url;
         request.Headers = prepared.Headers;
         request.Body = prepared.Body;
-        MapRule? map = null;
-        foreach (var candidate in rules.MapsEnabled ? rules.Maps.Where(r => r.MatchesMethod(request.Method)) : [])
-        {
-            try { if (candidate.MatchesUrl(request.Url)) { map = candidate; break; } }
-            catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
-        }
+        var map = rules.MapsEnabled ? FirstMatching(rules.Maps) : null;
         var responseBreak = FindBreakpoint(request, "Response");
         request.StreamAllowed = !ScriptRunner.HandlesResponse(script) && responseBreak == null;
         Packet response;
-        if (map is null) response = await forward(request, token).ConfigureAwait(false);
+        if (map is null)
+        {
+            var delay = rules.DelaysEnabled ? FirstMatching(rules.Delays) : null;
+            if (delay is { DelayMs: > 0 })
+                request.BeforeUpstreamResponse = async ct =>
+                {
+                    note($"Задержка: {delay.Name} ({delay.DelayMs} мс)");
+                    clock?.Switch(TimingStage.Delay);
+                    try { await Task.Delay(delay.DelayMs, ct).ConfigureAwait(false); }
+                    finally { clock?.Switch(TimingStage.Proxy); }
+                };
+            try { response = await forward(request, token).ConfigureAwait(false); }
+            finally { request.BeforeUpstreamResponse = null; }
+        }
         else
         {
             clock?.Switch(TimingStage.Map);
             note("Локальная подмена: " + map.Name);
             try
             {
-                if (map.DelayMs > 0) await Task.Delay(map.DelayMs, token).ConfigureAwait(false);
                 var bytes = await File.ReadAllBytesAsync(map.FilePath, token).ConfigureAwait(false);
                 response = new Packet { Status = map.Status, Headers = [.. map.Headers], Body = bytes };
                 MessageEdits.FixBodyHeaders(response);
@@ -419,6 +447,17 @@ public sealed class RuleEngine
             line => ScriptConsole?.Invoke(script!.Id, line), request).ConfigureAwait(false);
         clock?.Switch(responseBreak != null ? TimingStage.ResponsePause : TimingStage.Proxy);
         return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
+
+        T? FirstMatching<T>(List<T> candidates) where T : EndpointRule
+        {
+            foreach (var candidate in candidates)
+            {
+                if (!candidate.MatchesMethod(request.Method)) continue;
+                try { if (candidate.MatchesUrl(request.Url)) return candidate; }
+                catch (RegexMatchTimeoutException) { note("Тайм-аут сопоставления: " + candidate.Name); }
+            }
+            return null;
+        }
 
         BreakpointRule? FindBreakpoint(Packet packet, string stage)
         {

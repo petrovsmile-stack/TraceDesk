@@ -11,7 +11,7 @@ internal static class RulesChecks
             await CheckQueries();
             await TransformChecks.RunAsync();
             await CheckScriptsAndMocks(directory);
-            await CheckMapDelay(directory);
+            CheckDelayProfiles(directory);
             await ProxymanScriptChecks.RunAsync(directory);
             await CheckPauses(directory);
             Console.WriteLine("PASS  Rules, Map Local, JavaScript, pause queue, JSONPath and jq");
@@ -48,30 +48,40 @@ internal static class RulesChecks
 
     private static Packet Request() => new() { Method = "POST", Url = "http://localhost/test", Text = "before" };
 
-    private static async Task CheckMapDelay(string directory)
+    private static void CheckDelayProfiles(string directory)
     {
-        var engine = new RuleEngine(Path.Combine(directory, "delay"));
-        var map = new MapRule { Path = "/test", DelayMs = 100 };
-        byte[] expected = [0, 255, 13, 10];
-        engine.SaveMap(map, expected);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var request = Request();
-        request.Clock = new(null);
-        var reply = await engine.ProcessAsync(request, Echo, _ => { }, default);
-        Check(clock.ElapsedMilliseconds >= 85 && reply.Body.SequenceEqual(expected), "задержка до выдачи исходных байтов");
-        Check(request.Clock.Finish().Phases.Any(phase => phase.Stage == TimingStage.Map && phase.Microseconds >= 85000),
-            "задержка учтена в тайминге локальной подмены");
-        map.DelayMs = 60000;
-        engine.SaveMap(map, expected);
-        using var cancel = new CancellationTokenSource();
-        var pending = engine.ProcessAsync(Request(), Echo, _ => { }, cancel.Token);
-        var other = Request();
-        other.Url += "/other";
-        Check((await engine.ProcessAsync(other, Echo, _ => { }, default)).Status == 200 && !pending.IsCompleted,
-            "соседний запрос не ждёт подмену");
-        cancel.Cancel();
-        try { await pending; throw new InvalidOperationException("Пропущена отмена ожидающей подмены."); }
-        catch (OperationCanceledException) { }
+        string profile = Directory.CreateDirectory(Path.Combine(directory, "delay")).FullName;
+        var path = Path.Combine(profile, "rules.json");
+        File.WriteAllText(path, """
+            {"Maps":[{"Id":"old","Name":"Медленно","Method":"POST","Host":"api.test","Path":"/items","DelayMs":450},
+                {"Id":"plain","Pattern":"http://api.test/zero","DelayMs":0}]}
+            """);
+        var engine = new RuleEngine(profile);
+        var rules = engine.Read();
+        var legacy = rules.Delays.Single();
+        Check(rules.Maps.Count == 2 && !legacy.Enabled && legacy.DelayMs == 450 && legacy.Method == "POST" &&
+            legacy.Name == "Медленно" && legacy.MatchesUrl("https://api.test:4321/items?q=1"), "миграция старой задержки подмены");
+        engine.Save(rules);
+        var restored = new RuleEngine(profile);
+        using var disk = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+        Check(restored.Read().Delays.Single().Id == legacy.Id &&
+            disk.RootElement.GetProperty("Maps").EnumerateArray().All(map => !map.TryGetProperty("DelayMs", out _)),
+            "повторное открытие профиля не дублирует задержку");
+        rules.Delays.Clear();
+        engine.Save(rules);
+        Check(new RuleEngine(profile).Read().Delays.Count == 0, "удалённое правило задержки не создаётся повторно");
+
+        Directory.CreateDirectory(Path.Combine(profile, "debugging-rules"));
+        Directory.CreateDirectory(Path.Combine(profile, "map-local"));
+        File.WriteAllText(Path.Combine(profile, "debugging-rules", "MapLocalFiles-RuleTree.json"), """
+            {"nodes":[{"name":"import","entry":{"id":"m","method":{"matchingMode":"any"},"matcher":{"pattern":"items"},
+                "localFile":{"path":"reply.json"},"advanceSettings":{"delayMs":450}}}]}
+            """);
+        File.WriteAllText(Path.Combine(profile, "map-local", "reply.json"), "{}");
+        var imported = ProxymanProfile.Read(profile);
+        Check(imported.Warnings.Any(w => w.Result == ProxymanProfile.Outcome.Adjusted && w.MapId == imported.Maps.Single().Rule.Id) &&
+            engine.ImportRules(imported, false, false, true) == 1 && engine.ImportRules(imported, false, false, true) == 0 &&
+            engine.Read().Delays.Count == 0, "импорт подмены предупреждает о задержке и не замедляет реальный ответ");
     }
 
     private static async Task CheckScriptsAndMocks(string directory)

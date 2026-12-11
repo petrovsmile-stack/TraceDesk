@@ -100,6 +100,56 @@ internal static class SessionChecks
         await CheckRestoredRules(origin, directory);
     }
 
+    internal static async Task CheckDelayMatching(string origin, string directory, Task originReplied)
+    {
+        await using var session = new TraceSession(Path.Combine(directory, "delays"));
+        session.Start(0);
+        var rules = new RuleSet { Delays = [
+            new() { Method = "POST", Pattern = origin + "/*", MatchKind = "Mask", DelayMs = 60000 },
+            new() { Pattern = origin + "/private", Enabled = false, DelayMs = 60000 },
+            new() { Pattern = origin + "/private", Method = "GET", Name = "selected", DelayMs = 100 },
+            new() { Pattern = ".*", MatchKind = "Regex", DelayMs = 60000 }
+        ] };
+        session.Rules.Save(rules);
+        async Task<Exchange> Get(string url) => await session.SendAsync(new Packet { Url = url }).WaitAsync(TimeSpan.FromSeconds(4));
+        var first = await Get(origin + "/private");
+        Require(first.Response.Status == 401 && first.Response.Headers.Any(h => h.Name == "Set-Cookie") &&
+            first.Note.Contains("selected") && first.Timings!.Phases.Single(p => p.Stage == TimingStage.Delay).Microseconds >= 90000,
+            "first enabled matching delay retains the real server error and its headers");
+        var example = await Get(TraceSession.SampleUrl);
+        var cert = await Get(TraceSession.PhoneCertificateUrl);
+        var failed = await Get("http://127.0.0.1:0/unreachable");
+        Require(failed.Response.Status == 502 && new[] { example, cert, failed }.All(row => !row.AppliedTools.Contains("Задержка")),
+            "local diagnostics, certificate downloads and proxy-generated failures skip delay");
+        session.Rules.SaveMap(new MapRule { Pattern = origin + "/mock", Status = 203 }, [0, 255, 13]);
+        var mapped = await Get(origin + "/mock");
+        Require(mapped.Response.Status == 203 && mapped.Response.Body.AsSpan().SequenceEqual(new byte[] { 0, 255, 13 }) &&
+            !mapped.AppliedTools.Contains("Задержка"), "Map Local skips matching response delays");
+
+        rules = session.Rules.Read();
+        rules.Delays[2].DelayMs = 0;
+        session.Rules.Save(rules);
+        Require(!(await Get(origin + "/private")).AppliedTools.Contains("Задержка"), "a zero first match has no delay");
+        rules.DelaysEnabled = false;
+        session.Rules.Save(rules);
+        Require(!(await Get(origin + "/items")).AppliedTools.Contains("Задержка"), "the global delay switch bypasses all rules");
+
+        rules.DelaysEnabled = true;
+        session.Rules.Save(rules);
+        using var client = new HttpClient(new SocketsHttpHandler { Proxy = new AlwaysProxy(session.Port) });
+        var pending = client.GetAsync(origin + "/delay-stop", HttpCompletionOption.ResponseHeadersRead);
+        await originReplied.WaitAsync(TimeSpan.FromSeconds(4));
+        using var other = await client.GetAsync(origin + "/private").WaitAsync(TimeSpan.FromSeconds(4));
+        Require(other.StatusCode == HttpStatusCode.Unauthorized && !pending.IsCompleted,
+            "a separate connection completes while the matched response waits after the origin replies");
+        await session.StopAsync().WaitAsync(TimeSpan.FromSeconds(4));
+        try { using var unexpected = await pending; throw new InvalidOperationException("The stopped proxy delivered the delayed response."); }
+        catch (HttpRequestException) { }
+        var stopped = session.Snapshot().Single(row => row.Request.Url == origin + "/delay-stop");
+        Require(stopped.Response.Status == 499 && stopped.AppliedTools.Contains("Задержка"), "stopping capture cancels the 60-second pause");
+        Console.WriteLine("PASS  Real response delays, first matching URL/method, synthetic bypass, independent requests and capture stop");
+    }
+
     private static async Task CheckClientAndSaveRules(string origin, string directory, TaskCompletionSource releaseBody, TaskCompletionSource interruptBody)
     {
         await using var session = new TraceSession(directory);
@@ -110,6 +160,7 @@ internal static class SessionChecks
         }) { Timeout = TimeSpan.FromSeconds(12) };
         session.Rules.Save(new RuleSet
         {
+            Delays = [new() { Pattern = origin + "/stream-check", DelayMs = 200 }],
             Scripts =
             [
                 new() { Name = "native request", Pattern = origin + "/stream-check", RequestCode = "return message;", ResponseCode = " \n" },
@@ -120,8 +171,11 @@ internal static class SessionChecks
                     ProxymanCode = "function onResponse(context, url, request, response) { response.statusCode = 202; return response; }" }
             ]
         });
+        var headersTimer = Stopwatch.StartNew();
         using (var streamed = await http.GetAsync(origin + "/stream-check", HttpCompletionOption.ResponseHeadersRead))
         {
+            Require(headersTimer.ElapsedMilliseconds >= 180 && streamed.StatusCode == HttpStatusCode.OK &&
+                streamed.Content.Headers.ContentLength == TraceSession.BodyLimit * 2, "response headers reach the client after the delay");
             using var stream = await streamed.Content.ReadAsStreamAsync();
             var firstBytes = new byte[6];
             try
@@ -158,6 +212,8 @@ internal static class SessionChecks
         Require(raw.Message.Contains("Content-Length: 12\r\n") && raw.Note.Contains("Передача прервана"),
             "raw view preserves the header sent before interruption");
         var captured = session.Snapshot().Single(row => row.Path == "/stream-check");
+        Require(captured.AppliedTools.Contains("Задержка") && captured.Timings!.Phases.Single(p => p.Stage == TimingStage.Delay).Microseconds >= 180000,
+            "response delay is recorded separately while preserving streaming");
         Require(captured.ResponseBytes == TraceSession.BodyLimit * 2 && captured.Response.Body.Length == TraceSession.BodyLimit &&
             captured.ResponseTruncated, "streaming capture preserves original length and bounded preview after stop");
         Require(captured.Note.Contains("Скрипт (Request): native request") && interrupted.Note.Contains("Скрипт (Request): Proxyman request"),

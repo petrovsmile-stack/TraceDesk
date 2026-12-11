@@ -37,14 +37,10 @@ internal sealed class MapRuleEditor : Grid
         var http = Input(rule.Status.ToString());
         http.Width = 100;
         http.HorizontalAlignment = HorizontalAlignment.Left;
-        var delay = Input(rule.DelayMs.ToString(), "Задержка ответа, мс");
-        delay.Width = 138;
         var warning = new ToolDisabledWarning(engine, RuleTool.Maps, _ => fields.Enabled.IsChecked == true);
         fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
-        var delayError = Note();
-        delayError.IsVisible = false;
         var metadata = new StackPanel { Spacing = 6, Children = { heading,
-            Row(Field("HTTP-статус", http), Field("Задержка ответа, мс", delay)), delayError, fields.View, warning } };
+            Field("HTTP-статус", http), fields.View, warning } };
         parameters.Content = metadata;
         Add(this, parameters, 0);
 
@@ -117,10 +113,10 @@ internal sealed class MapRuleEditor : Grid
         bool newFromExchange = !editing && entry != null;
         void RefreshSave() => save.IsEnabled = newFromExchange || (originalUnavailable && !missing)
             || ReadFields() != savedFields || body.Text != savedBody || !headers.Draft().SequenceEqual(savedHeaders);
-        (string Name, string Url, string Method, string Match, bool Enabled, string Http, string Delay) ReadFields()
+        (string Name, string Url, string Method, string Match, bool Enabled, string Http) ReadFields()
         {
             var draft = fields.Draft;
-            return (draft.Name, draft.Url, draft.Method, draft.Match, draft.Enabled, http.Text?.Trim() ?? "", delay.Text?.Trim() ?? "");
+            return (draft.Name, draft.Url, draft.Method, draft.Match, draft.Enabled, http.Text?.Trim() ?? "");
         }
         RefreshSave();
         save.Click += (_, _) => Run(Save);
@@ -135,7 +131,6 @@ internal sealed class MapRuleEditor : Grid
         else if (!missing) ShowHint();
         fields.Changed += () => { RefreshSave(); if (!missing) ShowHint(); };
         http.TextChanging += (_, _) => { RefreshSave(); if (!missing) ShowHint(); };
-        delay.TextChanging += (_, _) => { delayError.IsVisible = false; RefreshSave(); };
         headers.Changed += RefreshSave;
         PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty && IsVisible && !missing) ShowHint(); };
         body.TextChanged += (_, _) =>
@@ -188,16 +183,7 @@ internal sealed class MapRuleEditor : Grid
                 http.Focus();
                 throw new ArgumentException("Введите HTTP-статус от 200 до 599.");
             }
-            if (!int.TryParse(delay.Text, out int delayMs) || delayMs < 0)
-            {
-                string text = "Введите целую задержку от 0 до 2147483647 мс.";
-                Message(delayError, text, "Error");
-                delayError.IsVisible = true;
-                delay.Focus();
-                delay.BringIntoView();
-                throw new ArgumentException(text);
-            }
-            var updated = new MapRule { Id = rule.Id, Host = rule.Host, Path = rule.Path, Status = code, DelayMs = delayMs };
+            var updated = new MapRule { Id = rule.Id, Host = rule.Host, Path = rule.Path, Status = code };
             fields.Apply(updated);
             if (rule.Pattern != null || fields.MatchKind != "Regex" || fields.Url != rule.UrlExpression)
             {

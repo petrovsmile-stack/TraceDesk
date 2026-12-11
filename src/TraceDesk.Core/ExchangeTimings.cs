@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace TraceDesk.Core;
 
 public enum TimingMode { Off, Basic, Diagnostic }
-public enum TimingStage { Proxy, RequestScript, RequestPause, Headers, Body, Map, ResponseScript, ResponsePause }
+public enum TimingStage { Proxy, RequestScript, RequestPause, Headers, Body, Map, ResponseScript, ResponsePause, Delay }
 public sealed record TimingSpan(TimingStage Stage, long Microseconds);
 public sealed record ConnectionTimes(long? DnsUs, long? TcpUs, long? TlsUs, bool AlreadyOpen);
 public sealed record ExchangeTimings(TimingSpan[] Phases, bool Diagnostic, ConnectionTimes? Connection);

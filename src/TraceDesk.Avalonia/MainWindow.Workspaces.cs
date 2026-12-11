@@ -25,7 +25,11 @@ public sealed partial class MainWindow
     {
         var label = ToolEditorUi.Button(title, () => ShowWorkspace(page));
         label.Classes.Add("workspaceTitle");
-        if (page is JournalPane) ShowScopeOnFocus(label);
+        if (page is JournalPane journal)
+        {
+            ShowScopeOnFocus(label);
+            EnableJournalTabRename(label, journal);
+        }
         label.MaxWidth = 340;
         var close = ToolEditorUi.IconButton("Close", "Закрыть вкладку", () => CloseWorkspace(page));
         close.Classes.Add("workspaceClose");
@@ -67,7 +71,7 @@ public sealed partial class MainWindow
         if (activeWorkspace is SummaryPage previous && page != previous) previous.Observe(null);
         activeWorkspace = page;
         bool isJournal = page is null or JournalPane;
-        RenameJournalMenu.IsEnabled = page is JournalPane;
+        RenameJournalMenu.IsEnabled = isJournal;
         if (isJournal) ActivateJournal(page as JournalPane);
         else if (page is SummaryPage summary) ActivateJournal(summary.OwnerPane);
         ToolWorkspaces.IsVisible = !isJournal;

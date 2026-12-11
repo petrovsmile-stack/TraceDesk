@@ -32,6 +32,7 @@ public sealed partial class PacketInspector
                 TimingStage.Proxy => "Обработка прокси", TimingStage.RequestScript => "Скрипт запроса",
                 TimingStage.RequestPause => "Пауза запроса", TimingStage.Headers => "До заголовков ответа",
                 TimingStage.Body => "Передача тела ответа", TimingStage.Map => "Локальная подмена",
+                TimingStage.Delay => "Задержка ответа",
                 TimingStage.ResponseScript => "Скрипт ответа", TimingStage.ResponsePause => "Пауза ответа",
                 _ => group.Key.ToString()
             }, TextWrapping = TextWrapping.Wrap };

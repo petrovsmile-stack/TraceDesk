@@ -15,6 +15,7 @@ internal static class ToolbarIcons
         ["Tools"] = "M14,4 A5,5 0 0 0 9,10 L3.5,15.5 A3,3 0 0 0 8,20 L14,14 A5.5,5.5 0 0 0 20,7 L16,10 13,7 16,4 Z",
         ["Settings"] = "M3,6 H9 M13,6 H21 M3,12 H15 M19,12 H21 M3,18 H6 M10,18 H21 M9,4 V8 H13 V4 Z M15,10 V14 H19 V10 Z M6,16 V20 H10 V16 Z",
         ["Columns"] = "M3,4.5 H21 V19.5 H3 Z M9,4.5 V19.5 M15,4.5 V19.5",
+        ["Summary"] = "M3,4 V20 H21 M8,16 V12 M13,16 V8 M18,16 V5",
         ["Filter"] = "M3,4.5 H21 L14,12.5 V18 L10,20 V12.5 Z",
         ["ClearFilter"] = "M2,4 H20 L12,12 V17 L8,19 V12 Z M16,15 L22,21 M22,15 L16,21",
         ["Clock"] = "M12,3 A9,9 0 1 1 12,21 A9,9 0 1 1 12,3 Z M12,6 V12 L16,14",

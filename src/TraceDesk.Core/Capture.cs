@@ -15,6 +15,7 @@ public sealed class Packet
     internal IncomingHttpRequest? Incoming { get; set; }
     internal Func<Packet, Stream, long?, CancellationToken, Task>? DeliverStream { get; set; }
     internal bool StreamAllowed { get; set; }
+    internal Func<CancellationToken, Task>? BeforeUpstreamResponse { get; set; }
     internal Func<CancellationToken, ValueTask>? AdmitCapture { get; set; }
     internal bool StreamedWithoutLength { get; set; }
     public bool? ResponseHeadersSent { get; internal set; }
@@ -72,7 +73,8 @@ public sealed class Exchange
         }
     }
     public string AppliedTools => string.Join(" · ",new[]{Note.Contains("Локальная подмена:")?"Подмена":null,
-        Note.Contains("Скрипт (")?"Скрипт":null, Note.Contains("Брейкпоинт:")?"Брейкпоинт":null, ParentId.HasValue?"Повтор":null}.Where(s=>s!=null));
+        Note.Contains("Скрипт (")?"Скрипт":null, Note.Contains("Брейкпоинт:")?"Брейкпоинт":null,
+        Note.Contains("Задержка:")?"Задержка":null, ParentId.HasValue?"Повтор":null}.Where(s=>s!=null));
     public string EndpointColor {get;set;} = "";
     public string Alias { get; set; } = "";
     public string? ClientApplication { get; init; }

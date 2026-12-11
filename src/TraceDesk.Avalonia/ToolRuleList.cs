@@ -12,7 +12,7 @@ using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
 
-internal enum RuleTool { Breakpoints, Maps, Scripts }
+internal enum RuleTool { Breakpoints, Maps, Scripts, Delays }
 
 internal sealed class ToolRuleList : Grid
 {
@@ -39,6 +39,7 @@ internal sealed class ToolRuleList : Grid
         {
             RuleTool.Breakpoints => "Включить брейкпоинты",
             RuleTool.Maps => "Включить локальную подмену",
+            RuleTool.Delays => "Включить задержку",
             _ => "Выполнять скрипты"
         };
         toolSwitch.Click += (_, _) => Save(set => SetToolEnabled(set, kind, toolSwitch.IsChecked == true));
@@ -81,7 +82,10 @@ internal sealed class ToolRuleList : Grid
             case RuleTool.Maps:
                 Column("URL", nameof(MapRule.UrlExpression), new DataGridLength(1, DataGridLengthUnitType.Star));
                 Column("Статус", nameof(MapRule.Status), new DataGridLength(80));
-                Column("Задержка, мс", nameof(MapRule.DelayMs), new DataGridLength(110));
+                break;
+            case RuleTool.Delays:
+                Column("URL", nameof(DelayRule.UrlExpression), new DataGridLength(1, DataGridLengthUnitType.Star));
+                Column("Задержка, мс", nameof(DelayRule.DelayMs), new DataGridLength(110));
                 break;
             case RuleTool.Scripts:
                 Column("Условие", nameof(ScriptRule.MatchKind), new DataGridLength(100));
@@ -106,12 +110,12 @@ internal sealed class ToolRuleList : Grid
 
     internal static string Title(RuleTool kind) => kind switch
     {
-        RuleTool.Breakpoints => "Брейкпоинты", RuleTool.Maps => "Локальная подмена", _ => "Скрипты"
+        RuleTool.Breakpoints => "Брейкпоинты", RuleTool.Maps => "Локальная подмена", RuleTool.Delays => "Задержка", _ => "Скрипты"
     };
 
     internal static bool ToolEnabled(RuleSet set, RuleTool kind) => kind switch
     {
-        RuleTool.Breakpoints => set.BreakpointsEnabled, RuleTool.Maps => set.MapsEnabled, _ => set.ScriptsEnabled
+        RuleTool.Breakpoints => set.BreakpointsEnabled, RuleTool.Maps => set.MapsEnabled, RuleTool.Delays => set.DelaysEnabled, _ => set.ScriptsEnabled
     };
 
     internal static void SetToolEnabled(RuleSet set, RuleTool kind, bool enabled)
@@ -120,13 +124,14 @@ internal sealed class ToolRuleList : Grid
         {
             case RuleTool.Breakpoints: set.BreakpointsEnabled = enabled; break;
             case RuleTool.Maps: set.MapsEnabled = enabled; break;
+            case RuleTool.Delays: set.DelaysEnabled = enabled; break;
             case RuleTool.Scripts: set.ScriptsEnabled = enabled; break;
         }
     }
 
     internal static IEnumerable<Rule> Rules(RuleSet set, RuleTool kind) => kind switch
     {
-        RuleTool.Breakpoints => set.Breakpoints, RuleTool.Maps => set.Maps, _ => set.Scripts
+        RuleTool.Breakpoints => set.Breakpoints, RuleTool.Maps => set.Maps, RuleTool.Delays => set.Delays, _ => set.Scripts
     };
 
     internal void Refresh(RuleSet set, string? selected = null)
@@ -156,6 +161,7 @@ internal sealed class ToolRuleList : Grid
         {
             case RuleTool.Breakpoints: set.Breakpoints.RemoveAll(item => item.Id == row.Id); break;
             case RuleTool.Maps: set.Maps.RemoveAll(item => item.Id == row.Id); break;
+            case RuleTool.Delays: set.Delays.RemoveAll(item => item.Id == row.Id); break;
             case RuleTool.Scripts: set.Scripts.RemoveAll(item => item.Id == row.Id); break;
         }
     });

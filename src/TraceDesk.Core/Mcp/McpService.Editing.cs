@@ -182,7 +182,8 @@ internal sealed partial class McpService
         string kind = operation == "rule_map_body" ? "map" : args.Required("kind");
         var entries = RulesOf(config, kind);
         if (operation == "rules_list")
-            return new { revision, enabled = kind switch { "script" => config.ScriptsEnabled, "breakpoint" => config.BreakpointsEnabled, _ => config.MapsEnabled },
+            return new { revision, enabled = kind switch { "script" => config.ScriptsEnabled, "breakpoint" => config.BreakpointsEnabled,
+                "delay" => config.DelaysEnabled, _ => config.MapsEnabled },
                 rules = entries.Select(rule => RuleData(rule, false, false)).ToArray() };
 
         Rule? existing = operation == "rule_create" ? null : entries.FirstOrDefault(rule => rule.Id == args.Required("id")) ??
@@ -203,6 +204,7 @@ internal sealed partial class McpService
         {
             "script" => new ScriptRule { Enabled = false },
             "breakpoint" => new BreakpointRule { Enabled = false },
+            "delay" => new DelayRule { Enabled = false },
             _ => new MapRule { Enabled = false }
         };
         if (operation == "rule_enable") rule.Enabled = args.Flag("enabled", required: true);
@@ -222,8 +224,8 @@ internal sealed partial class McpService
 
     private static IEnumerable<Rule> RulesOf(RuleSet config, string kind) => kind switch
     {
-        "script" => config.Scripts, "breakpoint" => config.Breakpoints, "map" => config.Maps,
-        _ => throw new ArgumentException("Укажите тип правила script, breakpoint или map.")
+        "script" => config.Scripts, "breakpoint" => config.Breakpoints, "map" => config.Maps, "delay" => config.Delays,
+        _ => throw new ArgumentException("Укажите тип правила script, breakpoint, map или delay.")
     };
 
     private static void AddRule(RuleSet config, Rule rule)
@@ -233,6 +235,7 @@ internal sealed partial class McpService
             case ScriptRule script: config.Scripts.Add(script); break;
             case BreakpointRule point: config.Breakpoints.Add(point); break;
             case MapRule map: config.Maps.Add(map); break;
+            case DelayRule delay: config.Delays.Add(delay); break;
         }
     }
 
@@ -243,6 +246,7 @@ internal sealed partial class McpService
             case ScriptRule script: config.Scripts.Remove(script); break;
             case BreakpointRule point: config.Breakpoints.Remove(point); break;
             case MapRule map: config.Maps.Remove(map); break;
+            case DelayRule delay: config.Delays.Remove(delay); break;
         }
     }
 
@@ -261,7 +265,9 @@ internal sealed partial class McpService
             requestCode = details ? script.RequestCode : null, responseCode = details ? script.ResponseCode : null },
         BreakpointRule point => new { point.Id, point.Name, point.Method, point.Enabled, point.Host, point.Path, point.Stage,
             pattern = point.Pattern == null ? null : Url(point.Pattern, sensitive), point.MatchKind },
-        MapRule map => new { map.Id, map.Name, map.Method, map.Enabled, pattern = Url(map.UrlExpression, sensitive), map.MatchKind, map.Status, map.DelayMs,
+        DelayRule delay => new { delay.Id, delay.Name, delay.Method, delay.Enabled, delay.Host, delay.Path,
+            pattern = delay.Pattern == null ? null : Url(delay.Pattern, sensitive), delay.MatchKind, delay.DelayMs },
+        MapRule map => new { map.Id, map.Name, map.Method, map.Enabled, pattern = Url(map.UrlExpression, sensitive), map.MatchKind, map.Status,
             headers = details ? map.Headers.Select(header => !sensitive && SensitiveName(header.Name) ? header with { Value = Mask } : header).ToArray() : null },
         _ => throw new ArgumentException("Неизвестный тип правила.")
     };
@@ -271,6 +277,15 @@ internal sealed partial class McpService
         rule.Name = args.Text("name") ?? rule.Name;
         rule.Method = args.Text("method") ?? rule.Method;
         if (rule.Method != "ANY") _ = new HttpMethod(rule.Method);
+        if (args.Has("delayMs") && rule is not DelayRule)
+            throw new ArgumentException("Укажите delayMs для отдельного правила типа delay.");
+        if (rule is EndpointRule endpoint && rule is MapRule or DelayRule)
+        {
+            endpoint.Pattern = args.Text("pattern") ?? endpoint.Pattern;
+            endpoint.MatchKind = args.Text("matchKind") ?? endpoint.MatchKind;
+            endpoint.Host = args.Text("host") ?? endpoint.Host;
+            endpoint.Path = args.Text("path") ?? endpoint.Path;
+        }
         switch (rule)
         {
             case ScriptRule script:
@@ -287,13 +302,11 @@ internal sealed partial class McpService
                 point.Stage = args.Text("stage") ?? point.Stage;
                 break;
             case MapRule map:
-                map.Pattern = args.Text("pattern") ?? map.Pattern;
-                map.MatchKind = args.Text("matchKind") ?? map.MatchKind;
-                map.Host = args.Text("host") ?? map.Host;
-                map.Path = args.Text("path") ?? map.Path;
                 map.Status = (int)args.Int("status", map.Status, 200, 599);
-                map.DelayMs = (int)args.Int("delayMs", map.DelayMs, 0, int.MaxValue);
                 if (args.Has("headers")) map.Headers = args.HeaderList();
+                break;
+            case DelayRule delay:
+                delay.DelayMs = (int)args.Int("delayMs", delay.DelayMs, 0, int.MaxValue);
                 break;
         }
     }

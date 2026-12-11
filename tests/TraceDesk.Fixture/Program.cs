@@ -73,6 +73,14 @@ if (verify)
         await context.Response.Body.WriteAsync(new byte[TraceSession.BodyLimit * 2 - 6]);
     });
 var interruptBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var delayResponseSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+if (verify)
+    app.MapGet("/delay-stop", async (HttpContext context) =>
+    {
+        await context.Response.WriteAsync("origin");
+        await context.Response.CompleteAsync();
+        delayResponseSent.TrySetResult();
+    });
 if (verify)
     app.MapGet("/partial-stream", async (HttpContext context) =>
     {
@@ -90,6 +98,7 @@ if (verify)
     {
         await SessionChecks.CheckHostFilterAsync(app.Urls.Single(u => u.StartsWith("https://")), fixtureCa.Root, dataDir);
         await SessionChecks.RunAsync(app.Urls.First(u => u.StartsWith("http://")), dataDir, allowRemainingBody, interruptBody);
+        await SessionChecks.CheckDelayMatching(app.Urls.First(u => u.StartsWith("http://")), dataDir, delayResponseSent.Task);
     }
     finally
     {

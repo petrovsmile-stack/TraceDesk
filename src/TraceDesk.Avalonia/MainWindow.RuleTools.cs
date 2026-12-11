@@ -35,7 +35,7 @@ public sealed partial class MainWindow
         ToolIndicators.Children.Add(pauseIndicator);
         foreach (var (kind, label) in new[]
         {
-            (RuleTool.Breakpoints, "Брейкпоинты"), (RuleTool.Maps, "Подмены"), (RuleTool.Scripts, "Скрипты")
+            (RuleTool.Breakpoints, "Брейкпоинты"), (RuleTool.Maps, "Подмены"), (RuleTool.Delays, "Задержка"), (RuleTool.Scripts, "Скрипты")
         })
         {
             var button = Button(label, () => OpenRuleList(kind));
@@ -88,6 +88,7 @@ public sealed partial class MainWindow
 
     private void OpenBreakpoints(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Breakpoints);
     private void OpenMaps(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Maps);
+    private void OpenDelays(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Delays);
     private void OpenScripts(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Scripts);
 
     private void OpenRuleList(RuleTool kind)
@@ -102,6 +103,7 @@ public sealed partial class MainWindow
                 {
                     case RuleTool.Breakpoints: _ = EditBreakpoint(rule as BreakpointRule); break;
                     case RuleTool.Maps: OpenMapEditor(rule as MapRule); break;
+                    case RuleTool.Delays: _ = EditDelay(rule as DelayRule); break;
                     case RuleTool.Scripts: OpenScriptEditor(rule as ScriptRule); break;
                 }
             });
@@ -121,6 +123,7 @@ public sealed partial class MainWindow
         return Submenu("Обработка трафика", "Tools",
             Command("Создать брейкпоинт…", () => EditBreakpoint(null, entry), icon: "Pause"),
             Command("Создать локальную подмену…", () => Run(() => OpenMapEditor(entry: entry)), "Map"),
+            Command("Создать задержку…", () => EditDelay(null, entry), icon: "Clock"),
             Command("Создать скрипт…", () => Run(() => OpenScriptEditor(entry: entry)), "Script"));
     }
 
@@ -165,6 +168,62 @@ public sealed partial class MainWindow
             catch (Exception ex) when (ex is ArgumentException or System.Text.RegularExpressions.RegexMatchTimeoutException)
             { return false; }
         }
+    }
+
+    private async Task EditDelay(DelayRule? current, Exchange? entry = null)
+    {
+        var engine = session.Rules;
+        var rule = current ?? new DelayRule
+        {
+            Name = entry == null ? "Задержка" : entry.Request.Method + " " + entry.Path,
+            Pattern = entry?.Request.Url ?? "", Method = entry?.Request.Method ?? "ANY", DelayMs = 1000
+        };
+        var fields = new ToolRuleFields(rule, rule.UrlExpression, rule.Pattern == null ? "Regex" : rule.MatchKind, script: false);
+        var delay = Input(rule.DelayMs.ToString());
+        var warning = new ToolDisabledWarning(engine, RuleTool.Delays, _ => fields.Enabled.IsChecked == true);
+        fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
+        var status = Note();
+        var form = new StackPanel
+        {
+            Width = 530, Spacing = 6, Children =
+            {
+                fields.View, Field("Задержка ответа, мс", delay),
+                Note("Пауза перед передачей ответа сервера клиенту."), warning, status
+            }
+        };
+        await Dialog("Задержка", form, "Сохранить", validate: () =>
+        {
+            try
+            {
+                if (!int.TryParse(delay.Text, out int milliseconds) || milliseconds < 0)
+                {
+                    delay.Focus();
+                    throw new ArgumentException("Введите целую задержку от 0 до 2147483647 мс.");
+                }
+                var updated = new DelayRule
+                {
+                    Id = rule.Id, Host = rule.Host, Path = rule.Path, DelayMs = milliseconds
+                };
+                fields.Apply(updated);
+                if (rule.Pattern != null || fields.MatchKind != "Regex" || fields.Url != rule.UrlExpression)
+                {
+                    updated.Pattern = fields.Url;
+                    updated.MatchKind = fields.MatchKind;
+                }
+                var set = engine.Read();
+                if (current == null) set.Delays.Add(updated);
+                else
+                {
+                    int index = set.Delays.FindIndex(item => item.Id == rule.Id);
+                    if (index < 0) throw new InvalidOperationException("Правило задержки удалено.");
+                    set.Delays[index] = updated;
+                }
+                engine.Save(set);
+                RefreshRuleLists(RuleTool.Delays, updated.Id);
+                return true;
+            }
+            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); return false; }
+        }, draft: current != null || entry == null ? () => (fields.Draft, delay.Text) : null);
     }
 
     private void OpenScriptEditor(ScriptRule? current = null, Exchange? entry = null)

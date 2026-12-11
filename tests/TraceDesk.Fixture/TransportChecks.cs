@@ -19,10 +19,10 @@ internal static class TransportChecks
         public bool IsBypassed(Uri host) => false;
     }
 
-    private sealed class DelayedBodyHandler(Stream body) : HttpMessageHandler
+    private sealed class DelayedBodyHandler(Func<Stream> openBody) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) });
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(openBody()) });
     }
 
     private static async Task CheckDelayedBody(Certificates certificates, bool cancelFromCaller)
@@ -31,10 +31,11 @@ internal static class TransportChecks
         using var caller = new CancellationTokenSource();
         await using var transport = new ProxyTransport(certificates, _ => true,
             (_, _) => throw new NotSupportedException(), (_, _, _) => _ => { },
-            new DelayedBodyHandler(pipe.Reader.AsStream()), TimeSpan.FromMilliseconds(cancelFromCaller ? 10000 : 100));
+            new DelayedBodyHandler(() => pipe.Reader.AsStream()), TimeSpan.FromMilliseconds(cancelFromCaller ? 10000 : 100));
         try
         {
-            var pending = transport.ForwardAsync(new Packet { Url = "http://example.test/slow" }, caller.Token);
+            var pending = transport.ForwardAsync(new Packet { Url = "http://example.test/slow",
+                BeforeUpstreamResponse = _ => throw new InvalidOperationException("An incomplete buffered response entered the delay.") }, caller.Token);
             if (cancelFromCaller) caller.Cancel();
             await pending.WaitAsync(TimeSpan.FromSeconds(3));
             throw new Exception("An incomplete response unexpectedly completed");
@@ -47,6 +48,27 @@ internal static class TransportChecks
             await pipe.Writer.CompleteAsync();
         }
     }
+
+    private static async Task CheckDelayDeadline(Certificates certificates, RuleEngine rules)
+    {
+        await using var proxy = new ProxyTransport(certificates, _ => false, (_, _) => throw new NotSupportedException(),
+            (_, _, _) => _ => { }, new DelayedBodyHandler(() => new MemoryStream([1, 2, 3])), TimeSpan.FromMilliseconds(150));
+        var config = new RuleSet { Delays = [new() { Pattern = "http://example.test/slow", DelayMs = 350 }] };
+        rules.Save(config);
+        var reply = await rules.ProcessAsync(new Packet { Url = config.Delays[0].Pattern! }, proxy.ForwardAsync, _ => { }, default);
+        Check(reply.Status == 200 && reply.Body.SequenceEqual(new byte[] { 1, 2, 3 }), "artificial latency does not exhaust the upstream timeout");
+        config.Delays[0].DelayMs = 60000;
+        rules.Save(config);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancel = new CancellationTokenSource();
+        var pending = rules.ProcessAsync(new Packet { Url = config.Delays[0].Pattern! }, proxy.ForwardAsync,
+            _ => started.TrySetResult(), cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        cancel.Cancel();
+        try { await pending.WaitAsync(TimeSpan.FromSeconds(2)); throw new InvalidOperationException("The delay ignored cancellation."); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+    }
+
     public static async Task RunAsync()
     {
         string directory = Path.Combine(Path.GetTempPath(), "tracedesk-transport-" + Guid.NewGuid().ToString("N"));
@@ -75,6 +97,7 @@ internal static class TransportChecks
             var liveJournal = Path.Combine(directory, "live-websocket-journal");
             if (Directory.Exists(liveJournal)) Directory.Delete(liveJournal, recursive: true);
             File.Delete(Path.Combine(directory, "proxy-recovery.json"));
+            File.Delete(Path.Combine(directory, "rules.json"));
             Directory.Delete(directory);
         }
     }
@@ -304,6 +327,9 @@ internal static class TransportChecks
             SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = Trust(originCA.Root) }
         };
         using var diagnostics = new ConnectionDiagnostics();
+        var rules = new RuleEngine(directory);
+        await CheckDelayDeadline(clientCA, rules);
+        rules.Save(new RuleSet { Delays = [new() { Pattern = $"https://localhost:{originPort}/*", MatchKind = "Mask", DelayMs = 75 }] });
         ProxyTransport? proxy = null;
         using var clientProcess = System.Diagnostics.Process.GetCurrentProcess();
         void CheckSource(string? name) => Check(!OperatingSystem.IsWindows() || name == clientProcess.ProcessName, "local client process");
@@ -322,9 +348,11 @@ internal static class TransportChecks
                 if (packet.Url == "http://other.test/chunk") return new Packet { Status = 200, Body = packet.Body };
                 Interlocked.Increment(ref captured);
                 packet.Clock = new(diagnostics);
-                var result = await proxy!.ForwardAsync(packet, ct);
-                Check(packet.Clock.Finish().Connection is { TlsUs: > 0, TcpUs: not null },
-                    "TLS and TCP timings of the local test origin");
+                var result = await rules.ProcessAsync(packet, proxy!.ForwardAsync, _ => { }, ct);
+                var timings = packet.Clock.Finish();
+                Check(timings.Connection is { TlsUs: > 0, TcpUs: not null } &&
+                    timings.Phases.Any(phase => phase.Stage == TimingStage.Delay && phase.Microseconds >= 65000),
+                    "TLS, TCP and response delay timings of the local HTTPS origin");
                 return result;
             }, (host, port, application) => _ =>
             {

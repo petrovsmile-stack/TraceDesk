@@ -233,9 +233,7 @@ internal sealed class ProxymanProfile
                 var map = new MapRule { Pattern = expression, MatchKind = "Regex" };
                 var body = ReadResponse(map, data);
                 string delay = Get(Get(e, "advanceSettings"), "delayMs").ToString();
-                if (int.TryParse(delay, out int ms) && ms >= 0)
-                    map.DelayMs = ms;
-                else if (delay.Length != 0)
+                if (delay.Length != 0 && (!int.TryParse(delay, out int ms) || ms != 0))
                     Warnings.Add(new(Outcome.Adjusted, "Локальные подмены", name,
                         "Новая подмена сохранится со статусом, заголовками и телом ответа, без искусственной задержки.",
                         "Можно перенести ответ без задержки или пропустить эту подмену.", MapId: id));

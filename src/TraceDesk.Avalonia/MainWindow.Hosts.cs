@@ -186,12 +186,8 @@ public sealed partial class MainWindow
 
     private MenuItem CreateHostCountsMenuItem()
     {
-        var item = new MenuItem
-        {
-            Header = HostCountsMenu.Header,
-            ToggleType = MenuItemToggleType.CheckBox,
-            IsChecked = journalConfig.ShowHostCounts
-        };
+        var item = new MenuItem { Header = HostCountsMenu.Header };
+        SetHostCountMenuState(item);
         item.Click += ToggleHostCounts;
         return item;
     }
@@ -200,13 +196,21 @@ public sealed partial class MainWindow
     {
         journalConfig = journalConfig with { ShowHostCounts = !journalConfig.ShowHostCounts };
         UpdateHostCountVisibility();
+        if (sender is MenuItem item && item != HostCountsMenu) SetHostCountMenuState(item);
         SaveJournalConfiguration();
     }
 
     private void UpdateHostCountVisibility()
     {
-        AllHostsCount.IsVisible = HostCountsMenu.IsChecked = journalConfig.ShowHostCounts;
+        AllHostsCount.IsVisible = journalConfig.ShowHostCounts;
+        SetHostCountMenuState(HostCountsMenu);
         foreach (var badge in hostBadges.Values) badge.IsVisible = journalConfig.ShowHostCounts;
+    }
+
+    private void SetHostCountMenuState(MenuItem item)
+    {
+        IconGlyph.SetMenuIcon(item, journalConfig.ShowHostCounts ? "Eye" : "EyeOff");
+        AutomationProperties.SetHelpText(item, journalConfig.ShowHostCounts ? "Показан" : "Скрыт");
     }
 
     private void AddPaths(StackPanel panel, string host, string parent, string[] paths, int depth)
