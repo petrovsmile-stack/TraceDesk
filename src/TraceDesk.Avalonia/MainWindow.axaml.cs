@@ -344,7 +344,7 @@ public sealed partial class MainWindow : Window
     {
         bool showLabels = JournalToolbar.Bounds.Width >= 980;
         CaptureLabel.IsVisible = FilterLabel.IsVisible = showLabels;
-        SearchShortcutBadge.IsVisible = showLabels && JournalSearchRegion.Bounds.Width >= 170;
+        SearchShortcutBadge.Classes.Set("compact", !showLabels || JournalSearchRegion.Bounds.Width < 170);
     }
 
     private void UpdateCaptureStatus()

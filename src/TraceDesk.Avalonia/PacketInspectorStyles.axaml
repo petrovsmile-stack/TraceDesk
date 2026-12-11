@@ -26,6 +26,10 @@
     <Setter Property="TextWrapping" Value="Wrap" />
     <Setter Property="TextTrimming" Value="None" />
   </Style>
+  <Style Selector="TextBlock.packetCaption">
+    <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
+    <Setter Property="Margin" Value="7,6,0,0" />
+  </Style>
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="55,2,34,2" />
   </Style>
@@ -89,7 +93,7 @@
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="CornerRadius" Value="4" />
   </Style>
   <Style Selector=":is(Button).inspectorAction:pointerover /template/ ContentPresenter#PART_ContentPresenter">

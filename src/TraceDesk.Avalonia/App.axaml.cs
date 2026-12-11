@@ -26,7 +26,7 @@ public sealed partial class App : Application
         ("Signal", "Сигнал", true), ("Paper", "Фарфор", false), ("Midnight", "Графит", true), ("Harbor", "Ночная гавань", true),
         ("Meadow", "Шалфей", false), ("Plum", "Слива", true),
         ("GrayLight", "Светло-серая", false), ("GrayMedium", "Серая", true),
-        ("GrayDark", "Тёмно-серая", true)
+        ("GrayDark", "Тёмно-серая", true), ("Studio", "Студия", false)
     ];
 
     internal static readonly DirectProperty<App, string> CurrentThemeKeyProperty =
@@ -85,7 +85,7 @@ public sealed partial class App : Application
     private MainWindow OpenJournal(IClassicDesktopStyleApplicationLifetime desktop)
     {
         string themePath = Path.Combine(DataDirectory, "theme.txt");
-        ApplyTheme(File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : Themes[0].Key);
+        ApplyTheme(File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : OperatingSystem.IsWindows() ? "Studio" : Themes[0].Key);
         var window = new MainWindow();
         window.Opened += async (_, _) =>
         {
@@ -192,6 +192,8 @@ public sealed partial class App : Application
         Resources["ComboBoxItemForegroundSelected"] = Resources["SelectionInk"];
         Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Hover"];
         Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
+        bool studio = theme.Key == "Studio";
+        Resources["JournalSearchMaxWidth"] = studio ? 720d : 420d;
         bool signal = theme.Key == "Signal";
         Resources["SearchField"] = theme.Key switch
         {
@@ -199,7 +201,7 @@ public sealed partial class App : Application
             "Harbor" => Brush.Parse("#303342"),
             _ => Resources["Surface"]
         };
-        Resources["JournalToolbarSurface"] = signal ? Resources["Side"] : Resources["Surface"];
+        Resources["JournalToolbarSurface"] = Resources[signal ? "Side" : studio ? "Canvas" : "Surface"];
         Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources["SurfaceAlt"];
         Resources["WindowCaptionDivider"] = new SolidColorBrush(palette["Muted"], 0.7);
         var hostAccent = palette["Accent"];
@@ -241,13 +243,15 @@ public sealed partial class App : Application
             if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);
         }
         else Styles.Remove(harborStyles);
-        var secondary = signal ? palette["Muted"] :
+        Resources["StudioThemeActive"] = studio;
+        SetJournalMetrics(interfaceFontSize, studio);
+        var secondary = studio ? palette["Ink"] : signal ? palette["Muted"] :
             theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
         Resources["JournalText"] = new SolidColorBrush(secondary);
         Resources["JournalDivider"] = Brush.Parse(signal ? "#80243049" : theme.Dark ? "#13FFFFFF" : "#18000000");
-        Resources["JournalHighlight"] = Brush.Parse(signal ? "#244D8DFF" : theme.Dark ? "#300A84FF" : "#201272BC");
+        Resources["JournalHighlight"] = Brush.Parse(studio ? "#CFE1FF" : signal ? "#244D8DFF" : theme.Dark ? "#300A84FF" : "#201272BC");
         Resources["JournalOutline"] = Brush.Parse(signal ? "#784D8DFF" : theme.Dark ? "#A30A84FF" : "#A31272BC");
-        JournalFormat.ApplyPalette(theme.Dark, secondary);
+        JournalFormat.ApplyPalette(theme.Dark, secondary, studio);
         SetAndRaise(CurrentThemeKeyProperty, ref currentThemeKey, theme.Key);
     }
 }

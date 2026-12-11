@@ -1,0 +1,104 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:local="using:TraceDesk.Avalonia">
+  <Style Selector="Window.studio">
+    <Style Selector="^ DataGrid.compactJournal DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
+      <Setter Property="StrokeThickness" Value="0" />
+      <Setter Property="RadiusX" Value="0" />
+      <Setter Property="RadiusY" Value="0" />
+      <Setter Property="Margin" Value="0" />
+    </Style>
+    <Style Selector="^ DataGrid.compactJournal DataGridColumnHeader">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+      <Setter Property="Background" Value="{DynamicResource Canvas}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    </Style>
+    <Style Selector="^ DataGrid.compactJournal Border.journalBadge">
+      <Setter Property="Padding" Value="2,0" />
+    </Style>
+    <Style Selector="^ GridSplitter#SidebarSplitter, ^ GridSplitter#InspectorSplitter, ^ GridSplitter#PacketSplitter">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Grid Background="Transparent">
+            <Border Name="DividerLine" Background="{DynamicResource Line}" />
+          </Grid>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="^ GridSplitter[ResizeDirection=Columns] /template/ Border#DividerLine">
+      <Setter Property="Width" Value="1" />
+    </Style>
+    <Style Selector="^ GridSplitter[ResizeDirection=Rows] /template/ Border#DividerLine">
+      <Setter Property="Height" Value="1" />
+    </Style>
+    <Style Selector="^ TextBlock.brandTitle">
+      <Setter Property="FontSize" Value="18" />
+    </Style>
+    <Style Selector="^ Border.brandMark">
+      <Setter Property="Width" Value="14" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="Background" Value="#233C63" />
+    </Style>
+    <Style Selector="^ Border.brandMark > local|IconGlyph">
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+    </Style>
+    <Style Selector="^ Grid.journalToolbar">
+      <Setter Property="MinHeight" Value="54" />
+    </Style>
+    <Style Selector="^ Grid.journalToolbar Button.tool.command">
+      <Setter Property="MinWidth" Value="34" />
+      <Setter Property="Padding" Value="9,0" />
+    </Style>
+    <Style Selector="^ Grid.journalToolbar Button.tool.command.inline, ^ Grid.journalToolbar Button.tool.command.captureOptions">
+      <Setter Property="MinWidth" Value="24" />
+      <Setter Property="Padding" Value="3,0" />
+    </Style>
+    <Style Selector="^ Grid.journalToolbar Button.tool.command.hostPanel">
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="^ Grid.journalToolbar Button.tool.command > local|IconGlyph">
+      <Setter Property="Width" Value="19" />
+      <Setter Property="Height" Value="19" />
+    </Style>
+    <Style Selector="^ Grid.journalToolbar Grid.journalSearchBox">
+      <Setter Property="Height" Value="32" />
+    </Style>
+    <Style Selector="^ Border.exchangeHeader">
+      <Setter Property="Background" Value="{DynamicResource Canvas}" />
+      <Setter Property="Padding" Value="10,8" />
+    </Style>
+    <Style Selector="^ Border.exchangeAddress">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="^ local|UrlPreview.exchangeUrl">
+      <Setter Property="FontFamily" Value="{DynamicResource UiFont}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="^ Border.searchKeyHint">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="^ ContentControl.durationBadge /template/ Border#DurationTint">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="^ TextBlock.packetCaption">
+      <Setter Property="FontSize" Value="{DynamicResource UiFontSize}" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Margin" Value="10,5,0,0" />
+    </Style>
+    <Style Selector="^ TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
+      <Setter Property="Margin" Value="80,2,34,2" />
+    </Style>
+    <Style Selector="^ TabControl.packetTabs.treeActionsVisible /template/ ItemsPresenter#PART_ItemsPresenter">
+      <Setter Property="Margin" Value="80,2,62,2" />
+    </Style>
+    <Style Selector="^ TabControl.packetTabs.socketFilterVisible /template/ ItemsPresenter#PART_ItemsPresenter">
+      <Setter Property="Margin" Value="80,2,152,2" />
+    </Style>
+    <Style Selector="^ TabControl.packetTabs TabItem">
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+    <Style Selector="^ Button.sourceAction, ^ CheckBox.sourceChoice">
+      <Setter Property="MinHeight" Value="30" />
+    </Style>
+  </Style>
+</Styles>

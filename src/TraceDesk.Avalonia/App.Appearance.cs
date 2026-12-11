@@ -24,6 +24,14 @@ internal sealed record AppearanceSettings(string Font = "Системный", st
 public sealed partial class App
 {
     private double interfaceScale = 1;
+    private int interfaceFontSize = 13;
+
+    private void SetJournalMetrics(int size, bool studio)
+    {
+        Resources["GridFontSize"] = (double)(studio ? size : size - 1);
+        Resources["JournalRowHeight"] = (double)size + (studio ? 18 : 11);
+        Resources["JournalHeaderHeight"] = (double)size + (studio ? 20 : 13);
+    }
 
     internal void ApplyAppearance(AppearanceSettings settings)
     {
@@ -31,11 +39,10 @@ public sealed partial class App
         Resources["UiFont"] = ResolveFont(settings.Font, code: false);
         Resources["CodeFont"] = ResolveFont(settings.CodeFont, code: true);
         Resources["UiFontSize"] = (double)size;
-        Resources["GridFontSize"] = (double)size - 1;
+        interfaceFontSize = size;
+        SetJournalMetrics(size, CurrentThemeKey == "Studio");
         Resources["SecondaryFontSize"] = Math.Max(11d, size - 1);
         Resources["CodeFontSize"] = (double)size;
-        Resources["JournalRowHeight"] = (double)size + 11;
-        Resources["JournalHeaderHeight"] = (double)size + 13;
         interfaceScale = AppearanceSettings.Scales.Contains(settings.Scale) ? settings.Scale / 100d : 1;
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             foreach (var window in desktop.Windows) ScaleContent(window);

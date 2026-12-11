@@ -115,7 +115,7 @@
     <Setter Property="Template">
       <ControlTemplate>
         <Panel>
-          <Border CornerRadius="12" Background="{TemplateBinding Background}" Opacity="0.14" />
+          <Border Name="DurationTint" CornerRadius="12" Background="{TemplateBinding Background}" Opacity="0.14" />
           <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0">
             <Ellipse Width="6" Height="6" Fill="{TemplateBinding Background}" VerticalAlignment="Center" />
             <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource Ink}"
@@ -196,12 +196,21 @@
     <Setter Property="MinWidth" Value="24" />
     <Setter Property="Padding" Value="4,3" />
   </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command, :is(Button).inspectorAction">
+    <Setter Property="FocusAdorner">
+      <Template>
+        <Border x:Name="CommandFocusRing" BorderBrush="{DynamicResource Focus}" BorderThickness="2"
+                CornerRadius="5" IsHitTestVisible="False" />
+      </Template>
+    </Setter>
+  </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command">
     <Setter Property="Height" Value="28" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Padding" Value="8,0" />
-    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="BorderThickness" Value="0" />
   </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command.inline">
     <Setter Property="Height" Value="25" />
@@ -214,10 +223,19 @@
     <Setter Property="Width" Value="28" />
     <Setter Property="MinWidth" Value="28" />
     <Setter Property="Padding" Value="0" />
-    <Setter Property="BorderThickness" Value="0" />
   </Style>
-  <Style Selector="Grid.journalToolbar Button.tool.command.hostPanel:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Grid.journalToolbar Button.tool.command:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command:disabled /template/ ContentPresenter#PART_ContentPresenter,
+                   :is(Button).inspectorAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="Opacity" Value="0.55" />
   </Style>
   <Style Selector="Grid.journalToolbar">
     <Setter Property="MinHeight" Value="44" />
@@ -240,15 +258,6 @@
   <Style Selector="TextBox.journalSearch">
     <Setter Property="CornerRadius" Value="8" />
   </Style>
-  <Style Selector="Button.tool.command.filterCommand">
-    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
-    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-  </Style>
-  <Style Selector="Button.tool.command.filterCommand.active">
-    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-  </Style>
   <Style Selector="Border.brandMark, Border.filterBadge">
     <Setter Property="Background" Value="{DynamicResource FilterPrimary}" />
   </Style>
@@ -258,6 +267,10 @@
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="CornerRadius" Value="3" />
     <Setter Property="Padding" Value="1" />
+  </Style>
+  <Style Selector="Border.brandMark > local|IconGlyph">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="Height" Value="10" />
   </Style>
   <Style Selector="Border.filterBadge">
     <Setter Property="CornerRadius" Value="8" />
@@ -274,6 +287,9 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="Padding" Value="4,2" />
+  </Style>
+  <Style Selector="Border.searchKeyHint.compact">
+    <Setter Property="IsVisible" Value="False" />
   </Style>
   <Style Selector="Border.searchKeyHint TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
@@ -314,6 +330,19 @@
   </Style>
   <Style Selector="Grid.journalSearchBox TextBox.journalSearch">
     <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="TextBlock.brandTitle">
+    <Setter Property="FontSize" Value="14" />
+  </Style>
+  <Style Selector="Border.exchangeHeader">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="Padding" Value="8,4" />
+  </Style>
+  <Style Selector="Border.exchangeAddress">
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+  </Style>
+  <Style Selector="local|UrlPreview.exchangeUrl">
+    <Setter Property="FontFamily" Value="{DynamicResource CodeFont}" />
   </Style>
   <Style Selector="Border.windowCaption">
     <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />

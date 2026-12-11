@@ -441,7 +441,7 @@ static void CheckJournalToolbarSizing(MainWindow owner)
     Check(search.Bounds.Height == 28 && owner.FindControl<Button>("FilterButton")!.Bounds.Height == 28 &&
         owner.FindControl<Button>("CaptureButton")!.FindAncestorOfType<Border>()!.Bounds.Height == 28 &&
         owner.FindControl<Button>("ClearJournalButton")!.FindAncestorOfType<Border>()!.Bounds.Height == 28,
-        "search, filter button, and both framed button groups are 28 pixels high");
+        "search, filter button, and both split button groups are 28 pixels high");
 
     using var frame = owner.CaptureRenderedFrame()!;
     using var encoded = new MemoryStream();
@@ -456,6 +456,13 @@ static void CheckJournalToolbarSizing(MainWindow owner)
     Check(Enumerable.Range(0, 8).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
         bitmap.GetPixel(x, after + i) == background),
         "URL search keeps eight painted background pixels above and below");
+    foreach (string name in new[] { "CaptureButton", "ClearJournalButton", "FilterButton", "ReproductionStepsButton", "ClearFiltersButton" })
+    {
+        var button = owner.FindControl<Button>(name)!;
+        var edge = button.TranslatePoint(new Point(1, button.Bounds.Height / 2), owner)!.Value;
+        Check(bitmap.GetPixel((int)edge.X, (int)edge.Y) == background,
+            $"{name} blends into the idle toolbar");
+    }
 }
 
 static void CheckRenderedCaptionBoundary(Window window, Border caption)
@@ -1885,12 +1892,15 @@ static void CheckHostUpdates(MainWindow owner)
     var sourcesHeader = applications.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
         .Single(button => button.Classes.Contains("sourceSection"));
     var applicationChoice = owner.FindControl<StackPanel>("ApplicationChoices")!.Children.OfType<CheckBox>().Single();
-    foreach (var control in new[] { original, sourcesHeader, applicationChoice, owner.FindControl<Button>("AllHostsButton")!,
-                 owner.FindControl<Button>("FilterButton")! })
+    foreach (var control in new[] { original, sourcesHeader, applicationChoice, owner.FindControl<Button>("AllHostsButton")! })
     {
         Check(control.Focus(NavigationMethod.Tab) && FocusUnderline() != null,
             $"{AutomationProperties.GetName(control) ?? control.Name} uses the shared keyboard focus underline");
     }
+    var filters = owner.FindControl<Button>("FilterButton")!;
+    Check(filters.Focus(NavigationMethod.Tab) && owner.GetVisualDescendants().OfType<Border>()
+        .Any(border => border.Name == "CommandFocusRing" && Equals(border.BorderBrush, app.Resources["Focus"])),
+        "toolbar commands show the theme focus ring on keyboard navigation");
     Add("b.test", "/one");
     Add("b.test", "/two");
     Add("a.test", "/first");
@@ -3377,6 +3387,8 @@ static void CheckPacketTreeContrast(MainWindow owner, PacketInspector inspector)
     foreach (var (theme, _, _) in App.Themes)
     {
         app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        owner.MouseMove(BackgroundPoint(hovered));
         using var frame = owner.CaptureRenderedFrame()!;
         using var encoded = new MemoryStream();
         frame.Save(encoded);
@@ -3706,7 +3718,18 @@ static void CheckJournalInspector(MainWindow owner)
         && transform.Content is IconGlyph { Kind: "JsonBraces" }, "inspector actions are compact and JSON uses braces");
     var row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(r => Equals(r.DataContext, grid.SelectedItem));
     var highlight = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
-    Check(grid.RowHeight == 24 && highlight.RadiusX == 6 && highlight.StrokeThickness == 1, "compact journal has rounded selected row");
+    var app = (App)Application.Current!;
+    var originalTheme = app.CurrentThemeKey;
+    foreach (var theme in new[] { "Paper", "Studio", originalTheme })
+    {
+        app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(r => Equals(r.DataContext, grid.SelectedItem));
+        highlight = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
+        var studio = theme == "Studio";
+        Check(grid.RowHeight == (studio ? 31 : 24) && highlight.RadiusX == (studio ? 0 : 6) &&
+            highlight.StrokeThickness == (studio ? 0 : 1), $"journal row spacing and selection follow {theme} (height {grid.RowHeight}, radius {highlight.RadiusX}, stroke {highlight.StrokeThickness})");
+    }
     grid.CurrentColumn = grid.Columns[1];
     grid.Focus();
     var activeCell = row.GetVisualDescendants().OfType<DataGridCell>().Single(cell => cell.Classes.Contains(":current"));
