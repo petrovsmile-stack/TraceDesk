@@ -12,6 +12,7 @@ import stat
 import struct
 import subprocess
 import tempfile
+import time
 from urllib.request import urlopen
 import zipfile
 
@@ -61,7 +62,21 @@ def publish(args, rid, stage, project=PROJECT, options=()):
     command.extend(options)
     for source in args.source:
         command.extend(("--source", source))
-    subprocess.run(command, cwd=ROOT, check=True)
+    if args.build_log == "compact":
+        command.extend(("--tl:off", "--verbosity", "quiet", "-clp:NoSummary"))
+    if args.build_log:
+        component = "desktop app and core" if project == PROJECT else "automatic updater"
+        print(f"      Building the {component}...", flush=True)
+        started = time.monotonic()
+    try:
+        subprocess.run(command, cwd=ROOT, check=True)
+    except subprocess.CalledProcessError as error:
+        if args.build_log != "compact":
+            raise
+        print(f"      Failed to build the {component} (exit code {error.returncode}).", flush=True)
+        raise SystemExit(error.returncode) from None
+    if args.build_log:
+        print(f"      Built the {component} in {time.monotonic() - started:.1f} s.", flush=True)
     restore = json.loads((build / "obj" / project / "project.assets.json").read_text(encoding="utf-8-sig"))
     return output, [Path(folder) for folder in restore["packageFolders"]]
 
@@ -193,6 +208,8 @@ def build(args, rid, stage):
     if rid == "win-x64":
         bundle = stage / f"TraceDesk-{rid}"
         published.rename(bundle)
+        if args.build_log:
+            print("      Adding jq and third-party licenses...", flush=True)
         add_windows_jq(bundle, stage)
         executable = bundle / f"{APP}.exe"
         licenses = bundle / "licenses"
@@ -248,6 +265,8 @@ def main():
                         help="Publish win-x64 to a new directory without creating an archive.")
     parser.add_argument("--build-cache", type=Path,
                         help="Reuse intermediate MSBuild files for a local Windows build.")
+    parser.add_argument("--build-log", choices=("compact", "detailed"),
+                        help="Show local build steps and timings. Compact keeps .NET warnings and errors.")
     args = parser.parse_args()
     if args.bundle_directory is not None and args.rid != ["win-x64"]:
         parser.error("--bundle-directory requires --rid win-x64")
@@ -273,7 +292,8 @@ def main():
                 destination = args.output / output.name
                 output.replace(destination)
                 output = destination
-            print(output, flush=True)
+            if not args.build_log or args.bundle_directory is None:
+                print(output, flush=True)
 
 
 if __name__ == "__main__":

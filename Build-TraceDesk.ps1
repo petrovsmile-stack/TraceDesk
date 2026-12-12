@@ -5,6 +5,7 @@ Builds and installs the self-contained TraceDesk Windows x64 bundle.
 Requires PowerShell, Python 3.11+ and the .NET 10 SDK. By default the bundle
 is installed in artifacts\TraceDesk-win-x64 relative to this script.
 An existing bundle is replaced after the new package has been built and checked.
+Use -Verbose to include the full .NET build log.
 .PARAMETER Incremental
 Reuses MSBuild outputs and intermediate files from .tools\avc.
 .PARAMETER StopRunningTraceDesk
@@ -22,6 +23,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$mode = if ($Incremental) { 'Incremental' } else { 'Full' }
+Write-Host "TraceDesk | Windows x64 | $mode build"
+Write-Host '[1/4] Prepare build tools and folders'
 
 function Stop-TraceDeskInBundle([string]$Directory) {
     $applications = @((Join-Path $Directory 'TraceDesk.exe'), (Join-Path $Directory 'TraceDesk.Avalonia.exe'))
@@ -118,9 +123,13 @@ try {
         $publishArgs += @('--build-cache', (Join-Path $toolsDirectory.FullName 'avc'))
     }
     foreach ($feed in $Source) { $publishArgs += @('--source', $feed) }
-    & $pythonExe @publishArgs
-    if ($LASTEXITCODE -ne 0) { throw "Avalonia publish failed (exit code $LASTEXITCODE)." }
+    $buildLog = if ($VerbosePreference -eq 'Continue') { 'detailed' } else { 'compact' }
+    $publishArgs += @('--build-log', $buildLog)
+    Write-Host '[2/4] Build TraceDesk and its updater'
+    & $pythonExe @publishArgs | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw "TraceDesk build failed (exit code $LASTEXITCODE). See the error above." }
 
+    Write-Host '[3/4] Check required files and calculate the TraceDesk.exe checksum'
     $bundle = Get-Item -LiteralPath $bundlePath
     if (!$bundle.PSIsContainer -or ($bundle.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $bundle.FullName -ne $bundlePath) {
@@ -135,13 +144,18 @@ try {
     }
     $hash = (Get-FileHash -LiteralPath (Join-Path $bundle.FullName $executableName)).Hash
     $executable = Join-Path $target $executableName
+    Write-Host '[4/4] Install and verify the new build'
     if ($previous) {
-        if ($StopRunningTraceDesk) { Stop-TraceDeskInBundle $target }
+        if ($StopRunningTraceDesk) {
+            Write-Host '      Closing TraceDesk and its MCP helper if running...'
+            Stop-TraceDeskInBundle $target
+        }
         $previous.Refresh()
         if (!$previous.Exists -or ($previous.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "The bundle destination changed during the build: $target"
         }
         try {
+            Write-Host '      Moving the previous build aside for rollback...'
             [IO.Directory]::Move($target, $rollbackPath)
             $restorePending = $true
         }
@@ -165,10 +179,10 @@ try {
         if ($restorePending) {
             [IO.Directory]::Move($rollbackPath, $target)
             $restorePending = $false
+            Write-Host 'Installation failed. Restored the previous build.' -ForegroundColor Yellow
         }
         throw
     }
-    Write-Output $executable
 }
 finally {
     $env:DOTNET_CLI_HOME = $savedCliHome
@@ -186,7 +200,10 @@ finally {
         if ($stageDirectory -and $stageDirectory.PSIsContainer -and $stageDirectory.FullName -eq $path -and
                 $stageDirectory.Parent.FullName -eq [IO.Path]::GetDirectoryName($path) -and
                 !($stageDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            Remove-Item -LiteralPath $stageDirectory.FullName -Recurse -Force
+            Remove-Item -LiteralPath $stageDirectory.FullName -Recurse -Force -Verbose:$false
         }
     }
 }
+Write-Host ('Build and installation completed in {0:N1} s.' -f $timer.Elapsed.TotalSeconds) -ForegroundColor Green
+Write-Host 'Run TraceDesk:'
+Write-Output $executable

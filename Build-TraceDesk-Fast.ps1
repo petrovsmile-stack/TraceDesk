@@ -4,6 +4,7 @@ Incrementally builds and installs the self-contained TraceDesk Windows x64 bundl
 .DESCRIPTION
 Uses the same destination and installer as Build-TraceDesk.ps1. The first run
 populates the build cache. Later runs reuse the previous compilation.
+Use -Verbose to include the full .NET build log.
 #>
 [CmdletBinding()]
 param(
