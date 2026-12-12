@@ -352,11 +352,15 @@ public sealed partial class MainWindow
         }));
         void Move(int offset)
         {
-            table.CommitEdit();
-            int old = table.SelectedIndex, next = old + offset;
+            if (table.SelectedItem is not AliasRule rule) return;
+            int old = rules.IndexOf(rule), next = old + offset;
             if (old < 0 || next < 0 || next >= rules.Count) return;
-            rules.Move(old, next);
-            table.SelectedIndex = next;
+            if (editing != null && !table.CommitEdit()) return;
+            // DataGridCollectionView needs add/remove notifications to update the visible order.
+            rules.RemoveAt(old);
+            rules.Insert(next, rule);
+            table.SelectedItem = rule;
+            table.ScrollIntoView(rule, null);
         }
         var status = Note();
         var panel = new StackPanel { Spacing = 6, Width = 680, Children =
@@ -372,7 +376,11 @@ public sealed partial class MainWindow
             if (rules.All(rule => new[] { rule.Host, rule.Method, rule.Path, rule.Template }.All(value => !string.IsNullOrWhiteSpace(value)))) return true;
             Message(status, "Заполните все поля правила.", "Error");
             return false;
-        }, draft: Draft, watch: refresh => editEnded = refresh)) return;
+        }, draft: Draft, watch: refresh =>
+        {
+            editEnded = refresh;
+            rules.CollectionChanged += (_, _) => refresh();
+        })) return;
         journalConfig = journalConfig with { AliasRules = rules.ToArray() };
         SaveJournalConfiguration();
         RefreshAliases();
