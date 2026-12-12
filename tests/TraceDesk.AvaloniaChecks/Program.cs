@@ -86,6 +86,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-phone-help"])
+    {
+        CheckPhoneCertificateUi(owner);
+        return;
+    }
     if (args is ["--verify-alias-rule-order"])
     {
         AliasRuleOrderChecks.Run(owner, directory.FullName, Field<TraceSession>(owner, "session"), Wait);
@@ -1480,8 +1485,16 @@ static void CheckPhoneCertificateUi(MainWindow owner)
     owner.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
     owner.KeyRelease(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
     var help = owner.OwnedWindows.Single(w => w.Title == "Справка TraceDesk");
-    Check(help.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Как установить сертификат на телефон"),
-        "application help includes the phone certificate instructions");
+    Check(help.GetVisualDescendants().OfType<Button>().Any(button =>
+            Equals(button.Content, "Подключить Android: инструкция с картинками")) && File.Exists(MainWindow.AndroidSetupGuidePath),
+        "application help offers the bundled illustrated Android setup guide");
+    var helpText = help.GetVisualDescendants().OfType<TextBlock>().Select(label => label.Text).ToArray();
+    int connectionHelp = Array.IndexOf(helpText, "Как подключить телефон");
+    int certificateHelp = Array.IndexOf(helpText, "Как установить сертификат на телефон");
+    Check(connectionHelp >= 0 && certificateHelp > connectionHelp &&
+        helpText.Skip(connectionHelp + 1).Take(certificateHelp - connectionHelp - 1)
+            .Any(text => text?.Contains(TraceSession.SampleUrl, StringComparison.Ordinal) == true),
+        "application help explains how to verify the phone proxy before installing a certificate");
     help.Close();
 }
 
@@ -4411,7 +4424,7 @@ static void CheckDurationEditor(MainWindow owner)
     (Window Dialog, DurationPaletteEditor Editor) Open()
     {
         Call(owner, "EditDurationSettings", null, new RoutedEventArgs());
-        var dialog = owner.OwnedWindows.Single(w => w.Title == "Цвета длительности");
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Цвета в столбце «Длительность»");
         return (dialog, dialog.GetVisualDescendants().OfType<DurationPaletteEditor>().Single());
     }
     static void Press(Window window, string label) =>

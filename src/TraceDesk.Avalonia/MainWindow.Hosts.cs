@@ -344,11 +344,11 @@ public sealed partial class MainWindow
         include.MinHeight = exclude.MinHeight = 110;
         var panel = new StackPanel { Width = 430, Spacing = 6, Children =
         {
-            Note("По одному имени хоста на строке. Пустой список включения допускает все хосты. Активные исключения имеют приоритет."),
+            Note("Укажите по одному хосту на строку. Если первый список пуст или отключён, в журнал попадут запросы ко всем хостам, кроме исключённых. Исключения имеют приоритет."),
             Panel(new StackPanel { Spacing = 5, Children = { includeEnabled, include } }),
             Panel(new StackPanel { Spacing = 5, Children = { excludeEnabled, exclude } })
         }};
-        if (!await Dialog("Хосты для журнала", panel, "Сохранить", draft: () =>
+        if (!await Dialog("Выбор хостов для записи в журнал", panel, "Сохранить", draft: () =>
             (string.Join('\n', Read(include)), string.Join('\n', Read(exclude)), includeEnabled.IsChecked, excludeEnabled.IsChecked)))
             return;
         static string[] Read(TextBox input) => (input.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries |

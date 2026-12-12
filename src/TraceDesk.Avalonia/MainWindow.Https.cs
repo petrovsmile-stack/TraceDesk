@@ -34,14 +34,14 @@ public sealed partial class MainWindow
             {
                 new TextBlock
                 {
-                    Text = "Укажите точные имена хостов или IP-адреса, по одному на строку. Для остальных HTTPS-соединений журнал покажет CONNECT.",
+                    Text = "Для просмотра заголовков и тел HTTPS-запросов и ответов укажите точные имена хостов или IP-адреса, по одному на строку. Для остальных HTTPS-соединений в журнале будет виден только CONNECT.",
                     TextWrapping = TextWrapping.Wrap
                 },
                 editor,
                 error
             }
         };
-        await Dialog("HTTPS-хосты", fields, "Сохранить", validate: () =>
+        await Dialog("Хосты для расшифровки HTTPS", fields, "Сохранить", validate: () =>
         {
             try
             {
@@ -234,12 +234,12 @@ public sealed partial class MainWindow
             catch (Exception ex) { ToolEditorUi.Message(status, ex.Message, "Error"); }
         });
         var proxyHint = NetworkProxyAddress is { } address
-            ? $"Укажите {address} в настройках прокси Wi-Fi на телефоне."
-            : "Включите «Доступ по локальной сети» в общих настройках и запустите захват. Затем настройте прокси Wi-Fi на телефоне.";
+            ? $"Укажите {address} в настройках ручного прокси Wi-Fi на телефоне."
+            : "Выберите IPv4 компьютера в «Настройки → Общие… → Доступ по локальной сети» и сохраните. Запустите захват заново и настройте ручной прокси Wi-Fi на телефоне.";
         var pane = new StackPanel { Width = 410, Spacing = 8, Children =
         {
             ToolEditorUi.Note(proxyHint), image,
-            ToolEditorUi.Note("Отсканируйте QR-код или откройте ссылку на телефоне."), link, copy, status
+            ToolEditorUi.Note("Когда телефон подключён через прокси TraceDesk, отсканируйте QR-код или откройте ссылку на телефоне."), link, copy, status
         }};
         await Dialog("Установить сертификат на телефон", pane, owner: owner);
     }

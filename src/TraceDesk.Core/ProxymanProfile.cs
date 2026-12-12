@@ -81,7 +81,7 @@ internal sealed class ProxymanProfile
             {
                 result.Warnings.Add(new(Outcome.Skipped, "Расшифровка HTTPS", "Весь список хостов",
                     "TraceDesk не может сохранить все исключения этого списка по точным именам хостов.",
-                    "Проверьте исключения перед добавлением отдельных хостов в «Настройки → Список HTTPS-хостов…»."));
+                    "Проверьте исключения перед добавлением отдельных хостов в «Настройки → Хосты для расшифровки HTTPS…»."));
                 return;
             }
             var blocked = exceptions.Select(x => Host(Str(x, "name"))).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -187,8 +187,8 @@ internal sealed class ProxymanProfile
             label switch
             {
                 "Закреплённые" => "При необходимости закрепите конкретный хост в журнале.",
-                "HTTPS" => "При необходимости добавьте конкретный хост в список HTTPS-хостов.",
-                _ => "Если условие должно действовать на весь хост, добавьте его точное имя в «Настройки → Хосты для журнала…»."
+                "HTTPS" => "При необходимости добавьте конкретный хост в «Настройки → Хосты для расшифровки HTTPS…».",
+                _ => "Если условие должно действовать на весь хост, добавьте его точное имя в «Настройки → Выбор хостов для записи в журнал…»."
             }, set == Included ? HostList.Include : set == Excluded ? HostList.Exclude : set == Pinned ? HostList.Pinned : null,
             ExtractHost(text)));
     }

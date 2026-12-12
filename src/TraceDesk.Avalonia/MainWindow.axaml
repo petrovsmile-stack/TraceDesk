@@ -162,11 +162,11 @@
               </Style>
             </MenuItem.Styles>
           </MenuItem>
-          <MenuItem Header="Цвета длительности…" local:IconGlyph.MenuIcon="Palette" Click="EditDurationSettings" />
+          <MenuItem Header="Цвета в столбце «Длительность»…" local:IconGlyph.MenuIcon="Palette" Click="EditDurationSettings" />
           <MenuItem Header="Горячие клавиши…" local:IconGlyph.MenuIcon="Keyboard" Click="EditShortcuts" />
-          <MenuItem Header="Хосты для журнала…" local:IconGlyph.MenuIcon="Hosts" Click="EditJournalHosts" />
+          <MenuItem Header="Выбор хостов для записи в журнал…" local:IconGlyph.MenuIcon="Hosts" Click="EditJournalHosts" />
           <Separator />
-          <MenuItem Header="Список HTTPS-хостов…" local:IconGlyph.MenuIcon="Lock" Click="EditHttpsHosts" />
+          <MenuItem Header="Хосты для расшифровки HTTPS…" local:IconGlyph.MenuIcon="Lock" Click="EditHttpsHosts" />
           <MenuItem Header="Сертификат HTTPS…" local:IconGlyph.MenuIcon="Lock" Click="OpenHttpsCertificates" />
           <Separator />
           <MenuItem x:Name="McpAccessMenu" Header="Доступ MCP…" local:IconGlyph.MenuIcon="Connect" Click="OpenMcpSettings" IsEnabled="False" />

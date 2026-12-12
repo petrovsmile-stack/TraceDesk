@@ -430,7 +430,7 @@ public sealed partial class MainWindow
     {
         var editor = new DurationPaletteEditor(journalConfig.Duration);
         JournalDurationPalette.Settings? settings = null;
-        if (!await Dialog("Цвета длительности", editor, "Сохранить", validate: () => (settings = editor.Read()) != null,
+        if (!await Dialog("Цвета в столбце «Длительность»", editor, "Сохранить", validate: () => (settings = editor.Read()) != null,
             draft: editor.Draft)
             || settings == null) return;
         JournalFormat.DurationPalette = new(settings);
