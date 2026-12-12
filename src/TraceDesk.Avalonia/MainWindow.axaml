@@ -40,14 +40,14 @@
             </MenuItem.Styles>
           </MenuItem>
           <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
-          <MenuItem x:Name="LayoutMenu" Header="Детали справа" local:IconGlyph.MenuIcon="LayoutRight" Click="ToggleLayout" />
-          <MenuItem x:Name="HostPanelMenu" Header="Панель хостов" local:IconGlyph.MenuIcon="SidebarOpen"
-                    AutomationProperties.HelpText="Открыта" Click="ToggleSidebar" />
+          <Separator />
+          <MenuItem Header="Добавить вкладку журнала" local:IconGlyph.MenuIcon="Add" Click="AddJournalTab" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
           <MenuItem Header="Сводка выборки" local:IconGlyph.MenuIcon="Summary" Click="OpenTrafficSummary" />
-          <MenuItem Header="Добавить вкладку журнала" local:IconGlyph.MenuIcon="Add" Click="AddJournalTab" />
-          <MenuItem x:Name="RenameJournalMenu" Header="Переименовать вкладку журнала…" local:IconGlyph.MenuIcon="Edit" Click="RenameJournal" />
-          <MenuItem x:Name="HostCountsMenu" Header="Счётчик запросов в хостах" local:IconGlyph.MenuIcon="Eye" Click="ToggleHostCounts" />
+          <Separator />
+          <MenuItem x:Name="HostPanelMenu" Header="Скрыть панель хостов" local:IconGlyph.MenuIcon="SidebarOpen" Click="ToggleSidebar" />
+          <MenuItem x:Name="HostCountsMenu" Click="ToggleHostCounts" />
+          <MenuItem x:Name="LayoutMenu" Click="ToggleLayout" />
         </MenuItem>
         <MenuItem Header="_Инструменты">
           <MenuItem Header="Новый запрос" local:IconGlyph.MenuIcon="NewRequest" Click="NewRequest" />

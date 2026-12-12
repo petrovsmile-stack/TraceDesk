@@ -186,7 +186,7 @@ public sealed partial class MainWindow
 
     private MenuItem CreateHostCountsMenuItem()
     {
-        var item = new MenuItem { Header = HostCountsMenu.Header };
+        var item = new MenuItem();
         SetHostCountMenuState(item);
         item.Click += ToggleHostCounts;
         return item;
@@ -209,8 +209,9 @@ public sealed partial class MainWindow
 
     private void SetHostCountMenuState(MenuItem item)
     {
-        IconGlyph.SetMenuIcon(item, journalConfig.ShowHostCounts ? "Eye" : "EyeOff");
-        AutomationProperties.SetHelpText(item, journalConfig.ShowHostCounts ? "Показан" : "Скрыт");
+        bool shown = journalConfig.ShowHostCounts;
+        item.Header = shown ? "Скрыть счётчики запросов по хостам" : "Показать счётчики запросов по хостам";
+        IconGlyph.SetMenuIcon(item, shown ? "Eye" : "EyeOff");
     }
 
     private void AddPaths(StackPanel panel, string host, string parent, string[] paths, int depth)

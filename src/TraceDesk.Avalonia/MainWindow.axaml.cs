@@ -788,8 +788,8 @@ public sealed partial class MainWindow : Window
         HostSidebar.IsVisible = SidebarSplitter.IsVisible = show;
         HostToggleIcon.Kind = show ? "SidebarOpen" : "SidebarClosed";
         IconGlyph.SetMenuIcon(HostPanelMenu, HostToggleIcon.Kind);
-        AutomationProperties.SetHelpText(HostPanelMenu, show ? "Открыта" : "Скрыта");
         string label = show ? "Скрыть панель хостов" : "Показать панель хостов";
+        HostPanelMenu.Header = label;
         ToolTip.SetTip(HostToggle, label);
         AutomationProperties.SetName(HostToggle, label);
     }
@@ -847,7 +847,7 @@ public sealed partial class MainWindow : Window
         bool show = Journal.SelectedItem != null;
         SelectedMapButton.IsVisible = Journal.SelectedItem is Exchange entry && CanSeedRule(entry);
         bool right = settings.InspectorOnRight;
-        string label = right ? "Детали снизу" : "Детали справа";
+        string label = right ? "Показать запрос и ответ снизу" : "Показать запрос и ответ справа";
         LayoutMenu.Header = label;
         LayoutIcon.Kind = right ? "LayoutBottom" : "LayoutRight";
         ToolTip.SetTip(LayoutButton, label);

@@ -1,5 +1,4 @@
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using System.Windows.Input;
@@ -28,12 +27,8 @@ public sealed partial class MainWindow
                 Gesture = source.InputGesture,
                 ToggleType = (NativeMenuItemToggleType)source.ToggleType
             };
-            if (source.Name is nameof(HostPanelMenu) or nameof(HostCountsMenu))
-                native.Bind(NativeMenuItem.HeaderProperty,
-                    source.GetObservable(AutomationProperties.HelpTextProperty, state => $"{source.Header} · {state}"));
-            else
-                native.Bind(NativeMenuItem.HeaderProperty,
-                    source.GetObservable(MenuItem.HeaderProperty, header => (header as string)?.TrimStart('_')));
+            native.Bind(NativeMenuItem.HeaderProperty,
+                source.GetObservable(MenuItem.HeaderProperty, header => (header as string)?.TrimStart('_')));
             native.Bind(NativeMenuItem.IsCheckedProperty, source.GetObservable(MenuItem.IsCheckedProperty));
 
             if (source.Items.Count > 0)

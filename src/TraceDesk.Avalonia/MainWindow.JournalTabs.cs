@@ -70,12 +70,6 @@ public sealed partial class MainWindow
         };
     }
 
-    private async void RenameJournal(object? sender, RoutedEventArgs e)
-    {
-        if (activeWorkspace is null or JournalPane)
-            await RenameJournalTab(activeWorkspace as JournalPane);
-    }
-
     private async Task RenameJournalTab(JournalPane? pane)
     {
         var input = ToolEditorUi.Input(pane?.Title ?? primaryJournalTitle, "Название вкладки");

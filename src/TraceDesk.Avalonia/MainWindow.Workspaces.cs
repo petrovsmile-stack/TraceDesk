@@ -71,7 +71,6 @@ public sealed partial class MainWindow
         if (activeWorkspace is SummaryPage previous && page != previous) previous.Observe(null);
         activeWorkspace = page;
         bool isJournal = page is null or JournalPane;
-        RenameJournalMenu.IsEnabled = isJournal;
         if (isJournal) ActivateJournal(page as JournalPane);
         else if (page is SummaryPage summary) ActivateJournal(summary.OwnerPane);
         ToolWorkspaces.IsVisible = !isJournal;

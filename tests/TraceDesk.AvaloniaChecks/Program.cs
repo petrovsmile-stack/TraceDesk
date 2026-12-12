@@ -1642,16 +1642,13 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var toolbarBand = owner.FindControl<Border>("JournalToolbarBand")!;
     var captureGroup = capture.FindAncestorOfType<Border>()!;
     var workspace = owner.FindControl<Grid>("JournalWorkspace")!;
-    var hostPanel = Find(view, "Панель хостов · Открыта");
+    var hostPanel = Find(view, "Скрыть панель хостов");
     var hostPanelSource = owner.FindControl<MenuItem>("HostPanelMenu")!;
-    var hostCounts = view.Items.OfType<NativeMenuItem>()
-        .Single(item => item.Header?.StartsWith("Счётчик запросов в хостах") == true);
+    var hostCounts = Find(view, "Скрыть счётчики запросов по хостам");
     var hostCountsSource = owner.FindControl<MenuItem>("HostCountsMenu")!;
-    string? countHeader = hostCounts.Header;
     hostCounts.Command!.Execute(null);
-    Check(hostCounts.ToggleType == NativeMenuItemToggleType.None && hostCounts.Header != countHeader &&
-        Equals(hostCounts.Header, $"{hostCountsSource.Header} · {AutomationProperties.GetHelpText(hostCountsSource)}"),
-        "native View menu reports the counter state in its label");
+    Check(hostCounts.ToggleType == NativeMenuItemToggleType.None && hostCounts.Header == "Показать счётчики запросов по хостам" &&
+        Equals(hostCounts.Header, hostCountsSource.Header), "native View menu updates the counter action label");
     hostCounts.Command.Execute(null);
     owner.UpdateLayout();
     Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value;
@@ -1690,7 +1687,7 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     double sidebarWidth = sidebar.Bounds.Width;
     hostPanel.Command!.Execute(null);
     owner.UpdateLayout();
-    Check(hostPanel.ToggleType == NativeMenuItemToggleType.None && hostPanel.Header == "Панель хостов · Скрыта" &&
+    Check(hostPanel.ToggleType == NativeMenuItemToggleType.None && hostPanel.Header == "Показать панель хостов" &&
         hostPanelSource.Icon is IconGlyph { Kind: "SidebarClosed" } && !sidebar.IsEffectivelyVisible && !splitter.IsEffectivelyVisible &&
         workspace.ColumnDefinitions[0].ActualWidth == 0 && workspace.ColumnDefinitions[1].ActualWidth == 0 &&
         toggle.Content is IconGlyph { Kind: "SidebarClosed" }, "hiding the host panel frees both columns and updates its toolbar icon");
@@ -1698,7 +1695,7 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
     Wait(() => sidebar.IsEffectivelyVisible && sidebar.Bounds.Width == sidebarWidth);
-    Check(hostPanel.Header == "Панель хостов · Открыта" && hostPanelSource.Icon is IconGlyph { Kind: "SidebarOpen" } &&
+    Check(hostPanel.Header == "Скрыть панель хостов" && hostPanelSource.Icon is IconGlyph { Kind: "SidebarOpen" } &&
         splitter.IsEffectivelyVisible && toggle.Content is IconGlyph { Kind: "SidebarOpen" },
         "the toolbar button restores the host panel width and synchronizes the View menu");
 
@@ -1942,7 +1939,7 @@ static void CheckHostUpdates(MainWindow owner)
     var counts = Field<Dictionary<string, Border>>(owner, "hostBadges");
     var totalCount = owner.FindControl<TextBlock>("AllHostsCount")!;
     var countMenu = owner.FindControl<MenuItem>("HostCountsMenu")!;
-    Check(Equals(countMenu.Header, "Счётчик запросов в хостах") && countMenu.ToggleType == MenuItemToggleType.None &&
+    Check(Equals(countMenu.Header, "Скрыть счётчики запросов по хостам") && countMenu.ToggleType == MenuItemToggleType.None &&
         countMenu.Icon is IconGlyph { Kind: "Eye" } && totalCount.IsVisible && counts.Values.All(badge => badge.IsVisible),
         "host counts are visible by default");
 
@@ -1966,7 +1963,8 @@ static void CheckHostUpdates(MainWindow owner)
     var sidebar = owner.FindControl<Grid>("HostSidebar")!;
     ToggleCountsFromContextMenu(owner.FindControl<Button>("AllHostsButton")!, sidebar.ContextMenu!, true);
     Add("c.test", "/one");
-    Check(countMenu.Icon is IconGlyph { Kind: "EyeOff" } && !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
+    Check(Equals(countMenu.Header, "Показать счётчики запросов по хостам") && countMenu.Icon is IconGlyph { Kind: "EyeOff" } &&
+        !totalCount.IsVisible && counts.Values.All(badge => !badge.IsVisible),
         "the sidebar context menu hides total and per-host counters and updates the View menu");
     using (var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Field<string>(owner, "directory"), "journal-ui.json"))))
         Check(!config.RootElement.GetProperty("ShowHostCounts").GetBoolean(), "hidden host counters are saved");
@@ -2033,24 +2031,18 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     var addTab = view.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Добавить вкладку журнала"));
     addTab.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     Wait(() => Equals(journal.SelectedItem, first) && search.Text == "one");
-    void Rename(string title, Button? tab = null)
+    Check(view.Items.OfType<MenuItem>().All(item => item.Header is not string label || !label.StartsWith("Переименовать вкладку")),
+        "the View menu omits the journal tab rename command");
+    void Rename(string title, Button tab)
     {
-        if (tab == null)
+        owner.UpdateLayout();
+        var point = tab.TranslatePoint(new Rect(tab.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        Wait(() => tab.IsPointerOver);
+        for (int click = 0; click < 2; click++)
         {
-            var menu = owner.FindControl<MenuItem>("RenameJournalMenu")!;
-            Check(menu.IsEnabled, "rename is available from the View menu");
-            menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        }
-        else
-        {
-            owner.UpdateLayout();
-            var point = tab.TranslatePoint(new Rect(tab.Bounds.Size).Center, owner)!.Value;
-            owner.MouseMove(point);
-            for (int click = 0; click < 2; click++)
-            {
-                owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
-                owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
-            }
+            owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
         }
         Wait(() => owner.OwnedWindows.Any(window => window.Title == "Переименовать вкладку журнала"));
         var rename = owner.OwnedWindows.Single(window => window.Title == "Переименовать вкладку журнала");
@@ -2091,10 +2083,11 @@ static void CheckTrafficWorkspaces(MainWindow owner)
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Check(search.Text == "two" && Equals(journal.SelectedItem, second), "summary opens original journal tab and row");
     var primary = owner.FindControl<Button>("JournalTab")!;
+    primary.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => search.Text == "one" && Equals(journal.SelectedItem, first));
     Rename("Основной журнал", primary);
     Check(Equals(primary.Content, "Основной журнал") && AutomationProperties.GetName(primary) == "Основной журнал",
-        "double-click switches to and renames the primary journal tab");
-    Wait(() => search.Text == "one" && Equals(journal.SelectedItem, first));
+        "double-click renames the primary journal tab");
     session.Import([Entry("two/new/" + new string('x', 400), 200, 7)]);
     Call(owner, "RefreshJournal");
     Check(journal.ItemsSource.Cast<Exchange>().Single().Id == first.Id, "primary tab keeps its own search");
@@ -2103,7 +2096,8 @@ static void CheckTrafficWorkspaces(MainWindow owner)
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => search.Text == "two" && journal.ItemsSource.Cast<Exchange>().Count() == 2 && Equals(journal.SelectedItem, second));
     addTab.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-    Rename("Браузер");
+    var newTab = header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Журнал 3");
+    Rename("Браузер", newTab);
     search.Text = "three";
     Wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 1 && journal.ItemsSource.Cast<Exchange>().Single().Path == "/three");
     var phone = header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Телефон");
