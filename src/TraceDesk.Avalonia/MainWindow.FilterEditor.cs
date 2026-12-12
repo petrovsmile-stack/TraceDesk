@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -31,6 +32,9 @@ public sealed partial class MainWindow
         Add(grid, action, 0, 1);
         return grid;
     }
+
+    public static FuncValueConverter<ISolidColorBrush, IBrush> QuickFilterTint { get; } =
+        new(ink => ink is null ? Brushes.Transparent : new SolidColorBrush(ink.Color, 0.13));
 
     private sealed class QuickFilterChip : ToggleButton
     {
@@ -125,7 +129,9 @@ public sealed partial class MainWindow
             $"{meanings[s - 1]} · {s}00–{s}99"));
         var resources = FilterResourceTypes.ToDictionary(pair => pair.Key,
             pair => FilterChip(pair.Value.Caption, "Accent", pair.Value.Hint));
-        var quickChips = protocols.Values.Concat(statuses.Values).Concat(resources.Values).ToArray();
+        var tintedChips = protocols.Values.Concat(statuses.Values).ToArray();
+        foreach (var chip in tintedChips) chip.Classes.Add("tinted");
+        var quickChips = tintedChips.Concat(resources.Values).ToArray();
         var groups = new StackPanel { Spacing = 8 };
         var groupAll = JoinOption("И", "Должны выполняться все группы", "Группы: все (И)");
         var groupAny = JoinOption("ИЛИ", "Достаточно любой группы", "Группы: любая (ИЛИ)");

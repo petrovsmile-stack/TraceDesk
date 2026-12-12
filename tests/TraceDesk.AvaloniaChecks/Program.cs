@@ -333,8 +333,11 @@ static void CheckJournalFilterAppearance(MainWindow owner)
         Wait(() => dialog.GetVisualDescendants().OfType<CheckBox>().Any());
         var method = dialog.GetVisualDescendants().OfType<ComboBox>()
             .Single(box => AutomationProperties.GetName(box) == "Метод запроса");
-        var status = dialog.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>()
-            .Single(chip => AutomationProperties.GetName(chip) == "5xx");
+        var quickFilters = dialog.GetVisualDescendants().OfType<ToggleButton>()
+            .Where(chip => chip.Classes.Contains("quickFilter")).ToDictionary(chip => AutomationProperties.GetName(chip)!);
+        var status = quickFilters["5xx"];
+        string[] tinted = ["HTTP", "HTTPS", "WS", "1xx", "2xx", "3xx", "4xx", "5xx"];
+        foreach (var name in tinted) quickFilters[name].IsChecked = true;
         var condition = dialog.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => AutomationProperties.GetName(box) == "Учитывать условие");
         Point Position(Control control) => control.TranslatePoint(default, dialog)!.Value;
@@ -351,6 +354,14 @@ static void CheckJournalFilterAppearance(MainWindow owner)
             frame.Save(encoded);
             encoded.Position = 0;
             using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
+            foreach (var name in tinted)
+            {
+                var chip = quickFilters[name];
+                var face = chip.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single();
+                Check(face.Background is ISolidColorBrush { Opacity: > 0 and < 1 } tint &&
+                    face.Foreground is ISolidColorBrush ink && ink.Color == tint.Color && Equals(face.BorderBrush, ink),
+                    $"selected {name} has a translucent fill matching its border and text in {theme}");
+            }
             var origin = Position(Tick());
             var accent = ((ISolidColorBrush)app.Resources["Accent"]!).Color;
             var pixels = (from x in Enumerable.Range(1, 9)
