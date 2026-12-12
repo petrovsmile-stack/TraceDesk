@@ -32,10 +32,21 @@
         <MenuItem Header="_Вид">
           <MenuItem local:IconGlyph.MenuIcon="Palette" x:Name="ThemeMenu" Header="Тема оформления">
             <MenuItem.Styles>
-              <Style Selector="MenuItem.themeChoice:checked /template/ ContentControl#PART_ToggleIconPresenter">
-                <Setter Property="Grid.Column" Value="4" />
-                <Setter Property="Margin" Value="8,0,0,0" />
-                <Setter Property="HorizontalAlignment" Value="Right" />
+              <Style Selector="MenuItem.themeChoice">
+                <Setter Property="MinWidth" Value="190" />
+                <Setter Property="Padding" Value="12,6" />
+              </Style>
+              <Style Selector="MenuItem.themeChoice /template/ ContentControl#PART_IconPresenter">
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="22" />
+              </Style>
+              <Style Selector="MenuItem.themeChoice.current">
+                <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderThickness" Value="3,0,0,0" />
+                <Setter Property="Padding" Value="9,6,12,6" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+                <Setter Property="Background" Value="{DynamicResource Selection}" />
               </Style>
             </MenuItem.Styles>
           </MenuItem>

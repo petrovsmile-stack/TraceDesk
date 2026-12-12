@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -98,22 +99,23 @@ public sealed partial class MainWindow : Window
         var app = (App)Application.Current!;
         ThemeMenu.ItemsSource = App.Themes.Select(theme =>
         {
-            var palette = App.Palettes[theme.Key];
-            var swatch = new Border
+            var item = new MenuItem
             {
-                Width = 15, Height = 15, CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(palette["Canvas"]), BorderThickness = new Thickness(1),
-                Child = new Border { Margin = new Thickness(3), CornerRadius = new CornerRadius(5),
-                    Background = new SolidColorBrush(palette["Accent"]) }
+                Classes = { "themeChoice" },
+                Icon = new ThemePreview(theme.Key),
+                StaysOpenOnClick = true,
+                // The native menu reads the full header, including the current theme's status.
+                HeaderTemplate = new FuncDataTemplate<string>((_, _) => new TextBlock { Text = theme.Label })
             };
-            swatch.Bind(Border.BorderBrushProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Line"));
-            var item = new MenuItem { Header = theme.Label, Icon = swatch, ToggleType = MenuItemToggleType.CheckBox,
-                Classes = { "themeChoice" } };
-            item.Bind(MenuItem.IsCheckedProperty, app.GetObservable(App.CurrentThemeKeyProperty, key => key == theme.Key));
+            item.Bind(MenuItem.HeaderProperty, app.GetObservable(App.CurrentThemeKeyProperty, key =>
+            {
+                bool current = key == theme.Key;
+                item.Classes.Set("current", current);
+                return current ? $"{theme.Label} (текущая)" : theme.Label;
+            }));
             item.Click += (_, _) => Run(() =>
             {
                 app.ApplyTheme(theme.Key);
-                item.SetCurrentValue(MenuItem.IsCheckedProperty, true);
                 File.WriteAllText(Path.Combine(directory, "theme.txt"), theme.Key);
                 UpdateCaptureStatus();
                 ApplyFilters();

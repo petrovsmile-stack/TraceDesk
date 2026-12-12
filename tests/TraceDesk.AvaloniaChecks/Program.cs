@@ -1606,15 +1606,18 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var settings = groups.Single(item => item.Header == "Настройки").Menu!;
     NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);
     var themes = Find(view, "Тема оформления").Menu!.Items.OfType<NativeMenuItem>().ToArray();
-    Check(themes.Select(item => item.Header).SequenceEqual(App.Themes.Select(theme => theme.Label)) &&
-        view.Items.OfType<NativeMenuItem>().All(item => item.Header != "Фильтры журнала…"),
-        "macOS native View menu includes the themes and omits the journal filters");
     var app = (App)Application.Current!;
     var themeKey = app.CurrentThemeKey;
+    Check(themes.Select(item => item.Header).SequenceEqual(App.Themes.Select(theme =>
+        theme.Key == themeKey ? $"{theme.Label} (текущая)" : theme.Label)) &&
+        view.Items.OfType<NativeMenuItem>().All(item => item.Header != "Фильтры журнала…"),
+        "macOS native View menu includes the themes and omits the journal filters");
+    app.ApplyTheme("Harbor");
     var paper = themes.Single(item => item.Header == "Фарфор");
     paper.Command!.Execute(null);
-    Check(app.CurrentThemeKey == "Paper" && themes.Where(item => item.IsChecked).SequenceEqual([paper]),
-        "selecting a native theme updates the palette and its only checkmark");
+    Check(app.CurrentThemeKey == "Paper" && paper.Header == "Фарфор (текущая)" &&
+        themes.All(item => item.ToggleType == NativeMenuItemToggleType.None),
+        "selecting a native theme updates the palette and current theme label");
     app.ApplyTheme(themeKey);
     Check(settings.Items.OfType<NativeMenuItemSeparator>().Count() == 2, "macOS native menu preserves separators");
 
@@ -1793,24 +1796,52 @@ static void CheckThemeMenu(MainWindow owner)
     Check(view.Items.OfType<MenuItem>().All(i => !Equals(i.Header, "Фильтры журнала…")) &&
         owner.FindControl<Button>("FilterButton") is { IsEffectivelyEnabled: true },
         "journal filters remain available on the toolbar and are absent from View");
-    Check(themes.Length == App.Themes.Length && themes.All(i => i.Icon is Border { Child: Border }),
-        "each theme has a background and accent swatch");
     view.IsSubMenuOpen = true;
+    Wait(() => themeMenu.IsEffectivelyVisible && themeMenu.Bounds.Width > 0);
     themeMenu.IsSubMenuOpen = true;
-    var paper = themes.Single(item => Equals(item.Header, "Фарфор"));
-    var navy = themes.Single(item => Equals(item.Header, "Ночная гавань"));
     ContentControl? Tick(MenuItem item) => item.GetVisualDescendants().OfType<ContentControl>()
         .SingleOrDefault(c => c.Name == "PART_ToggleIconPresenter");
+    Wait(() => themes.All(item => item.IsEffectivelyVisible && item.Bounds.Width > 0));
     app.ApplyTheme("Harbor");
-    Wait(() => Tick(navy) is { IsVisible: true, Bounds.Width: > 0 });
-    var label = navy.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
-        .Single(c => c.Name == "PART_HeaderPresenter");
-    Check(themes.Where(item => item.IsChecked).SequenceEqual([navy]) && Tick(navy)!.Bounds.X >= label.Bounds.Right,
-        "only the current theme has a checkmark to the right of its label");
-    paper.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-    Check(app.CurrentThemeKey == "Paper" && themes.Where(item => item.IsChecked).SequenceEqual([paper]) &&
-        !Tick(navy)!.IsVisible, "the checkmark follows a theme selected from the menu");
-    themeMenu.IsSubMenuOpen = view.IsSubMenuOpen = false;
+    var paper = themes.Single(item => Equals(item.Header, "Фарфор"));
+    var navy = themes.Single(item => Equals(item.Header, "Ночная гавань (текущая)"));
+    Wait(() => navy.BorderThickness.Left == 3 && navy.IsArrangeValid);
+    Check(themes.Length == App.Themes.Length && themes.Zip(App.Themes).All(pair =>
+        pair.First.Icon is ThemePreview { IsEffectivelyVisible: true } preview &&
+        preview.TranslatePoint(default, pair.First) is { } start &&
+        preview.TranslatePoint(preview.Bounds.BottomRight, pair.First) is { } end &&
+        end - start == new Vector(36, 22) &&
+        pair.First.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+            label.Text == pair.Second.Label && label.TranslatePoint(default, pair.First)?.X > end.X)),
+        "each theme shows its window preview beside its short name");
+    Check(themes.Single(item => item.Classes.Contains("current")) == navy && navy.FontWeight == FontWeight.SemiBold,
+        "the active theme is highlighted when the palette changes with the menu open");
+    Check(view.Items.OfType<MenuItem>().Concat(themes).All(item =>
+        item.ToggleType == MenuItemToggleType.None && Tick(item) is not { IsVisible: true }),
+        "the View menu and theme choices do not render checkmarks");
+    void Choose(MenuItem item)
+    {
+        var level = TopLevel.GetTopLevel(item)!;
+        var point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, level)!.Value;
+        level.MouseMove(point);
+        level.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+        level.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+        Wait(() => item.Classes.Contains("current") && item.IsArrangeValid);
+        Check(view.IsSubMenuOpen && themeMenu.IsSubMenuOpen && item.IsEffectivelyVisible,
+            $"the theme menu stays open after selecting {item.Header}");
+    }
+    Choose(paper);
+    Check(app.CurrentThemeKey == "Paper" && Equals(paper.Header, "Фарфор (текущая)") &&
+        Equals(navy.Header, "Ночная гавань") && themes.Single(item => item.Classes.Contains("current")) == paper,
+        "the current theme label and highlight follow a theme selected from the menu");
+    Choose(navy);
+    Check(app.CurrentThemeKey == "Harbor" && themes.Single(item => item.Classes.Contains("current")) == navy,
+        "a second theme can be applied without reopening the menu");
+    owner.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    owner.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+    Check(!themeMenu.IsSubMenuOpen && app.CurrentThemeKey == "Harbor",
+        "Escape dismisses the theme submenu and keeps the last choice");
+    view.IsSubMenuOpen = false;
     app.ApplyTheme(themeKey);
 }
 
