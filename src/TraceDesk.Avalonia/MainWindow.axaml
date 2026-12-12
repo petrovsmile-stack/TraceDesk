@@ -8,7 +8,79 @@
     <local:JournalFormat x:Key="JournalFormat" />
     <local:JournalEndpointTextConverter x:Key="JournalEndpointText" />
     <local:JournalEndpointWeightConverter x:Key="JournalEndpointWeight" />
+    <DataTemplate x:Key="RepeatIntervalBadgeLabel">
+      <TextBlock FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center">
+        <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
+        <TextBlock.Foreground>
+          <MultiBinding Converter="{StaticResource JournalEndpointText}">
+            <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
+            <Binding Converter="{StaticResource JournalFormat}" ConverterParameter="DefaultTextBrush" />
+          </MultiBinding>
+        </TextBlock.Foreground>
+      </TextBlock>
+    </DataTemplate>
+    <DataTemplate x:Key="JournalAliasWithRepeatInterval" x:DataType="core:Exchange">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+        <Path Width="11" Height="11" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource Ink}"
+              Data="M8,3 H16 M9,3 V10 L6,13 V15 H18 V13 L15,10 V3 M12,15 V22"
+              VerticalAlignment="Center" IsVisible="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Pinned}"
+              ToolTip.Tip="Запрос закреплён" />
+        <Grid Grid.Column="1" ColumnDefinitions="*,Auto">
+          <TextBlock Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Alias}"
+                   ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis">
+            <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
+            <TextBlock.Foreground>
+              <MultiBinding Converter="{StaticResource JournalEndpointText}">
+                <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
+                <Binding Converter="{StaticResource JournalFormat}" ConverterParameter="DefaultTextBrush" />
+              </MultiBinding>
+            </TextBlock.Foreground>
+          </TextBlock>
+          <local:RepeatIntervalBadge Grid.Column="1" ColumnName="Алиас" LabelTemplate="{StaticResource RepeatIntervalBadgeLabel}" />
+        </Grid>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="JournalPathWithRepeatInterval" x:DataType="core:Exchange">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding Path}" ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis">
+          <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
+          <TextBlock.Foreground>
+            <MultiBinding Converter="{StaticResource JournalEndpointText}">
+              <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
+              <Binding Converter="{StaticResource JournalFormat}" ConverterParameter="DefaultTextBrush" />
+            </MultiBinding>
+          </TextBlock.Foreground>
+        </TextBlock>
+        <local:RepeatIntervalBadge Grid.Column="1" ColumnName="Путь" LabelTemplate="{StaticResource RepeatIntervalBadgeLabel}" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="JournalUrlWithRepeatInterval" x:DataType="core:Exchange">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding JournalAddress}" ToolTip.Tip="{Binding JournalAddress}" TextTrimming="CharacterEllipsis">
+          <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
+          <TextBlock.Foreground>
+            <MultiBinding Converter="{StaticResource JournalEndpointText}">
+              <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
+              <Binding Converter="{StaticResource JournalFormat}" ConverterParameter="DefaultTextBrush" />
+            </MultiBinding>
+          </TextBlock.Foreground>
+        </TextBlock>
+        <local:RepeatIntervalBadge Grid.Column="1" ColumnName="URL" LabelTemplate="{StaticResource RepeatIntervalBadgeLabel}" />
+      </Grid>
+    </DataTemplate>
   </Window.Resources>
+  <Window.Styles>
+    <Style Selector="Border.repeatIntervalBadge">
+      <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="4,0,0,0" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
     <Grid ColumnDefinitions="Auto,Auto,*,Auto">
       <Border Grid.ColumnSpan="4" Classes="windowCaption" IsHitTestVisible="False" />
@@ -55,6 +127,8 @@
           <Separator />
           <MenuItem Header="Добавить вкладку журнала" local:IconGlyph.MenuIcon="Add" Click="AddJournalTab" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
+          <MenuItem x:Name="RepeatIntervalsMenu" Click="ToggleRepeatIntervals"
+                    AutomationProperties.HelpText="Время между началами запросов с одинаковыми методом, полным URL с параметрами и телом." />
           <MenuItem Header="Сводка выборки" local:IconGlyph.MenuIcon="Summary" Click="OpenTrafficSummary" />
           <Separator />
           <MenuItem x:Name="HostPanelMenu" Header="Скрыть панель хостов" local:IconGlyph.MenuIcon="SidebarOpen" Click="ToggleSidebar" />

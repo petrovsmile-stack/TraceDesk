@@ -4,6 +4,7 @@ using TraceDesk.Core;
 
 if (args.Contains("--benchmark-timings")) { await TimingBenchmark.Run(args.Contains("--forward-only"), args.Contains("--tls")); return; }
 if (args.Contains("--benchmark-http-keepalive")) { await TimingBenchmark.CheckKeepAliveLoad(); return; }
+if (args.Contains("--verify-repeat-intervals")) { await RequestRepeatChecks.Run(); return; }
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
 if (args.Contains("--verify-har-curl")) { await HarCurlChecks.Run(); return; }
 if (args.Contains("--verify-websocket")) { await TransportChecks.CheckSocketCapture(); return; }
@@ -16,6 +17,7 @@ bool verify = args.Contains("--verify");
 if (verify)
 {
     await HarCurlChecks.Run();
+    await RequestRepeatChecks.Run();
     await RulesChecks.RunAsync();
     await McpChecks.RunAsync();
     await TransportChecks.RunAsync();

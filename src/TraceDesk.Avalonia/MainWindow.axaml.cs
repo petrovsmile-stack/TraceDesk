@@ -273,6 +273,7 @@ public sealed partial class MainWindow : Window
         filterWork?.Cancel();
         incrementalFilterWork?.Cancel();
         await StopJournalColors();
+        await StopRepeatIntervals();
         await ResponseInspector.StopSocketUpdates();
         urlDebounce.Stop();
         StopRuleTools();
@@ -430,6 +431,7 @@ public sealed partial class MainWindow : Window
             if (sourcesChanged) RefreshSources(incremental: !changes.Reset && !devicesChanged);
             RefreshChangedPaths();
             PreviewJournalChanged?.Invoke(changes.Reset, changes.Added, changes.Removed);
+            ObserveRepeatChanges(changes.Reset, changes.Added, changes.Removed);
             if (changes.Reset || devicesChanged)
             {
                 ApplyFilters(scrollToLatest: changes.Added.Length != 0);

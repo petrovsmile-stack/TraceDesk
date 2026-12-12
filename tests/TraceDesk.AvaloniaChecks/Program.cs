@@ -107,6 +107,11 @@ try
         CheckJournalAutoScrollSelection(owner);
         return;
     }
+    if (args is ["--verify-repeat-intervals"])
+    {
+        RequestRepeatUiChecks.Run(owner, directory.FullName, Field<TraceSession>(owner, "session"), Wait);
+        return;
+    }
     if (args is ["--verify-traffic-workspaces"])
     {
         CheckTrafficWorkspaces(owner);

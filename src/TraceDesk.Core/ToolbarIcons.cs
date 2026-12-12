@@ -19,6 +19,7 @@ internal static class ToolbarIcons
         ["Filter"] = "M3,4.5 H21 L14,12.5 V18 L10,20 V12.5 Z",
         ["ClearFilter"] = "M2,4 H20 L12,12 V17 L8,19 V12 Z M16,15 L22,21 M22,15 L16,21",
         ["Clock"] = "M12,3 A9,9 0 1 1 12,21 A9,9 0 1 1 12,3 Z M12,6 V12 L16,14",
+        ["ClockOff"] = "M3,3 L21,21 M8.7,3.6 A9,9 0 0 1 20.4,15.3 M5,6.4 A9,9 0 0 0 17.6,19 M12,6 V8",
         ["Collapse"] = "M4,4 V20 M16,6 L10,12 16,18",
         ["Expand"] = "M4,4 V20 M10,6 L16,12 10,18",
         ["SidebarOpen"] = "M5,4 H19 Q21,4 21,6 V18 Q21,20 19,20 H5 Q3,20 3,18 V6 Q3,4 5,4 Z M9,4 V20 M16.5,9 L13.5,12 16.5,15",

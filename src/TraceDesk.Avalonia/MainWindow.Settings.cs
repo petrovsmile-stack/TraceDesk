@@ -20,6 +20,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
+    private const int DefaultRepeatDepthMinutes = 60;
     private sealed record JournalColumn(string Title, bool Visible, double Width);
     private sealed record JournalColumnDraft(DataGridColumn Column, CheckBox Visible, TextBox Width);
     private sealed record JournalConfiguration
@@ -32,6 +33,9 @@ public sealed partial class MainWindow
         public Dictionary<string, string> DeviceNames { get; init; } = [];
         public string[] PinnedHosts { get; init; } = [];
         public bool ShowHostCounts { get; init; } = true;
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool ShowRepeatIntervals { get; init; }
+        public int RepeatDepthMinutes { get; init; } = DefaultRepeatDepthMinutes;
         public Dictionary<string, bool> RequestInspectorTabs { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, bool> ResponseInspectorTabs { get; init; } = new(StringComparer.Ordinal);
         public string[] IncludeHosts { get; init; } = [];
@@ -73,6 +77,8 @@ public sealed partial class MainWindow
             if (File.Exists(JournalConfigPath))
                 journalConfig = JsonSerializer.Deserialize<JournalConfiguration>(File.ReadAllText(JournalConfigPath)) ?? new();
         });
+        if (journalConfig.RepeatDepthMinutes < 1)
+            journalConfig = journalConfig with { RepeatDepthMinutes = DefaultRepeatDepthMinutes };
         ComparisonOptions = ComparisonOptions with
         {
             SoftHighlight = journalConfig.SoftComparisonHighlight,
@@ -211,6 +217,7 @@ public sealed partial class MainWindow
             column.DisplayIndex = position++;
             column.Width = config.Width > 0 ? new DataGridLength(config.Width) : new DataGridLength(1, DataGridLengthUnitType.Star);
         }
+        ApplyRepeatIntervalVisibility();
     }
 
     private async void EditJournalColumns(object? sender, RoutedEventArgs e)
@@ -491,6 +498,9 @@ public sealed partial class MainWindow
         var limits = session.JournalLimits;
         var requests = Number(limits.Requests, int.MaxValue);
         var megabytes = Number(limits.Megabytes, int.MaxValue);
+        var repeatDepth = Number(journalConfig.RepeatDepthMinutes, int.MaxValue);
+        repeatDepth.Name = "RepeatDepthMinutes";
+        repeatDepth.ParsingNumberStyle = NumberStyles.Integer;
         var resource = Note(directory);
         string? pendingFolder = null;
         bool persistLimits = false;
@@ -513,11 +523,13 @@ public sealed partial class MainWindow
             Field("Порт прослушивания", port), Field("Доступ по локальной сети", network),
             Note("Для подключения телефона выберите IPv4 компьютера в той же сети."),
             Field("Лимит запросов", requests), Field("Размер журнала, МБ", megabytes),
+            Field("Глубина поиска повторов, мин", repeatDepth),
+            Note("Период поиска отсчитывается назад от начала каждого запроса."),
             Field("Тайминги новых запросов", timing), Note("Папка ресурсов"), resource, browse
         }};
         if (!await Dialog("Общие настройки", pane, "Сохранить", saveAsync: async () =>
         {
-            if (port.Value == null || requests.Value == null || megabytes.Value == null) return false;
+            if (port.Value == null || requests.Value == null || megabytes.Value == null || repeatDepth.Value == null) return false;
             try
             {
                 var changed = new JournalLimits((int)requests.Value, (int)megabytes.Value);
@@ -539,10 +551,17 @@ public sealed partial class MainWindow
                     persistLimits = false;
                 }
                 if (pendingFolder != null) AvaloniaResourceLocation.Select(profileDirectory, directory, pendingFolder);
+                if (journalConfig.RepeatDepthMinutes != (int)repeatDepth.Value)
+                {
+                    var changedDepth = journalConfig with { RepeatDepthMinutes = (int)repeatDepth.Value };
+                    WriteJournalConfiguration(changedDepth);
+                    journalConfig = changedDepth;
+                    DisplayRepeatCells();
+                }
                 return true;
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(resource, ex.Message, "Error"); return false; }
-        }, draft: () => (port.Value, network.SelectedIndex, timing.SelectedIndex, requests.Value, megabytes.Value, pendingFolder),
+        }, draft: () => (port.Value, network.SelectedIndex, timing.SelectedIndex, requests.Value, megabytes.Value, repeatDepth.Value, pendingFolder),
             watch: refresh => folderChanged = refresh)) return;
         session.Timings = (TimingMode)timing.SelectedIndex;
         var networkAddress = network.SelectedIndex > 0 ? (string?)network.SelectedItem : null;

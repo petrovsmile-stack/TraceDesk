@@ -17,7 +17,7 @@ public sealed class JournalEntryExpiredException() : IOException("Запись �
 public sealed class JournalInUseException(string directory, IOException cause)
     : IOException($"Журнал уже открыт в другом экземпляре TraceDesk: {directory}", cause);
 
-internal sealed class DiskJournal : IDisposable
+internal sealed partial class DiskJournal : IDisposable
 {
     private const int WalSizeLimit = 8 * 1024 * 1024;
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,

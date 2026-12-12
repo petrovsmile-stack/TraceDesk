@@ -38,12 +38,12 @@ internal sealed class JournalDatabase : IDisposable
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern nint sqlite3_column_blob(nint stmt, int index);
     [DllImport(Library, CallingConvention=CallingConvention.Cdecl)] private static extern int sqlite3_column_bytes(nint stmt, int index);
 
-    internal JournalDatabase(string path, bool readOnly = false)
+    internal JournalDatabase(string path, bool readOnly = false, int busyTimeout = 5000)
     {
         try
         {
             Check(readOnly ? sqlite3_open_v2(path, out handle, 1, 0) : sqlite3_open16(path, out handle));
-            Check(sqlite3_busy_timeout(handle, 5000));
+            Check(sqlite3_busy_timeout(handle, busyTimeout));
         }
         catch { Dispose(); throw; }
     }
