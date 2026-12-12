@@ -21,7 +21,9 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, Control> hostRows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> hostBadges = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, StackPanel> pathPanels = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, TextBlock> hostGroupLabels = [];
+    private readonly Dictionary<string, Control> hostGroupLabels = [];
+    private const int SourceIndent = 20;
+    private const int SourceRowInset = 30;
 
     private void TrackPath(Exchange row, int delta)
     {
@@ -42,13 +44,43 @@ public sealed partial class MainWindow
     {
         panel.Children.Clear();
         var paths = pathCounts.TryGetValue(host, out var counts) ? counts.Keys.AsEnumerable() : [];
-        AddPaths(panel, host, "", paths.Concat(selectedPaths.Where(item => item.Host == host)
-            .Select(item => item.Path)).Distinct(StringComparer.Ordinal).ToArray(), 1);
+        var selected = selectedPaths.Where(item => item.Host.Equals(host, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Path).ToHashSet(StringComparer.Ordinal);
+        var ancestors = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in selected)
+            for (int i = path.LastIndexOf('/'); i > 0; i = path.LastIndexOf('/', i - 1))
+                ancestors.Add(path[..i]);
+        AddPaths(panel, host, "", paths.Union(selected, StringComparer.Ordinal).ToArray(), 1, selected, ancestors);
     }
 
-    private static TextBlock SourceGroup(string label) => new() { Text = label, Classes = { "sourceGroup" } };
+    private static TextBlock SourceGroup(string label, bool pinned = false) => new()
+    {
+        Text = label, Classes = { "sourceGroup" }, Margin = new Thickness(pinned ? 0 : SourceIndent, 8, 0, 0)
+    };
 
-    private static CheckBox SourceChoice(string name, bool selected, Border? count = null, bool showFileIcon = false)
+    private static Control HostGroup(string label, bool pinned)
+    {
+        var caption = SourceGroup(label, pinned);
+        if (!pinned) return caption;
+        var pin = new IconGlyph { Kind = "Pin", StrokeThickness = 2, Margin = new Thickness(2, 8, 0, 0) };
+        pin.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("SideMuted"));
+        return new StackPanel
+        {
+            Orientation = global::Avalonia.Layout.Orientation.Horizontal, Spacing = 6,
+            Margin = new Thickness(10, 0, 0, 0), Children = { pin, caption }
+        };
+    }
+
+    // The mixed state describes descendant filters. Toggling the parent never changes those filters.
+    private sealed class SourceCheckBox(bool hasSelectedChildren) : CheckBox
+    {
+        protected override Type StyleKeyOverride => typeof(CheckBox);
+        protected override void Toggle() =>
+            SetCurrentValue(IsCheckedProperty, IsChecked != true ? true : hasSelectedChildren ? null : false);
+    }
+
+    private static CheckBox SourceChoice(string name, bool selected, Border? count = null, bool showFileIcon = false,
+        bool hasSelectedChildren = false)
     {
         var caption = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         Control content = caption;
@@ -68,7 +100,10 @@ public sealed partial class MainWindow
             Add(row, count, 0, 1);
             content = row;
         }
-        var choice = new CheckBox { Content = content, IsChecked = selected, Classes = { "sourceChoice" } };
+        var choice = new SourceCheckBox(hasSelectedChildren)
+        {
+            Content = content, IsChecked = selected ? true : hasSelectedChildren ? null : false, Classes = { "sourceChoice" }
+        };
         AutomationProperties.SetName(choice, name);
         ToolTip.SetTip(choice, name);
         return choice;
@@ -79,7 +114,7 @@ public sealed partial class MainWindow
         var chevron = new IconGlyph { Kind = "ChevronDown", Width = 14, Height = 14,
             RenderTransform = expanded ? null : new RotateTransform(-90) };
         var button = new Button { Content = chevron,
-            Classes = { "sourceAction" }, MinWidth = 19, Padding = new Thickness(2) };
+            Classes = { "sourceAction" }, Width = SourceIndent, MinWidth = SourceIndent, Padding = new Thickness(2) };
         button.Click += (_, _) => toggle();
         AutomationProperties.SetName(button, title);
         ToolTip.SetTip(button, title);
@@ -100,12 +135,13 @@ public sealed partial class MainWindow
         var desired = new List<Control>();
         string search = HostSearch.Text?.Trim() ?? "";
         var pinned = journalConfig.PinnedHosts.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var selectedHosts = hosts.Concat(selectedPaths.Select(path => path.Host)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var all = hostCounts.Keys.Concat(hosts).Concat(pinned).Distinct(StringComparer.OrdinalIgnoreCase)
+        var pathHosts = selectedPaths.Select(path => path.Host).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var all = hostCounts.Keys.Concat(hosts).Concat(pathHosts).Concat(pinned).Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(host => host.Contains(search, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(selectedHosts.Contains).ThenBy(host => host, StringComparer.OrdinalIgnoreCase).ToArray();
-        AddGroup("Закреплённые", all.Where(pinned.Contains));
-        AddGroup("В журнале", all.Where(host => !pinned.Contains(host)));
+            .OrderByDescending(host => hosts.Contains(host) || pathHosts.Contains(host))
+            .ThenBy(host => host, StringComparer.OrdinalIgnoreCase).ToArray();
+        AddGroup("Закреплённые", all.Where(pinned.Contains), isPinned: true);
+        AddGroup("В журнале", all.Where(host => !pinned.Contains(host)), isPinned: false);
 
         var wanted = desired.ToHashSet();
         for (int i = HostChoices.Children.Count - 1; i >= 0; i--)
@@ -124,11 +160,11 @@ public sealed partial class MainWindow
             pathPanels.Remove(host);
         }
 
-        void AddGroup(string label, IEnumerable<string> values)
+        void AddGroup(string label, IEnumerable<string> values, bool isPinned)
         {
             var group = values.ToArray();
             if (group.Length == 0) return;
-            if (!hostGroupLabels.TryGetValue(label, out var header)) hostGroupLabels[label] = header = SourceGroup(label);
+            if (!hostGroupLabels.TryGetValue(label, out var header)) hostGroupLabels[label] = header = HostGroup(label, isPinned);
             desired.Add(header);
             foreach (string host in group)
             {
@@ -138,8 +174,7 @@ public sealed partial class MainWindow
                     Classes = { "hostCount" }, Margin = new Thickness(6, 0, 0, 0), IsVisible = journalConfig.ShowHostCounts,
                     Child = new TextBlock { Classes = { "mono" }, FontSize = 10, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center }
                 };
-                var choice = SourceChoice(host, hosts.Contains(host), count);
-                choice.Classes.Add("hostChoice");
+                var choice = SourceChoice(host, hosts.Contains(host), count, hasSelectedChildren: pathHosts.Contains(host));
                 hostBadges[host] = count;
                 UpdateHostBadge(host);
                 choice.ContextMenu = CreateHttpsHostMenu(host);
@@ -155,7 +190,12 @@ public sealed partial class MainWindow
                         if (hadFocus && !choice.IsFocused) choice.Focus(focusMethod);
                     }, DispatcherPriority.Background);
                 };
-                if (!pinned.Contains(host)) { desired.Add(hostRows[host] = choice); continue; }
+                if (!isPinned)
+                {
+                    choice.Margin = new Thickness(SourceRowInset + SourceIndent, 0, 0, 0);
+                    desired.Add(hostRows[host] = choice);
+                    continue;
+                }
                 var key = (host, "");
                 bool expanded = openedPaths.Contains(key);
                 var root = SourceBranch(choice, expanded, () =>
@@ -163,10 +203,15 @@ public sealed partial class MainWindow
                     if (!openedPaths.Add(key)) openedPaths.Remove(key);
                     PopulateHosts();
                 }, expanded ? "Свернуть пути хоста" : "Показать пути хоста");
-                if (!expanded) { desired.Add(hostRows[host] = root); continue; }
-                var panel = pathPanels[host] = new StackPanel();
-                PopulatePaths(host, panel);
-                desired.Add(hostRows[host] = new StackPanel { Children = { root, panel } });
+                Control row = root;
+                if (expanded)
+                {
+                    var panel = pathPanels[host] = new StackPanel();
+                    PopulatePaths(host, panel);
+                    row = new StackPanel { Children = { root, panel } };
+                }
+                row.Margin = new Thickness(SourceRowInset, 0, 0, 0);
+                desired.Add(hostRows[host] = row);
             }
         }
     }
@@ -214,7 +259,8 @@ public sealed partial class MainWindow
         IconGlyph.SetMenuIcon(item, shown ? "Eye" : "EyeOff");
     }
 
-    private void AddPaths(StackPanel panel, string host, string parent, string[] paths, int depth)
+    private void AddPaths(StackPanel panel, string host, string parent, string[] paths, int depth,
+        HashSet<string> selected, HashSet<string> ancestors)
     {
         if (depth > 100) return;
         var branches = paths.Where(path => path.StartsWith(parent + "/", StringComparison.Ordinal) && path.Length > parent.Length + 1)
@@ -225,10 +271,11 @@ public sealed partial class MainWindow
             string path = parent + "/" + branch.Key;
             var key = (host, path);
             bool children = branch.Any(value => value.Length > path.Length + 1);
-            var choice = SourceChoice("/" + branch.Key, selectedPaths.Contains(key));
+            var choice = SourceChoice("/" + branch.Key, selected.Contains(path), hasSelectedChildren: ancestors.Contains(path));
             choice.IsCheckedChanged += (_, _) =>
             {
-                if (choice.IsChecked == true) selectedPaths.Add(key); else selectedPaths.Remove(key);
+                if (choice.IsChecked == true) selectedPaths.Add(key);
+                else selectedPaths.RemoveWhere(item => item.Path == path && item.Host.Equals(host, StringComparison.OrdinalIgnoreCase));
                 ApplyFilters();
                 Dispatcher.UIThread.Post(RefreshSources, DispatcherPriority.Background);
             };
@@ -239,9 +286,9 @@ public sealed partial class MainWindow
                 if (!openedPaths.Add(key)) openedPaths.Remove(key);
                 PopulateHosts();
             }, expanded ? "Свернуть вложенные пути" : "Показать вложенные пути") : choice;
-            row.Margin = new Thickness(Math.Min(86, depth * 12), 0, 0, 0);
+            row.Margin = new Thickness(Math.Min(86, depth * SourceIndent) + (children ? 0 : SourceIndent), 0, 0, 0);
             panel.Children.Add(row);
-            if (children && expanded) AddPaths(panel, host, path, branch.ToArray(), depth + 1);
+            if (children && expanded) AddPaths(panel, host, path, branch.ToArray(), depth + 1, selected, ancestors);
         }
     }
 

@@ -94,6 +94,7 @@ public sealed partial class MainWindow
                 if (conditions > 0) parts.Add($"Условия журнала: {conditions}");
                 if (hosts.Count > 0) parts.Add("Хосты: " + string.Join(", ", hosts));
                 if (selectedPaths.Count > 0) parts.Add("Пути: " + string.Join(", ", selectedPaths.Select(path => path.Host + path.Path)));
+                if (selectedDevices.Count > 0) parts.Add(DescribeDevices());
                 if (applications.Count > 0) parts.Add("Источники: " + string.Join(", ", applications.Select(source => source.DisplayName)));
                 restrictions = string.Join(" · ", parts);
             }

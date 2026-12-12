@@ -393,10 +393,8 @@ public sealed partial class MainWindow : Window
                 filterWork?.Cancel();
                 ClearJournalColors();
                 entries.Clear();
-                hostCounts.Clear();
-                pathCounts.Clear();
-                changedPathHosts.Clear();
-                appCounts.Clear();
+                deviceCounts.Clear();
+                ClearSourceCounts();
             }
 
             foreach (long id in changes.Removed)
@@ -428,10 +426,11 @@ public sealed partial class MainWindow : Window
             }
 
             ScheduleJournalColorWork();
-            if (sourcesChanged) RefreshSources(incremental: !changes.Reset);
+            bool devicesChanged = sourcesChanged && (changes.Reset || changes.Removed.Length > 0) && PruneDeviceSelection();
+            if (sourcesChanged) RefreshSources(incremental: !changes.Reset && !devicesChanged);
             RefreshChangedPaths();
             PreviewJournalChanged?.Invoke(changes.Reset, changes.Added, changes.Removed);
-            if (changes.Reset)
+            if (changes.Reset || devicesChanged)
             {
                 ApplyFilters(scrollToLatest: changes.Added.Length != 0);
                 return;
@@ -500,9 +499,18 @@ public sealed partial class MainWindow : Window
 
     private bool TrackSource(Exchange item, int delta)
     {
+        var id = item.DeviceId ?? "";
+        bool changed = ChangeCount<string>(deviceCounts, id, delta);
+        if (!MatchesDevice(id)) return changed;
+        changed |= TrackSelectedSource(item, delta);
+        UpdateHostBadge(item.Host);
+        return changed;
+    }
+
+    private bool TrackSelectedSource(Exchange item, int delta)
+    {
         TrackPath(item, delta);
         bool hostsChanged = ChangeCount(hostCounts, item.Host, delta);
-        UpdateHostBadge(item.Host);
         return hostsChanged | ChangeCount(appCounts, item.Source, delta);
     }
 
@@ -522,8 +530,11 @@ public sealed partial class MainWindow : Window
     {
         if (draft == null && viewedReproductionStep is { } step) return step.Contains;
 
-        return CreatePredicate(draft ?? CurrentFilter(), new(hosts, hosts.Comparer), selectedPaths.ToArray(),
+        var predicate = CreatePredicate(draft ?? CurrentFilter(), new(hosts, hosts.Comparer), selectedPaths.ToArray(),
             new(applications, applications.Comparer), UrlSearch.Text?.Trim() ?? "", throwOnExpired);
+        if (selectedDevices.Count == 0) return predicate;
+        var devices = selectedDevices.ToHashSet();
+        return item => devices.Contains(item.DeviceId ?? "") && predicate(item);
     }
 
     private async void ApplyFilters(bool scrollToLatest = false)
@@ -629,7 +640,8 @@ public sealed partial class MainWindow : Window
         CountLabel.Text = $"Показано {visibleEntries.Count:N0} из {entries.Count:N0}";
         UpdateReproductionStepRows();
         UpdateEmptyJournal();
-        AllHostsCount.Text = entries.Count.ToString("N0");
+        int sourceCount = selectedDevices.Count == 0 ? entries.Count : selectedDevices.Sum(id => deviceCounts.GetValueOrDefault(id));
+        AllHostsCount.Text = sourceCount.ToString("N0");
     }
 
     private async Task RefreshJournalSize()
@@ -667,7 +679,7 @@ public sealed partial class MainWindow : Window
         }
         bool noTraffic = entries.Count == 0;
         bool hasSearch = !string.IsNullOrWhiteSpace(UrlSearch.Text);
-        bool hasSources = hosts.Count != 0 || selectedPaths.Count != 0 || applications.Count != 0;
+        bool hasSources = hosts.Count != 0 || selectedPaths.Count != 0 || applications.Count != 0 || selectedDevices.Count != 0;
         EmptyJournalState.IsVisible = visibleEntries.Count == 0;
         EmptyJournalIcon.Kind = noTraffic ? "Wave" : "Filter";
         EmptyJournal.Text = noTraffic ? "Журнал пуст" : "Нет записей по текущему отбору";
@@ -689,6 +701,7 @@ public sealed partial class MainWindow : Window
         if (conditions.Length > 0) limits.Add($"Условия: {conditions}");
         if (hosts.Count > 0) limits.Add("Хосты: " + string.Join(", ", hosts));
         if (selectedPaths.Count > 0) limits.Add("Пути: " + string.Join(", ", selectedPaths.Select(path => path.Host + path.Path)));
+        if (selectedDevices.Count > 0) limits.Add(DescribeDevices());
         if (applications.Count > 0) limits.Add("Приложения: " + string.Join(", ", applications.Select(source => source.DisplayName)));
         return string.Join("\n", limits);
     }
@@ -713,6 +726,7 @@ public sealed partial class MainWindow : Window
         if (!ready) return;
         AllHostsButton.Classes.Set("active", hosts.Count == 0 && selectedPaths.Count == 0);
         PopulateHosts(incremental);
+        PopulateDevices();
         PopulateApplications();
         Applications.IsVisible = appCounts.Count != 0 || applications.Count != 0;
     }
@@ -721,6 +735,9 @@ public sealed partial class MainWindow : Window
     {
         var panel = ApplicationChoices;
         var selection = applications;
+        SelectedApplicationsCount.Text = selection.Count.ToString();
+        SelectedApplicationsBadge.IsVisible = selection.Count > 0;
+        ToolTip.SetTip(SelectedApplicationsBadge, $"Выбрано приложений — {selection.Count}");
         panel.Children.Clear();
         var all = appCounts.Keys.Union(selection, JournalSource.Comparer)
             .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -735,6 +752,9 @@ public sealed partial class MainWindow : Window
             foreach (var source in group)
             {
                 var choice = SourceChoice(source.DisplayName, selection.Contains(source), showFileIcon: source.IsFile);
+                choice.Margin = new Thickness(SourceRowInset, 0, 0, 0);
+                ToolTip.SetTip(choice, source.IsFile ? $"Фильтровать запросы из файла «{source.DisplayName}»"
+                    : $"Фильтровать запросы приложения «{source.DisplayName}»");
                 choice.IsCheckedChanged += (_, _) =>
                 {
                     if (choice.IsChecked == true) selection.Add(source);
@@ -747,7 +767,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void HostSearchChanged(object? sender, TextChangedEventArgs e) => RefreshSources();
+    private void HostSearchChanged(object? sender, TextChangedEventArgs e)
+    {
+        ClearHostSearchButton.IsVisible = !string.IsNullOrEmpty(HostSearch.Text);
+        if (ready) PopulateHosts();
+    }
+
+    private void ClearHostSearch(object? sender, RoutedEventArgs e)
+    {
+        HostSearch.Clear();
+        HostSearch.Focus();
+    }
+
     private void UrlSearchChanged(object? sender, TextChangedEventArgs e)
     {
         UpdateSearchCommands();
@@ -776,7 +807,11 @@ public sealed partial class MainWindow : Window
     {
         hosts.Clear();
         selectedPaths.Clear();
-        if (includeApplications) applications.Clear();
+        if (includeApplications)
+        {
+            applications.Clear();
+            SetDevices([]);
+        }
         RefreshSources();
     }
 

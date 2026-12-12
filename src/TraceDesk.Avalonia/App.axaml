@@ -17,6 +17,7 @@
     <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="Transparent" />
     <x:Boolean x:Key="StudioThemeActive">False</x:Boolean>
     <x:Double x:Key="UiFontSize">13</x:Double>
+    <x:Double x:Key="SourceHeadingSize">14</x:Double>
     <x:Double x:Key="GridFontSize">12</x:Double>
     <x:Double x:Key="SecondaryFontSize">12</x:Double>
     <x:Double x:Key="CodeFontSize">13</x:Double>

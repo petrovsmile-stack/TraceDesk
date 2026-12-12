@@ -244,33 +244,69 @@
       </Grid>
     </Border>
     <Grid Grid.Row="3" x:Name="JournalWorkspace" ColumnDefinitions="262,4,*">
-      <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Side}">
-        <Grid Margin="10,8,7,0" MinHeight="22">
-          <TextBlock x:Name="HostHeading" Text="Хосты" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
-                     Foreground="{DynamicResource SideInk}" />
+      <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource Side}">
+        <Grid Margin="10,0" MinHeight="34">
+          <TextBlock x:Name="HostHeading" Text="Хосты" Classes="sourceHeading" />
         </Grid>
-        <Grid Grid.Row="1" x:Name="HostSearchRegion" Classes="journalSearchBox" Margin="8,3,7,3">
-          <TextBox x:Name="HostSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Найти хост" Padding="27,0,5,0"
-                   AutomationProperties.Name="Поиск хостов" TextChanged="HostSearchChanged" />
-          <local:IconGlyph Kind="Search" Width="13" Height="13" Margin="8,0,0,0" HorizontalAlignment="Left"
-                           Foreground="{DynamicResource Muted}" />
+        <Grid Grid.Row="1" x:Name="HostSearchRegion" Classes="journalSearchBox" Margin="10,3" Height="30">
+          <TextBox x:Name="HostSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Найти хост"
+                   Padding="2,0" CornerRadius="6" AutomationProperties.Name="Поиск хостов" TextChanged="HostSearchChanged">
+            <TextBox.InnerLeftContent>
+              <local:IconGlyph Kind="Search" Width="14" Height="14" Margin="7,0,5,0" Foreground="{DynamicResource Muted}" />
+            </TextBox.InnerLeftContent>
+            <TextBox.InnerRightContent>
+              <Button x:Name="ClearHostSearchButton" Classes="tool command inline" Click="ClearHostSearch" IsVisible="False"
+                      Margin="0,0,3,0" Width="22" Height="22" Padding="0"
+                      ToolTip.Tip="Очистить поиск хоста" AutomationProperties.Name="Очистить поиск хоста">
+                <local:IconGlyph Kind="Close" Width="13" Height="13" />
+              </Button>
+            </TextBox.InnerRightContent>
+          </TextBox>
         </Grid>
         <ScrollViewer Grid.Row="2" x:Name="SourcesScroll" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Margin="7,0,7,5" Spacing="6">
-            <Button x:Name="AllHostsButton" HorizontalAlignment="Stretch" Classes="sourceAction" Click="ClearHosts" AutomationProperties.Name="Все хосты">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+          <StackPanel Margin="10,0,10,5">
+            <Button x:Name="AllHostsButton" HorizontalAlignment="Stretch" Classes="sourceAction" Click="ClearHosts" AutomationProperties.Name="Все хосты"
+                    Padding="1,2" ToolTip.Tip="Снять фильтры по хостам и путям">
+              <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
                 <local:IconGlyph Kind="Hosts" Foreground="{DynamicResource SideInk}" />
-                <TextBlock Grid.Column="1" Text="Все хосты" Foreground="{DynamicResource SideInk}" />
+                <TextBlock Grid.Column="1" Text="Все хосты" VerticalAlignment="Center" Foreground="{DynamicResource SideInk}" />
                 <TextBlock Grid.Column="2" x:Name="AllHostsCount" Classes="mono muted" VerticalAlignment="Center" />
               </Grid>
             </Button>
             <StackPanel x:Name="HostChoices" />
-            <Expander Header="Приложения" x:Name="Applications" Classes="sources" IsExpanded="True" HorizontalContentAlignment="Stretch"
+            <Expander x:Name="Applications" AutomationProperties.Name="Приложения" Classes="sources" IsExpanded="True" HorizontalContentAlignment="Stretch"
                       Foreground="{DynamicResource SideInk}">
+              <Expander.Header>
+                <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
+                  <local:IconGlyph Kind="Applications" Foreground="{DynamicResource SideInk}" />
+                  <TextBlock Grid.Column="1" Text="Приложения" Classes="sourceHeading" TextTrimming="CharacterEllipsis" />
+                  <Border Grid.Column="2" x:Name="SelectedApplicationsBadge" Background="{DynamicResource SideActive}"
+                          VerticalAlignment="Center" CornerRadius="4" Padding="6,1" IsVisible="False">
+                    <TextBlock x:Name="SelectedApplicationsCount" FontSize="{DynamicResource SecondaryFontSize}"
+                               FontWeight="SemiBold" />
+                  </Border>
+                </Grid>
+              </Expander.Header>
               <StackPanel x:Name="ApplicationChoices" />
             </Expander>
           </StackPanel>
         </ScrollViewer>
+        <Expander Grid.Row="3" x:Name="Devices" Classes="sources" IsVisible="False" IsExpanded="True"
+                  Margin="10,0,10,5" AutomationProperties.Name="Устройства" HorizontalContentAlignment="Stretch">
+          <Expander.Header>
+            <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
+              <local:IconGlyph Kind="Devices" Foreground="{DynamicResource SideInk}" />
+              <TextBlock Grid.Column="1" Text="Устройства" Classes="sourceHeading" TextTrimming="CharacterEllipsis" />
+              <Border Grid.Column="2" x:Name="SelectedDevicesBadge" Background="{DynamicResource SideActive}"
+                      VerticalAlignment="Center" CornerRadius="4" Padding="6,1" IsVisible="False">
+                <TextBlock x:Name="SelectedDevicesCount" FontSize="{DynamicResource SecondaryFontSize}" FontWeight="SemiBold" />
+              </Border>
+            </Grid>
+          </Expander.Header>
+          <ScrollViewer MaxHeight="128" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="DeviceChoices" />
+          </ScrollViewer>
+        </Expander>
       </Grid>
       <GridSplitter Grid.Column="1" x:Name="SidebarSplitter" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                     Background="{DynamicResource Line}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />

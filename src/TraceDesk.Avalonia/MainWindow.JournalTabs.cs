@@ -14,7 +14,7 @@ namespace TraceDesk.Avalonia;
 public sealed partial class MainWindow
 {
     private sealed record JournalState(string Search, string HostSearch, JournalFilterSet Filter, string? SetName,
-        string[] Hosts, (string Host, string Path)[] Paths, JournalSource[] Apps, ReproductionStep? Step,
+        string[] Hosts, (string Host, string Path)[] Paths, JournalSource[] Apps, string[] Devices, ReproductionStep? Step,
         bool AutoScroll, long[] Selection, long? Anchor, DataGridSortDescription[] Sort);
 
     private sealed class JournalPane(int number, JournalState state) : Border
@@ -102,7 +102,7 @@ public sealed partial class MainWindow
                 top.Y < viewport.Bounds.Height && top.Y + row.Bounds.Height > 0)
             .OrderBy(row => row.Index).Select(row => (row.DataContext as Exchange)?.Id).FirstOrDefault();
         return new(UrlSearch.Text ?? "", HostSearch.Text ?? "", CurrentFilter(), journalConfig.AppliedFilterSetName,
-            hosts.ToArray(), selectedPaths.ToArray(), applications.ToArray(), viewedReproductionStep,
+            hosts.ToArray(), selectedPaths.ToArray(), applications.ToArray(), selectedDevices.ToArray(), viewedReproductionStep,
             AutoScroll.IsChecked == true, Journal.SelectedItems.OfType<Exchange>().Select(row => row.Id).ToArray(),
             anchor, Journal.CollectionView?.SortDescriptions.ToArray() ?? []);
     }
@@ -129,6 +129,7 @@ public sealed partial class MainWindow
             hosts.Clear(); hosts.UnionWith(state.Hosts);
             selectedPaths.Clear(); selectedPaths.UnionWith(state.Paths);
             applications.Clear(); applications.UnionWith(state.Apps);
+            SetDevices(state.Devices);
             viewedReproductionStep = state.Step;
             reproductionStepViewReady = false;
             AutoScroll.IsChecked = state.AutoScroll;

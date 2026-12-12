@@ -22,6 +22,7 @@ public sealed class Packet
     public string? TransferError { get; internal set; }
     internal long? DeliveredBytes { get; set; }
     internal string? ClientApplication { get; set; }
+    internal string? DeviceId { get; set; }
     public int Status { get; set; }
     private List<Header>? headers;
     private byte[]? body;
@@ -78,6 +79,7 @@ public sealed class Exchange
     public string EndpointColor {get;set;} = "";
     public string Alias { get; set; } = "";
     public string? ClientApplication { get; init; }
+    internal string? DeviceId { get; init; }
     public string? ImportedFileName { get; init; }
     public string? SourceName => ImportedFileName ?? ClientApplication;
     internal JournalSource Source => new(SourceName ?? "", ImportedFileName != null);

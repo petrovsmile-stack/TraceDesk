@@ -12,12 +12,20 @@ using System.Runtime.CompilerServices;
 
 namespace TraceDesk.Core;
 
+internal readonly record struct ClientOrigin(string? Application, string DeviceId)
+{
+    internal const string Local = "local";
+
+    internal static string DeviceFor(IPAddress client, IPAddress proxy) =>
+        IPAddress.IsLoopback(client) || client.Equals(proxy) ? Local : client.ToString();
+}
+
 public sealed partial class ProxyTransport : IAsyncDisposable
 {
     private readonly Certificates certificates;
     private readonly Func<string, bool> inspectHost;
     private readonly Func<Packet, CancellationToken, Task<Packet>> handle;
-    private readonly Func<string, int, string?, Action<long>> beginTunnel;
+    private readonly Func<string, int, ClientOrigin, Action<long>> beginTunnel;
     private readonly HttpClient upstream;
     private readonly TimeSpan responseTimeout;
     private readonly ConcurrentDictionary<long, Task> clients = new();
@@ -25,7 +33,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     // A buffered HTTP exchange retains at most three 1 MiB journal bodies; frames retain 32 KiB.
     private readonly JournalProducerBudget httpProducers = new(16);
     private readonly JournalProducerBudget socketProducers = new(32);
-    internal event Action<Uri, string?, DateTimeOffset, long, ClientTlsStage, string>? ClientTlsFailed;
+    internal event Action<Uri, ClientOrigin, DateTimeOffset, long, ClientTlsStage, string>? ClientTlsFailed;
     internal Func<string, bool>? RecordsHost { get; set; }
     private readonly Dictionary<TcpClient, (string Host, bool Inspected)> tunnels = new();
     private readonly object tunnelGate = new();
@@ -43,7 +51,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         : this(certificates, inspectHost, handle, (host, port, _) => elapsed => tunnelFinished(host, port, elapsed)) { }
 
     internal ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
-        Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, string?, Action<long>> beginTunnel)
+        Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, ClientOrigin, Action<long>> beginTunnel)
         : this(certificates, inspectHost, handle, beginTunnel, new SocketsHttpHandler
         {
             ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
@@ -54,7 +62,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         }) { }
 
     internal ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
-        Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, string?, Action<long>> beginTunnel,
+        Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, ClientOrigin, Action<long>> beginTunnel,
         HttpMessageHandler upstreamHandler, TimeSpan? responseTimeout = null)
     {
         this.certificates = certificates;
@@ -159,10 +167,16 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 using var network = client.GetStream();
                 var wire = new TransportWire(network);
                 // Requests on this socket are processed sequentially, including requests inside CONNECT.
-                Task<string?>? owner = null;
-                Func<CancellationToken, Task<string?>> resolveApplication = ct =>
-                    owner ??= ClientApplication.Resolve(client.Client, ct);
-                while (await ServeMessage(client, wire, null, resolveApplication, stop).ConfigureAwait(false)) { }
+                Task<ClientOrigin>? owner = null;
+                async Task<ClientOrigin> ResolveOrigin(CancellationToken ct)
+                {
+                    var socket = client.Client;
+                    var device = ClientOrigin.DeviceFor(((IPEndPoint)socket.RemoteEndPoint!).Address,
+                        ((IPEndPoint)socket.LocalEndPoint!).Address);
+                    return new(await ClientApplication.Resolve(socket, ct).ConfigureAwait(false), device);
+                }
+                Task<ClientOrigin> Origin(CancellationToken ct) => owner ??= ResolveOrigin(ct);
+                while (await ServeMessage(client, wire, null, Origin, stop).ConfigureAwait(false)) { }
             }
             catch (Exception) { /* Client sockets can close at any point, including during TLS negotiation. */ }
             finally { lock (tunnelGate) tunnels.Remove(client); }
@@ -191,7 +205,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     }
 
     private async Task<bool> ServeMessage(TcpClient client, TransportWire wire, Uri? tlsPeer,
-        Func<CancellationToken, Task<string?>> resolveApplication, CancellationToken token, Action<Exception>? firstRequestFailed = null)
+        Func<CancellationToken, Task<ClientOrigin>> resolveOrigin, CancellationToken token, Action<Exception>? firstRequestFailed = null)
     {
         bool committed = false;
         JournalProducerBudget.Lease? producer = null;
@@ -220,7 +234,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 throw new InvalidDataException("Требуется запрос HTTP/1.1.");
             var originalHead = new StringBuilder(requestLine).Append("\r\n");
             var headers = await wire.Headers(readDeadline.Token, originalHead);
-            var application = await resolveApplication(readDeadline.Token).ConfigureAwait(false);
+            var origin = await resolveOrigin(readDeadline.Token).ConfigureAwait(false);
             if (words[0] == "CONNECT")
             {
                 if (tlsPeer is not null) throw new InvalidDataException("Вложенный CONNECT недопустим.");
@@ -236,7 +250,6 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                     using var secured = new SslStream(wire, leaveInnerStreamOpen: true);
                     var started = DateTimeOffset.Now;
                     long tlsStart = Stopwatch.GetTimestamp();
-                    string? source = application ?? (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString();
                     void RecordFailure(ClientTlsStage stage, Exception ex)
                     {
                         string detail = ex switch
@@ -246,7 +259,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                             _ => ex.Message
                         };
                         if (ex.InnerException is { } cause && cause.Message != detail) detail += " " + cause.Message;
-                        ClientTlsFailed?.Invoke(peer, source, started,
+                        ClientTlsFailed?.Invoke(peer, origin, started,
                             (long)Stopwatch.GetElapsedTime(tlsStart).TotalMilliseconds, stage, detail);
                     }
                     try
@@ -266,7 +279,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                     }
                     var tlsWire = new TransportWire(secured);
                     Action<Exception>? firstRequest = ex => RecordFailure(ClientTlsStage.FirstRequest, ex);
-                    while (await ServeMessage(client, tlsWire, peer, resolveApplication, token, firstRequest).ConfigureAwait(false))
+                    while (await ServeMessage(client, tlsWire, peer, resolveOrigin, token, firstRequest).ConfigureAwait(false))
                         firstRequest = null;
                     return false;
                 }
@@ -274,7 +287,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 await Established(wire, token);
                 committed = true;
                 var elapsed = Stopwatch.StartNew();
-                var finish = beginTunnel(peer.IdnHost, peer.Port, application);
+                var finish = beginTunnel(peer.IdnHost, peer.Port, origin);
                 try { await Tunnel(wire, remote, token); }
                 finally { finish(elapsed.ElapsedMilliseconds); }
                 return false;
@@ -284,7 +297,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             RejectListener(url);
             if(tlsPeer != null && words[0]=="GET" && TransportWire.Values(headers,"Upgrade").Any(v=>v.Equals("websocket",StringComparison.OrdinalIgnoreCase)))
             {
-                await WebSocketUpgrade(wire,url,headers,application,()=>committed=true,token);
+                await WebSocketUpgrade(wire,url,headers,origin,()=>committed=true,token);
                 return false;
             }
             bool capture = RecordsHost?.Invoke(url.Host) == true;
@@ -298,7 +311,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                 await wire.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), token);
             readDeadline.CancelAfter(TimeSpan.FromMinutes(5));
             var body = await wire.ReadBody(headers, readDeadline.Token);
-            var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = application };
+            var request = new Packet { Method = words[0], Url = url.AbsoluteUri, Headers = TransportWire.EndToEnd(headers), Body = body, ClientApplication = origin.Application, DeviceId = origin.DeviceId };
             if (capture) request.AdmitCapture = Admit;
             bool keepAlive = words[2] == "HTTP/1.1" && !headers.Any(header =>
                 (header.Name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||

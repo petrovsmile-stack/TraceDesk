@@ -7,7 +7,7 @@ public sealed partial class ProxyTransport
 {
     private const string LivePreviewHeader = "TraceDesk-WebSocket-Preview";
     internal event Func<Packet, Packet, long, Func<SocketMessage, ValueTask>>? SocketOpened;
-    private async Task WebSocketUpgrade(TransportWire client, Uri uri,List<Header> headers,string? application,Action committed,CancellationToken token)
+    private async Task WebSocketUpgrade(TransportWire client, Uri uri,List<Header> headers,ClientOrigin origin,Action committed,CancellationToken token)
     {
         var connection=TransportWire.Values(headers,"Connection").SelectMany(v=>v.Split(',',StringSplitOptions.TrimEntries));
         if(!connection.Contains("Upgrade",StringComparer.OrdinalIgnoreCase) || TransportWire.Values(headers,"Transfer-Encoding").Length!=0 ||
@@ -34,7 +34,7 @@ public sealed partial class ProxyTransport
         using var remote=await res.Content.ReadAsStreamAsync(token);
         if(!upgrade){await remote.CopyToAsync(client,token);return;}
         string url=new UriBuilder(uri){Scheme="wss",Port=uri.Port}.Uri.AbsoluteUri;
-        var record = SocketOpened?.Invoke(new Packet { Method = "GET", Url = url, Headers = headers, ClientApplication = application },
+        var record = SocketOpened?.Invoke(new Packet { Method = "GET", Url = url, Headers = headers, ClientApplication = origin.Application, DeviceId = origin.DeviceId },
             new Packet { Status = 101, Url = url, Headers = fields }, elapsed.ElapsedMilliseconds);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);
         var outgoing = RelayWebSocketFrames(client, remote, "К серверу", record, stop.Token, socketProducers);

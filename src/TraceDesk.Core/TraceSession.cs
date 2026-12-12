@@ -77,10 +77,10 @@ public sealed class TraceSession : IAsyncDisposable
             SystemProxy = new(systemDirectory ?? dataDir, systemSettings);
             transport = new(Certificates, host => { lock (gate) return hosts.Contains(host) && Certificates.IsReady && IncludeInJournal?.Invoke(host)!=false; },
                 async (request, ct) => (await Process(request, null, ct).ConfigureAwait(false)).Wire,
-                (host, port, application) =>
+                (host, port, origin) =>
                 {
                     var stamp = BeginExchange();
-                    return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = application },
+                    return elapsed => Store(new Packet { Method = "CONNECT", Url = new UriBuilder("https",host,port).Uri.AbsoluteUri, ClientApplication = origin.Application, DeviceId = origin.DeviceId },
                         new Packet { Status = 200 }, null, stamp, elapsed, "TLS-туннель", true);
                 });
             transport.ClientTlsFailed += RecordClientTlsFailure;
@@ -120,12 +120,12 @@ public sealed class TraceSession : IAsyncDisposable
         };
     }
 
-    private void RecordClientTlsFailure(Uri peer, string? application, DateTimeOffset started, long duration, ClientTlsStage stage, string error)
+    private void RecordClientTlsFailure(Uri peer, ClientOrigin origin, DateTimeOffset started, long duration, ClientTlsStage stage, string error)
     {
         if (IncludeInJournal?.Invoke(peer.Host) == false) return;
         StoreNow(new Exchange
         {
-            Id = BeginExchange().Id, Started = started, DurationMs = duration, ClientApplication = application,
+            Id = BeginExchange().Id, Started = started, DurationMs = duration, ClientApplication = origin.Application, DeviceId = origin.DeviceId,
             Request = new Packet { Url = peer.AbsoluteUri, Method = "", HttpVersion = "" },
             Response = new Packet { Method = "", HttpVersion = "" }, TlsStage = stage, TlsError = error,
             Note = stage == ClientTlsStage.Handshake ? "Ошибка TLS · Клиент → TraceDesk" : "TLS закрыт до HTTP · Клиент → TraceDesk"
@@ -218,6 +218,7 @@ public sealed class TraceSession : IAsyncDisposable
         for (int hop = 0; ; hop++)
         {
             next.ClientApplication = "TraceDesk";
+            next.DeviceId = ClientOrigin.Local;
             var (response, row) = await Process(next, parentId, stop.Token).ConfigureAwait(false);
             if (!followRedirects) return row;
             var location = response.Headers.FirstOrDefault(h => h.Name.Equals("Location", StringComparison.OrdinalIgnoreCase))?.Value;
@@ -337,7 +338,7 @@ public sealed class TraceSession : IAsyncDisposable
             Timings = timings,
             ImportedFileName = importedFileName,
             StoredResourceType = resourceType,
-            ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
+            DeviceId = request.DeviceId, ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
             Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
     }
     private Exchange Store(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel=false, SocketHistory? socket=null)

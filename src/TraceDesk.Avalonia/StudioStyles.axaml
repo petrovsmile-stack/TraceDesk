@@ -94,8 +94,8 @@
     <Style Selector="^ TabControl.packetTabs TabItem">
       <Setter Property="Padding" Value="8,3" />
     </Style>
-    <Style Selector="^ Button.sourceAction, ^ CheckBox.sourceChoice">
-      <Setter Property="MinHeight" Value="30" />
+    <Style Selector="^ TextBlock#SelectedApplicationsCount">
+      <Setter Property="Foreground" Value="{DynamicResource Accent}" />
     </Style>
   </Style>
 </Styles>

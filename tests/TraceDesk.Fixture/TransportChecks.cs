@@ -76,6 +76,7 @@ internal static class TransportChecks
         try
         {
             JournalFeatureChecks.Run();
+            await CheckDeviceOrigins();
             await CheckSocketCapture();
             WindowsRecovery(directory);
             await CheckClientTlsFailure();
@@ -114,6 +115,39 @@ internal static class TransportChecks
         var invalid = """{"Token":"secret","""u8.ToArray();
         Check(SocketJsonPreview.ForText(invalid, (ulong)invalid.Length, out _).Length == 0,
             "malformed JSON has no raw fallback");
+    }
+
+    private static async Task CheckDeviceOrigins()
+    {
+        var dir = Directory.CreateTempSubdirectory("tracedesk-devices-");
+        try
+        {
+            var proxy = IPAddress.Parse("192.168.1.10");
+            Check(ClientOrigin.DeviceFor(proxy, proxy) == ClientOrigin.Local &&
+                ClientOrigin.DeviceFor(IPAddress.IPv6Loopback, IPAddress.IPv6Loopback) == ClientOrigin.Local,
+                "connections from this computer");
+            string[] phones = ["192.168.1.15", "192.168.1.16"];
+            await using (var session = new TraceSession(dir.FullName))
+            {
+                foreach (string phone in phones)
+                {
+                    var request = new Packet { Url = TraceSession.SampleUrl,
+                        DeviceId = ClientOrigin.DeviceFor(IPAddress.Parse(phone), proxy) };
+                    session.RecordSocket(request, new Packet { Status = 101 }, 1);
+                }
+                session.Import([new(new Packet { Url = TraceSession.SampleUrl }, new Packet { Status = 200 },
+                    DateTimeOffset.UtcNow, 1)], "unknown.har");
+                session.Start(0);
+                var replay = await session.SendAsync(new Packet { Url = TraceSession.SampleUrl, DeviceId = phones[0] });
+                Check(replay.DeviceId == ClientOrigin.Local, "replay comes from this computer");
+                await session.StopAsync();
+            }
+            await using var reopened = new TraceSession(dir.FullName);
+            Check(reopened.Snapshot().Select(row => row.DeviceId).SequenceEqual([.. phones, null, ClientOrigin.Local]),
+                "two device IDs, HAR and replay survive reopening the journal");
+            Console.WriteLine("PASS  Device origins and journal persistence");
+        }
+        finally { dir.Delete(true); }
     }
 
     internal static async Task CheckClientTlsFailure()
@@ -161,7 +195,7 @@ internal static class TransportChecks
             }
             await using var reopened = new TraceSession(dir.FullName);
             var row = reopened.Snapshot().Single();
-            Check(row.IsTlsFailure && !row.IsTunnel && row.Host == host && new Uri(row.Request.Url).Port == 8443 &&
+            Check(row.DeviceId == ClientOrigin.Local && row.IsTlsFailure && !row.IsTunnel && row.Host == host && new Uri(row.Request.Url).Port == 8443 &&
                 !string.IsNullOrEmpty(row.TlsError) && row.Request.Method.Length == 0 && row.Response.Status == 0,
                 "client handshake failure persists without HTTP metadata; stopping capture adds no failure");
             using var har = new MemoryStream();
@@ -338,6 +372,7 @@ internal static class TransportChecks
             proxy = new ProxyTransport(clientCA, _ => inspect, async (packet, ct) =>
             {
                 CheckSource(packet.ClientApplication);
+                Check(packet.DeviceId == ClientOrigin.Local, "local HTTP origin");
                 if (packet.Url == "http://fixture.test/chunk")
                 {
                     var reply = new Packet { Status = 200 };
@@ -354,9 +389,10 @@ internal static class TransportChecks
                     timings.Phases.Any(phase => phase.Stage == TimingStage.Delay && phase.Microseconds >= 65000),
                     "TLS, TCP and response delay timings of the local HTTPS origin");
                 return result;
-            }, (host, port, application) => _ =>
+            }, (host, port, origin) => _ =>
             {
-                CheckSource(application);
+                CheckSource(origin.Application);
+                Check(origin.DeviceId == ClientOrigin.Local, "local CONNECT origin");
                 tunneled.TrySetResult((host, port));
             }, upstream);
             proxy.Start(0);
@@ -371,6 +407,7 @@ internal static class TransportChecks
             {
                 Interlocked.Increment(ref opened);
                 CheckSource(request.ClientApplication);
+                Check(request.DeviceId == ClientOrigin.Local, "local WebSocket origin");
                 Check(request.Url.StartsWith("wss://") && request.Method == "GET" && response.Status == 101, "WSS connection metadata");
                 var record = liveJournal.RecordSocket(request, response, elapsed);
                 return async message =>

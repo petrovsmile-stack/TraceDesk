@@ -27,7 +27,8 @@ internal sealed class DiskJournal : IDisposable
         JournalResourceType? ResourceType = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CapturedSocket = false,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TlsError = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ClientTlsStage TlsStage = default);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ClientTlsStage TlsStage = default,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DeviceId = null);
     private sealed record Payload(JournalPacketData Request, JournalPacketData Response, string? Head,
         long RawLength, string? RawType, byte[]? SeparateRawBody, bool RawKeepAlive = false)
     {
@@ -229,7 +230,7 @@ internal sealed class DiskJournal : IDisposable
         return new Exchange
         {
             Id=m.Id, ParentId=m.Parent, Started=m.Started, DurationMs=m.Duration, Timings=m.Timings, RequestBytes=m.RequestBytes, StoredBodyPreview=m.BodyPreview,
-            ResponseBytes=m.ResponseBytes, ClientApplication=m.App, ImportedFileName=m.ImportedFileName, Note=m.Note, TlsError=m.TlsError, TlsStage=m.TlsStage, IsTunnel=m.Tunnel,
+            ResponseBytes=m.ResponseBytes, ClientApplication=m.App, DeviceId=m.DeviceId, ImportedFileName=m.ImportedFileName, Note=m.Note, TlsError=m.TlsError, TlsStage=m.TlsStage, IsTunnel=m.Tunnel,
             Request=new Packet { Method=m.Method, Url=m.Url, HttpVersion=m.RequestVersion, CapturedBodyLength=m.RequestLength, LoadHeaders=()=>Headers(false), LoadBody=()=>Body(false) },
             Response=new Packet { ResponseHeadersSent=m.ResponseHeadersSent, TransferError=m.TransferError, StreamedWithoutLength=m.StreamedWithoutLength, Status=m.Status, StatusText=m.StatusText, Url=m.Url, HttpVersion=m.ResponseVersion, CapturedBodyLength=m.ResponseLength, LoadHeaders=()=>Headers(true), LoadBody=()=>Body(true) },
             ClientKeepAlive=m.ClientKeepAlive, StoredImageResponse=m.Image, StoredResourceType=m.ResourceType, LoadIncoming=Incoming, LoadDetails=Load,
@@ -270,7 +271,7 @@ internal sealed class DiskJournal : IDisposable
             StreamedWithoutLength: row.Response.StreamedWithoutLength, ClientKeepAlive: raw?.KeepAlive,
             ResponseHeadersSent: row.Response.ResponseHeadersSent, TransferError: row.Response.TransferError, Timings: row.Timings,
             ImportedFileName: row.ImportedFileName, ResourceType: row.ResourceType,
-            CapturedSocket: socketState != SocketConnectionState.Unknown, TlsError: row.TlsError, TlsStage: row.TlsStage);
+            CapturedSocket: socketState != SocketConnectionState.Unknown, TlsError: row.TlsError, TlsStage: row.TlsStage, DeviceId: row.DeviceId);
         var payload = new Payload(new(row.Request.Headers,row.Request.Body), new(row.Response.Headers,row.Response.Body),
             raw?.Head, raw?.Length ?? 0, raw?.ContentType,
             raw != null && !ReferenceEquals(raw.Body, row.Request.Body) ? raw.Body : null, raw?.KeepAlive ?? false);

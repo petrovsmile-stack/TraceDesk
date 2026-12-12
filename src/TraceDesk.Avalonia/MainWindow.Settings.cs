@@ -29,6 +29,7 @@ public sealed partial class MainWindow
         public string? AppliedFilterSetName { get; init; }
         public Dictionary<string, JournalFilterSet> FilterSets { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public string[] UrlHistory { get; init; } = [];
+        public Dictionary<string, string> DeviceNames { get; init; } = [];
         public string[] PinnedHosts { get; init; } = [];
         public bool ShowHostCounts { get; init; } = true;
         public Dictionary<string, bool> RequestInspectorTabs { get; init; } = new(StringComparer.Ordinal);

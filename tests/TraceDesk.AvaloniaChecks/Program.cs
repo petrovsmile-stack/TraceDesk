@@ -60,6 +60,24 @@ if (OperatingSystem.IsWindows() && (args.Length == 0 || args is ["--verify-capti
     }
 }
 
+if (args.Length == 0 || args is ["--verify-devices"])
+{
+    var profile = Directory.CreateTempSubdirectory("tracedesk-devices-ui-");
+    var window = new MainWindow(profile.FullName, SystemProxyConnection.Create(profile.FullName));
+    try
+    {
+        window.Show();
+        CheckDevices(window, profile.FullName);
+    }
+    finally
+    {
+        window.Close();
+        Wait(() => !window.IsVisible);
+        profile.Delete(true);
+    }
+    if (args.Length != 0) return;
+}
+
 var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
 File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
 var proxy = SystemProxyConnection.Create(directory.FullName);
@@ -263,7 +281,7 @@ try
     var header = (Grid)owner.FindControl<TextBlock>("HostHeading")!.Parent!;
     var sources = owner.FindControl<ScrollViewer>("SourcesScroll")!;
     double Top(Control control) => control.TranslatePoint(default, owner)!.Value.Y;
-    Check(hostField.Bounds.Height == 29 &&
+    Check(hostField.Bounds.Height == 30 &&
         Top(hostField) - (Top(header) + header.Bounds.Height) == 3 &&
         Top(sources) - (Top(hostField) + hostField.Bounds.Height) == 3,
         "host search keeps its height and vertical spacing");
@@ -1866,6 +1884,110 @@ static void CheckShortcutRecording(MainWindow owner)
     window.Close(false);
 }
 
+static void CheckDevices(MainWindow owner, string profile)
+{
+    const string first = "192.168.1.15", second = "192.168.1.16";
+    var session = Field<TraceSession>(owner, "session");
+    var devices = owner.FindControl<Expander>("Devices")!;
+    var choices = owner.FindControl<StackPanel>("DeviceChoices")!;
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    var counts = Field<Dictionary<string, int>>(owner, "hostCounts");
+    var paths = Field<Dictionary<string, Dictionary<string, int>>>(owner, "pathCounts");
+    var total = owner.FindControl<TextBlock>("AllHostsCount")!;
+    CheckBox Choice(string id) => choices.Children.OfType<CheckBox>().Single(box => Equals(box.Tag, id));
+    int Count() => journal.ItemsSource.Cast<Exchange>().Count();
+    void Add(string? device, string path)
+    {
+        session.Import([new(new Packet { Url = "https://" + path, DeviceId = device },
+            new Packet { Status = 200 }, DateTimeOffset.UtcNow, 1)]);
+        Call(owner, "RefreshJournal");
+    }
+
+    Add(ClientOrigin.Local, "desktop.test/home");
+    Add(null, "older.test/home");
+    Wait(() => Count() == 2);
+    Check(!devices.IsVisible, "local and unassigned traffic alone keep devices hidden");
+    Add(first, "api.example.com/orders");
+    Wait(() => devices.IsEffectivelyVisible && Count() == 3);
+    Add(second, "api.example.com/history");
+    Add(second, "cdn.example.com/image");
+    Check(AutomationProperties.GetName(Choice(first)) == first &&
+        AutomationProperties.GetName(Choice(ClientOrigin.Local)) == "Этот компьютер" &&
+        Choice("").ContextMenu == null, "device names default to IP, with separate local and unknown traffic");
+    foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        ((App)Application.Current!).ApplyTheme(theme);
+        owner.UpdateLayout();
+        Check(Choice(first).Bounds.Width > 0 && Choice(first).Focus(NavigationMethod.Tab) &&
+            devices.GetVisualDescendants().OfType<ToggleButton>().Any(button =>
+                AutomationProperties.GetName(button) == "Устройства"), $"device controls and focus in {theme}");
+    }
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => Count() == 1 && total.Text == "1");
+    Check(journal.ItemsSource.Cast<Exchange>().Single().DeviceId == first &&
+        counts.Count == 1 && counts["api.example.com"] == 1 && paths["api.example.com"].Keys.Single() == "/orders",
+        "device selection filters rows, host counts and paths");
+    Add(second, "other.test/new");
+    Add(first, "api.example.com/details");
+    Wait(() => Count() == 2 && total.Text == "2");
+    Check(counts.Count == 1 && counts["api.example.com"] == 2, "live host increments respect the current device");
+
+    void Rename(string text)
+    {
+        Choice(first).ContextMenu!.Items.OfType<MenuItem>().Single().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Wait(() => owner.OwnedWindows.Any(w => w.Title == "Переименовать устройство"));
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Переименовать устройство");
+        dialog.GetVisualDescendants().OfType<TextBox>().Single().Text = text;
+        dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => AutomationProperties.GetName(Choice(first)) == (text.Length == 0 ? first : text));
+    }
+    Rename("iPhone 15 Pro");
+    using (var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "journal-ui.json"))))
+        Check(json.RootElement.GetProperty("DeviceNames").GetProperty(first).GetString() == "iPhone 15 Pro" &&
+            ToolTip.GetTip(Choice(first))?.ToString()?.Contains(first) == true && Choice(first).IsChecked == true,
+            "rename is saved by IP and preserves selection and tooltip");
+    Rename("");
+    Call(owner, "AddJournalTab", null, new RoutedEventArgs());
+    Choice(second).IsChecked = true;
+    Choice(first).IsChecked = false;
+    Wait(() => Count() == 3 && total.Text == "3");
+    owner.FindControl<Button>("JournalTab")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => Count() == 2 && total.Text == "2");
+    Check(Choice(first).IsChecked == true && Choice(second).IsChecked == false,
+        "journal tabs keep independent device filters and counts");
+    Choice(second).IsChecked = true;
+    Wait(() => Count() == 5 && total.Text == "5");
+    var rows = Field<Dictionary<string, Control>>(owner, "hostRows");
+    ((CheckBox)rows["api.example.com"]).IsChecked = true;
+    Wait(() => Count() == 3);
+    Call(owner, "ClearHosts", null, new RoutedEventArgs());
+    Wait(() => Count() == 5);
+    Call(owner, "ClearJournalSourceSelection", null, new RoutedEventArgs());
+    Wait(() => Count() == 7 && total.Text == "7");
+    Choice(first).IsChecked = true;
+    session.Remove(session.Snapshot().Where(row => row.DeviceId == first).Select(row => row.Id));
+    Call(owner, "RefreshJournal");
+    Wait(() => Count() == 5);
+    Check(devices.IsVisible && choices.Children.Count == 3, "removing the selected phone clears its filter");
+    Choice(second).IsChecked = true;
+    session.Remove(session.Snapshot().Where(row => row.DeviceId == second).Select(row => row.Id));
+    Call(owner, "RefreshJournal");
+    Wait(() => Count() == 2 && !devices.IsVisible);
+    Add(first, "api.example.com/orders");
+    Choice(ClientOrigin.Local).IsChecked = true;
+    Wait(() => Count() == 1);
+    session.Clear();
+    Call(owner, "RefreshJournal");
+    Wait(() => !devices.IsVisible && Count() == 0);
+    Add(second, "api.example.com/new");
+    Wait(() => Count() == 1 && devices.IsVisible);
+    Check(Choice(second).IsChecked == false, "clear removes hidden device filters before capture resumes");
+    Call(owner, "ActivateWorkspace", "journal-2");
+    Check(Choice(second).IsChecked == false, "clear resets the device selection in inactive tabs too");
+}
+
 static void CheckHostUpdates(MainWindow owner)
 {
     var session = Field<TraceSession>(owner, "session");
@@ -1885,25 +2007,26 @@ static void CheckHostUpdates(MainWindow owner)
     var root = (Grid)hostRows["a.test"];
     var choice = root.Children.OfType<CheckBox>().Single();
     var expand = root.Children.OfType<Button>().Single(b => b.Classes.Contains("sourceAction"));
-    Wait(() => choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "HostIndicator"));
+    Wait(() => choice.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "SourceIndicator"));
     var title = ((Grid)choice.Content!).Children.OfType<TextBlock>().Single();
-    var marker = choice.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "HostIndicator");
+    var marker = choice.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "SourceIndicator");
+    var checkMark = choice.GetVisualDescendants().OfType<IconGlyph>().Single(icon => icon.Name == "SourceCheck");
     Check(title.Text == "a.test" && expand.Content is IconGlyph { Kind: "ChevronDown" },
-        "pinned host has a status marker, caption and disclosure chevron");
-    foreach (var theme in new[] { "Harbor", "Paper", "Signal", "Midnight" })
+        "pinned host has a checkbox, caption and disclosure chevron");
+    foreach (var theme in new[] { "Studio", "Harbor", "Paper", "Signal", "Midnight" })
     {
         app.ApplyTheme(theme);
-        Wait(() => Equals(marker.Background, app.Resources["SideMuted"]) && Equals(title.Foreground, marker.Background));
+        Wait(() => marker.Bounds.Size == new Size(14, 14) && !checkMark.IsVisible &&
+            Equals(title.Foreground, app.Resources["SideInk"]));
         Check(choice.Focus(NavigationMethod.Tab), $"host indicator accepts keyboard focus in {theme}");
         owner.UpdateLayout();
         Check(FocusUnderline() is { Bounds.Height: 3 } underline && Equals(underline.Background, app.Resources["Focus"]),
             $"host keyboard focus uses the theme underline in {theme}");
         owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
         owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
-        Wait(() => choice.IsChecked == true && Equals(marker.Background, app.Resources["Accent"]) &&
-            Equals(title.Foreground, marker.Background));
-        Check(!choice.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "HostSelectionEdge"),
-            $"selected host has a dot without a preceding line in {theme}");
+        Wait(() => choice.IsChecked == true && Equals(marker.Background, app.Resources["Accent"]) && checkMark.IsVisible);
+        Check(Equals(title.Foreground, app.Resources["SideInk"]) && !choice.GetVisualDescendants().OfType<Border>()
+            .Single(border => border.Name == "SourceMinus").IsVisible, $"selected host has a checkmark in {theme}");
         choice.IsChecked = false;
         Dispatcher.UIThread.RunJobs();
     }
@@ -1939,7 +2062,8 @@ static void CheckHostUpdates(MainWindow owner)
     var groups = new[] { "Закреплённые", "В журнале" };
     var testHosts = new[] { "0-pinned.test", "a.test", "0-journal.test", "b.test" };
     string[] VisibleOrder() => hostChoices.Children.Select(control => control is TextBlock label ? label.Text :
-        hostRows.First(pair => ReferenceEquals(pair.Value, control)).Key)
+        hostRows.FirstOrDefault(pair => ReferenceEquals(pair.Value, control)).Key ??
+        control.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("sourceGroup")).Text)
         .OfType<string>().Where(name => groups.Contains(name) || testHosts.Contains(name) || name == "Выбранные").ToArray();
     string[] normalOrder = ["Закреплённые", "0-pinned.test", "a.test", "В журнале", "0-journal.test", "b.test"];
     string[] selectedOrder = ["Закреплённые", "a.test", "0-pinned.test", "В журнале", "b.test", "0-journal.test"];
@@ -1948,6 +2072,16 @@ static void CheckHostUpdates(MainWindow owner)
         .Single(box => AutomationProperties.GetName(box) == "a.test");
     var journalChoice = (CheckBox)hostRows["b.test"];
     owner.UpdateLayout();
+    var sidebar = owner.FindControl<Grid>("HostSidebar")!;
+    double CaptionX(Control row, string caption) => row.GetVisualDescendants().OfType<TextBlock>()
+        .Single(t => t.Text == caption).TranslatePoint(default, sidebar)!.Value.X;
+    Check(CaptionX(hostChoices, "Закреплённые") == 44 && CaptionX(hostChoices, "В журнале") == 30 &&
+        CaptionX(pinnedChoice, "a.test") == 84 && CaptionX(journalChoice, "b.test") == 84 &&
+        CaptionX(panels["a.test"], "/first") == 104, "host groups align host names and indent paths by one level");
+    var appChoices = owner.FindControl<StackPanel>("ApplicationChoices")!;
+    var source = appChoices.Children.OfType<CheckBox>().Single();
+    Check(CaptionX(appChoices, "В журнале") == 30 && CaptionX(source, AutomationProperties.GetName(source)!) == 64,
+        "application rows keep a smaller indent than host names");
     var hostPoint = journalChoice.TranslatePoint(new Rect(journalChoice.Bounds.Size).Center, owner)!.Value;
     owner.MouseDown(hostPoint, MouseButton.Left, RawInputModifiers.None);
     owner.MouseUp(hostPoint, MouseButton.Left, RawInputModifiers.None);
@@ -1991,7 +2125,6 @@ static void CheckHostUpdates(MainWindow owner)
         menu.Close();
     }
 
-    var sidebar = owner.FindControl<Grid>("HostSidebar")!;
     ToggleCountsFromContextMenu(owner.FindControl<Button>("AllHostsButton")!, sidebar.ContextMenu!, true);
     Add("c.test", "/one");
     Check(Equals(countMenu.Header, "Показать счётчики запросов по хостам") && countMenu.Icon is IconGlyph { Kind: "EyeOff" } &&
@@ -2007,6 +2140,53 @@ static void CheckHostUpdates(MainWindow owner)
     Check(countMenu.Icon is IconGlyph { Kind: "Eye" } && totalCount.IsVisible &&
         counts["c.test"] is { IsVisible: true, Child: TextBlock { Text: "1" } },
         "the host row context menu restores current counts and updates the View menu");
+
+    Add("a.test", "/projects/inco");
+    Add("a.test", "/projects2");
+    CheckBox Host() => hostRows["a.test"].GetVisualDescendants().OfType<CheckBox>()
+        .Single(box => AutomationProperties.GetName(box) == "a.test");
+    CheckBox PathChoice(string name) => panels["a.test"].GetVisualDescendants().OfType<CheckBox>()
+        .Single(box => AutomationProperties.GetName(box) == name);
+    static void ToggleBranch(CheckBox box) => ((Grid)box.Parent!).Children.OfType<Button>()
+        .Single(button => button.Classes.Contains("sourceAction")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    static bool HasMinus(CheckBox box) => box.IsChecked == null && box.GetVisualDescendants().OfType<Border>()
+        .Any(b => b.Name == "SourceMinus" && b.IsVisible);
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    bool OnlyInco() => journal.ItemsSource.OfType<Exchange>().Select(row => row.Path).SequenceEqual(["/projects/inco"]);
+    ToggleBranch(PathChoice("/projects"));
+    PathChoice("/inco").IsChecked = true;
+    Wait(() => OnlyInco() && HasMinus(Host()) && HasMinus(PathChoice("/projects")));
+    Check(PathChoice("/projects2").IsChecked == false && PathChoice("/inco").IsChecked == true,
+        "only ancestors of the checked path show a minus");
+    ToggleBranch(PathChoice("/projects"));
+    Wait(() => HasMinus(PathChoice("/projects")));
+    ToggleBranch(Host());
+    Wait(() => !panels.ContainsKey("a.test") && HasMinus(Host()));
+    Check(OnlyInco(), "collapsing the path and its host preserves the active filter");
+    var search = owner.FindControl<TextBox>("HostSearch")!;
+    var clearSearch = owner.FindControl<Button>("ClearHostSearchButton")!;
+    search.Text = "b.test";
+    Wait(() => clearSearch.IsVisible && !hostRows.ContainsKey("a.test"));
+    clearSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !clearSearch.IsVisible && hostRows.ContainsKey("a.test") && HasMinus(Host()));
+    Check(string.IsNullOrEmpty(search.Text) && OnlyInco(), "clearing the host search preserves the path filter");
+    void ToggleHostWithKeyboard()
+    {
+        Check(Host().Focus(NavigationMethod.Tab), "host with a nested selection accepts keyboard focus");
+        owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    }
+    ToggleHostWithKeyboard();
+    Wait(() => Host().IsChecked == true && journal.ItemsSource.OfType<Exchange>().Any(row => row.Path == "/projects2"));
+    ToggleHostWithKeyboard();
+    Wait(() => HasMinus(Host()) && OnlyInco());
+    ToggleBranch(Host());
+    Wait(() => HasMinus(PathChoice("/projects")));
+    Check(OnlyInco(), "unchecking the entire host restores the nested path selection");
+    Call(owner, "ClearHosts", null, new RoutedEventArgs());
+    Wait(() => Host().IsChecked == false && PathChoice("/projects").IsChecked == false);
+    session.Remove(session.Snapshot().Where(row => row.Path is "/projects/inco" or "/projects2").Select(row => row.Id));
+    Call(owner, "RefreshJournal");
 }
 
 static void CheckImportedFileSources(MainWindow owner)
@@ -2034,9 +2214,24 @@ static void CheckImportedFileSources(MainWindow owner)
             $"the import source shows a themed file icon before the complete filename in {theme}");
     }
     var journal = owner.FindControl<DataGrid>("Journal")!;
+    var applications = owner.FindControl<Expander>("Applications")!;
+    var badge = owner.FindControl<Border>("SelectedApplicationsBadge")!;
+    var count = owner.FindControl<TextBlock>("SelectedApplicationsCount")!;
+    CheckBox AppChoice() => choices.Children.OfType<CheckBox>().Single(box =>
+        AutomationProperties.GetName(box) == fileName && box.Content is TextBlock);
     FileChoice().IsChecked = true;
     Wait(() => journal.ItemsSource.OfType<Exchange>().Select(row => row.Path).SequenceEqual(["/from-file"]));
+    AppChoice().IsChecked = true;
+    Wait(() => count.Text == "2" && journal.ItemsSource.OfType<Exchange>().Count() == 2);
+    AppChoice().IsChecked = false;
+    applications.IsExpanded = false;
+    Wait(() => badge.IsEffectivelyVisible && count.Text == "1");
+    Call(owner, "ClearHosts", null, new RoutedEventArgs());
+    Check(badge.IsEffectivelyVisible && count.Text == "1" && FileChoice().IsChecked == true,
+        "the collapsed applications section keeps its selection count when host filters are cleared");
+    applications.IsExpanded = true;
     FileChoice().IsChecked = false;
+    Wait(() => !badge.IsVisible);
     session.Remove(session.Snapshot().Where(row => row.Host == "import.test").Select(row => row.Id));
     Call(owner, "RefreshJournal");
     Dispatcher.UIThread.RunJobs();
@@ -4287,7 +4482,7 @@ static void CheckTlsJournalRows(MainWindow owner)
     owner.Height = 480;
     var session = Field<TraceSession>(owner, "session");
     foreach (var stage in new[] { ClientTlsStage.Handshake, ClientTlsStage.FirstRequest })
-        Call(session, "RecordClientTlsFailure", new Uri("https://phone.example.test:8443"), "Телефон",
+        Call(session, "RecordClientTlsFailure", new Uri("https://phone.example.test:8443"), new ClientOrigin(null, "192.168.1.15"),
             DateTimeOffset.UtcNow, 12L, stage, "Соединение закрыто");
     Call(owner, "RefreshJournal");
     var grid = owner.FindControl<DataGrid>("Journal")!;
