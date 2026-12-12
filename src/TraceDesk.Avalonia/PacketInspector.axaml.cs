@@ -21,7 +21,7 @@ public sealed partial class PacketInspector : UserControl
         WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = 256
     };
     private static readonly string newline = Environment.NewLine;
-    private readonly ToolTextEditor headers = new("Заголовки", editable: false, language: "");
+    private readonly ToolTextEditor headers = new("Заголовки", editable: false, language: "", wordWrap: true);
     private readonly ToolTextEditor body = new("Тело", editable: false);
     private readonly ToolTextEditor raw = new("Raw", editable: false, language: "");
     private bool response;
@@ -79,7 +79,7 @@ public sealed partial class PacketInspector : UserControl
             {
                 if (!HeaderSearchView.IsVisible)
                 {
-                    headers.LoadInspectorText(string.Join(newline, (HeaderRows.ItemsSource as IEnumerable<Header> ?? []).Select(h => $"{h.Name}: {h.Value}")));
+                    headers.LoadInspectorText(HeaderRows.Text);
                     HeaderScroll.IsVisible = false;
                     HeaderSearchView.IsVisible = true;
                 }
@@ -117,6 +117,7 @@ public sealed partial class PacketInspector : UserControl
         }
         else AttachEditor(HeadersTab, headers, json: false);
         Caption.Text = response ? "Ответ" : "Запрос";
+        AutomationProperties.SetName(HeaderRows, $"{Caption.Text} · Заголовки");
         AutomationProperties.SetName(headers, $"{Caption.Text} · Заголовки");
         AutomationProperties.SetName(body, $"{Caption.Text} · Тело");
         AutomationProperties.SetName(BodyTree, $"{Caption.Text} · Дерево JSON");
@@ -174,7 +175,7 @@ public sealed partial class PacketInspector : UserControl
         if (journalLayout)
         {
             CloseHeaderSearch(null, new RoutedEventArgs());
-            HeaderRows.ItemsSource = fields;
+            HeaderRows.SetHeaders(fields);
             HeaderScroll.Offset = default;
         }
         else

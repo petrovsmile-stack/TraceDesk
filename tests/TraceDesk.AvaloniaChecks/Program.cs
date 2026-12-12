@@ -3913,7 +3913,7 @@ static void CheckPauseQueueWindow(MainWindow owner)
 static void CheckJournalInspector(MainWindow owner)
 {
     var session = Field<TraceSession>(owner, "session");
-    string longValue = "a=" + new string('x', 450);
+    string longValue = "a=" + new string('x', 160);
     string url = "https://a.test/inspect?value=" + new string('a', 450);
     session.Import([new(new Packet { Url = url, Headers = [new("Host", "a.test")] },
         new Packet { Status = 200, Text = "{}", Headers = [new("Set-Cookie", longValue), new("Set-Cookie", "b=2")] }, DateTimeOffset.Now, 42)]);
@@ -3930,21 +3930,7 @@ static void CheckJournalInspector(MainWindow owner)
     CheckInspectorFind(owner, inspector, "Set-Cookie");
     requestInspector.FindControl<TabControl>("Tabs")!.SelectedItem = requestInspector.FindControl<TabItem>("HeadersTab");
     tabs.SelectedItem = inspector.FindControl<TabItem>("HeadersTab");
-    var requestRows = requestInspector.FindControl<ItemsControl>("HeaderRows")!;
-    var rows = inspector.FindControl<ItemsControl>("HeaderRows")!;
-    Wait(() => requestRows.GetVisualDescendants().OfType<HeaderValue>().Count() == 1 &&
-        rows.GetVisualDescendants().OfType<HeaderValue>().Count() == 2);
-    var requestValue = requestRows.GetVisualDescendants().OfType<HeaderValue>().Single();
-    var values = rows.GetVisualDescendants().OfType<HeaderValue>().ToArray();
-    Check(values.Prepend(requestValue).All(value => value.FindAncestorOfType<Border>()!.Bounds.Height == 22),
-        "request and response header rows are 22 pixels high while collapsed");
-    Check(values.Select(h => h.Text).SequenceEqual([longValue, "b=2"]),
-        "journal displays repeated headers in wire order");
-    values[0].RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
-    owner.UpdateLayout();
-    Check(values[0].TextWrapping == Avalonia.Media.TextWrapping.Wrap &&
-        values[0].FindAncestorOfType<Border>()!.Bounds.Height > 22 && values[1].FindAncestorOfType<Border>()!.Bounds.Height == 22,
-        "long header value expands in place without resizing other rows");
+    CheckHeaderSelection(owner, requestInspector, inspector, longValue);
     Check(owner.FindControl<UrlPreview>("ExchangeUrl")!.Text == url, "inspector keeps complete selectable URL");
     tabs.SelectedItem = inspector.FindControl<TabItem>("BodyTab");
     var transform = inspector.FindControl<Button>("TransformButton")!;
@@ -4179,6 +4165,103 @@ static void CheckJournalInspector(MainWindow owner)
     composer.Configure(true);
     Check(composer.FindControl<TabItem>("QueryTab")!.IsVisible, "composer retains its query tab");
     grid.SelectedItem = null;
+}
+
+static void CheckHeaderSelection(MainWindow owner, PacketInspector request, PacketInspector response, string longValue)
+{
+    var requestRows = request.FindControl<HeaderTable>("HeaderRows")!;
+    var rows = response.FindControl<HeaderTable>("HeaderRows")!;
+    Wait(() => Cells(requestRows, "HeaderValue").Length == 1 && Cells(rows, "HeaderValue").Length == 2);
+    var values = Cells(rows, "HeaderValue");
+    var names = Cells(rows, "HeaderName");
+    response.MaxWidth = 250;
+    Wait(() => response.Bounds.Width <= 250 && values[0].TextLayout.TextLines.Count > 1);
+    Check(values[0].TextLayout.TextLines.All(line => !line.HasCollapsed) &&
+        values[0].TextLayout.TextLines.Sum(line => line.Length) == longValue.Length &&
+        values[0].FindAncestorOfType<Border>()!.Bounds.Height > values[1].FindAncestorOfType<Border>()!.Bounds.Height,
+        "long header values wrap by default in a narrow inspector and the short row stays compact");
+
+    string firstRow = $"Set-Cookie: {longValue}";
+    string allRows = firstRow + Environment.NewLine + "Set-Cookie: b=2";
+    Drag(Position(values[0], 2), Position(values[0], 65));
+    Check(Copy() == longValue[2..65], "dragging across wrapped lines copies the selected part of a header value");
+    Drag(Position(names[0], 0), Position(values[0], longValue.Length));
+    Check(Copy() == firstRow, "dragging from the name to the end of the value copies the entire header row");
+    Drag(Position(values[1], 1), Position(values[0], longValue.Length - 2));
+    Check(Copy() == longValue[^2..] + Environment.NewLine + "Set-Cookie: b", "reverse drag selects text across header rows");
+    Command("Выделить значение");
+    Check(Copy() == "b=2", "the context menu selects only the clicked header value");
+    Command("Выделить строку");
+    Check(Copy() == "Set-Cookie: b=2", "the context menu selects the clicked name and value");
+    Shortcut(Key.A, PhysicalKey.A);
+    Check(Copy() == allRows && names.All(cell => cell.SelectedText == "Set-Cookie") && values[0].SelectedText == longValue,
+        "select all highlights and copies repeated headers in wire order");
+    var app = (App)Application.Current!;
+    string originalTheme = app.CurrentThemeKey;
+    foreach (string theme in new[] { "Paper", "Midnight" })
+    {
+        app.ApplyTheme(theme);
+        owner.UpdateLayout();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+        using var rendered = owner.CaptureRenderedFrame()!;
+        using var stream = new MemoryStream();
+        rendered.Save(stream);
+        stream.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(stream);
+        var point = values[0].TranslatePoint(new Point(2, 2), owner)!.Value;
+        var color = ((ISolidColorBrush)values[0].SelectionBrush!).Color;
+        Check(bitmap.GetPixel((int)point.X, (int)point.Y) == new SkiaSharp.SKColor(color.R, color.G, color.B),
+            $"header text selection is visible in {theme}");
+    }
+    app.ApplyTheme(originalTheme);
+    Check(requestRows.Focus(), "the request headers table takes keyboard focus");
+    Shortcut(Key.A, PhysicalKey.A);
+    Check(Copy() == "Host: a.test", "select all and copy also work in the request inspector");
+    response.ClearValue(Control.MaxWidthProperty);
+
+    static SelectableTextBlock[] Cells(HeaderTable table, string name) => table.GetVisualDescendants()
+        .OfType<SelectableTextBlock>().Where(cell => cell.Name == name).ToArray();
+
+    Point Position(SelectableTextBlock cell, int index)
+    {
+        var rect = cell.TextLayout.HitTestTextPosition(index);
+        return cell.TranslatePoint(new Point(rect.X + 0.1, rect.Center.Y), owner)!.Value;
+    }
+
+    void Drag(Point start, Point end)
+    {
+        owner.MouseMove(start);
+        owner.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        owner.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        owner.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+    }
+
+    void Command(string title)
+    {
+        var point = Position(values[1], 1);
+        owner.MouseMove(point);
+        owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        var menu = rows.ContextMenu!;
+        Wait(() => menu.IsOpen);
+        menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
+
+    void Shortcut(Key key, PhysicalKey physicalKey)
+    {
+        var modifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        owner.KeyPress(key, modifier, physicalKey, null);
+        owner.KeyRelease(key, modifier, physicalKey, null);
+    }
+
+    string? Copy()
+    {
+        Shortcut(Key.C, PhysicalKey.C);
+        var copied = owner.Clipboard!.TryGetTextAsync();
+        Wait(() => copied.IsCompleted);
+        return copied.GetAwaiter().GetResult();
+    }
 }
 
 static void CheckInspectorFind(MainWindow owner, PacketInspector inspector, string needle)

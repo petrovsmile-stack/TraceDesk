@@ -600,7 +600,8 @@
                   <TextBlock Text="{ReflectionBinding Request.Method}" FontSize="{DynamicResource SecondaryFontSize}"
                              Foreground="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
                 </Border>
-                <Border Grid.Column="2" Classes="exchangeAddress" CornerRadius="5" Padding="5,2" VerticalAlignment="Center">
+                <Border Grid.Column="2" Classes.exchangeAddress="{Binding #ConnectionAddress.IsVisible}"
+                        CornerRadius="5" Padding="5,2" VerticalAlignment="Center">
                   <Panel>
                     <local:UrlPreview x:Name="ExchangeUrl" Classes="exchangeUrl" Foreground="{DynamicResource JournalText}" />
                     <SelectableTextBlock x:Name="ConnectionAddress" IsVisible="False"

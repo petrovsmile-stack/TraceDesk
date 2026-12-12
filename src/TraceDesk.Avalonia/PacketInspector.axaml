@@ -12,23 +12,29 @@
       <TabItem x:Name="HeadersTab" Header="Заголовки">
         <Panel>
           <ScrollViewer x:Name="HeaderScroll" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="HeaderRows" Margin="9,4">
+            <local:HeaderTable x:Name="HeaderRows" Margin="9,4">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="core:Header">
-                  <Border MinHeight="22" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource JournalDivider}" Padding="3,1">
+                  <Border MinHeight="22" Background="Transparent" BorderThickness="0,0,0,1"
+                          BorderBrush="{DynamicResource JournalDivider}" Padding="3,2">
                     <Grid ColumnDefinitions="1*,2*" ColumnSpacing="10" VerticalAlignment="Center">
-                      <DockPanel VerticalAlignment="Center">
+                      <DockPanel VerticalAlignment="Top">
                         <local:IconGlyph Kind="Lock" Width="11" Height="11" Margin="0,0,4,0" Foreground="{DynamicResource JournalText}"
-                                         IsVisible="{Binding Name, Converter={x:Static local:HeaderValue.SensitiveName}}" />
-                        <SelectableTextBlock Text="{Binding Name}" Foreground="{DynamicResource JournalText}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                         IsVisible="{Binding Name, Converter={x:Static local:HeaderTable.SensitiveName}}" />
+                        <SelectableTextBlock Name="HeaderName" Text="{Binding Name}" Focusable="False"
+                                             Foreground="{DynamicResource JournalText}" TextTrimming="CharacterEllipsis"
+                                             SelectionBrush="{DynamicResource Selection}" SelectionForegroundBrush="{DynamicResource SelectionInk}"
+                                             ToolTip.Tip="{Binding Name}" />
                       </DockPanel>
-                      <local:HeaderValue Grid.Column="1" Text="{Binding Value}" FontFamily="{DynamicResource CodeFont}"
-                                         Foreground="{DynamicResource Ink}" ToolTip.Tip="{Binding Value}" />
+                      <SelectableTextBlock Name="HeaderValue" Grid.Column="1" Text="{Binding Value}" Focusable="False"
+                                           FontFamily="{DynamicResource CodeFont}" Foreground="{DynamicResource Ink}"
+                                           SelectionBrush="{DynamicResource Selection}" SelectionForegroundBrush="{DynamicResource SelectionInk}"
+                                           TextWrapping="Wrap" />
                     </Grid>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            </local:HeaderTable>
           </ScrollViewer>
           <DockPanel x:Name="HeaderSearchView" IsVisible="False" Background="{DynamicResource Surface}">
             <Button DockPanel.Dock="Bottom" HorizontalAlignment="Left" Classes="tool" Content="К таблице заголовков" Click="CloseHeaderSearch" />
