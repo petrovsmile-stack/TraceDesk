@@ -23,6 +23,8 @@ internal static partial class JournalColorChecks
         name.Text = "Ошибки сервера";
         var remove = editor.GetVisualDescendants().OfType<Button>().Single(button =>
             AutomationProperties.GetName(button) == "Удалить условие 1");
+        Check(remove.Content is IconGlyph { Kind: "Clear" } && save.Content is "Сохранить",
+            "conditions use the trash icon and the primary action is Save");
         Click(remove);
         Check(Find<TextBlock>(editor, "JournalColorMissingConditions") is { IsVisible: true, Text: "Добавьте хотя бы одно условие." }
             && !save.IsEnabled, "an empty condition list has its own error");
@@ -151,39 +153,45 @@ internal static partial class JournalColorChecks
             && !picker.GetVisualDescendants().OfType<TextBlock>().Any(),
             "the collapsed color field shows only a swatch and chevron with an accessible color");
         var host = OpenPalette(Key.Enter, PhysicalKey.Enter);
-        wait(() => colors[7].IsFocused && colors[9].Bounds.Y > colors[4].Bounds.Y);
-        Check(grid.Columns == 5 && colors.Length == 10 && colors[0].Bounds.Y == colors[4].Bounds.Y &&
-            colors[5].Bounds.Y == colors[9].Bounds.Y &&
+        wait(() => colors[6].IsFocused && colors[9].Bounds.Y > colors[4].Bounds.Y);
+        Check(grid.Columns == 5 && colors.Length == 20 && colors[0].Bounds.Y == colors[4].Bounds.Y &&
+            colors[5].Bounds.Y == colors[9].Bounds.Y && colors[19].Bounds.Y > colors[14].Bounds.Y &&
+            colors[14].Bounds.Y > colors[9].Bounds.Y && colors[19].Bounds.Bottom <= grid.Bounds.Height + 1 &&
             colors[4].Bounds.X > colors[0].Bounds.X && colors[0].Bounds.X == colors[5].Bounds.X,
-            $"all ten {theme} colors are arranged in a five-by-two grid");
-        Check(colors.Select(AutomationProperties.GetName).Distinct().Count() == 10 &&
+            $"all twenty {theme} colors are arranged in a five-by-four grid");
+        Check(colors.Select(AutomationProperties.GetName).Distinct().Count() == colors.Length &&
+            colors.Select(option => ((ISolidColorBrush)((Border)option.Content!).Background!).Color).Distinct().Count() == colors.Length &&
             colors.All(color => Equals(ToolTip.GetTip(color), AutomationProperties.GetName(color))) &&
-            colors.Select((color, i) => ((Border)color.Content!).Child is IconGlyph { IsVisible: true, Kind: "Check" } == (i == 7)).All(mark => mark) &&
-            IsSelected(7) && !grid.GetVisualDescendants().OfType<TextBlock>().Any(),
+            colors.Select((color, i) => ((Border)color.Content!).Child is IconGlyph { IsVisible: true, Kind: "Check" } == (i == 6)).All(mark => mark) &&
+            IsSelected(6) && !grid.GetVisualDescendants().OfType<TextBlock>().Any(),
             "swatches expose named tooltips and one selected checkmark with no visible color names");
         KeyRule(host, Key.Right, PhysicalKey.ArrowRight);
-        wait(() => colors[8].IsFocused);
+        wait(() => colors[7].IsFocused);
         if (screenshots != null)
         {
             using var frame = host.CaptureRenderedFrame()!;
             frame.Save(System.IO.Path.Combine(screenshots, $"manager-{theme.ToLowerInvariant()}-palette.png"));
         }
         KeyRule(host, Key.Up, PhysicalKey.ArrowUp);
-        wait(() => colors[3].IsFocused);
+        wait(() => colors[2].IsFocused);
         KeyRule(host, Key.Escape, PhysicalKey.Escape);
         wait(() => editor.IsVisible && !flyout.IsOpen && picker.IsFocused && IsPainted(Teal));
         host = OpenPalette(Key.Space, PhysicalKey.Space);
-        wait(() => colors[7].IsFocused);
-        KeyRule(host, Key.Left, PhysicalKey.ArrowLeft);
         wait(() => colors[6].IsFocused);
+        KeyRule(host, Key.Down, PhysicalKey.ArrowDown);
+        wait(() => colors[11].IsFocused);
+        KeyRule(host, Key.Down, PhysicalKey.ArrowDown);
+        wait(() => colors[16].IsFocused);
         KeyRule(host, Key.Enter, PhysicalKey.Enter);
-        wait(() => editor.IsVisible && !flyout.IsOpen && picker.IsFocused && IsSelected(6) && IsPainted("#D2AB22"));
+        wait(() => editor.IsVisible && !flyout.IsOpen && picker.IsFocused && IsSelected(16) && IsPainted("#E477AD"));
         host = OpenPalette(Key.Enter, PhysicalKey.Enter);
+        wait(() => colors[16].IsFocused);
+        KeyRule(host, Key.Up, PhysicalKey.ArrowUp);
+        wait(() => colors[11].IsFocused);
+        KeyRule(host, Key.Up, PhysicalKey.ArrowUp);
         wait(() => colors[6].IsFocused);
-        KeyRule(host, Key.Right, PhysicalKey.ArrowRight);
-        wait(() => colors[7].IsFocused);
         KeyRule(host, Key.Space, PhysicalKey.Space);
-        wait(() => editor.IsVisible && !flyout.IsOpen && picker.IsFocused && IsSelected(7) && IsPainted(Teal));
+        wait(() => editor.IsVisible && !flyout.IsOpen && picker.IsFocused && IsSelected(6) && IsPainted(Teal));
         Check(true, $"the {theme} palette supports arrows, Enter, Space, Escape and focus return");
     }
 

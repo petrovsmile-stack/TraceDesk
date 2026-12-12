@@ -5,6 +5,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Styling;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
@@ -26,7 +27,7 @@ internal sealed partial class JournalColorRulesWindow
         new(JournalColorMode.CellText, "Цвет текста")
     ];
 
-    private ComboBox BuildModePicker(JournalColorRule rule, SolidColorBrush swatch)
+    private ComboBox BuildModePicker(JournalColorRule rule, SolidColorBrush swatch, SolidColorBrush textColor)
     {
         const string cellScope = "Фон ячеек и цвет текста применяются к видимым колонкам URL, Путь и Алиас. " +
             "Если они скрыты, включите нужную колонку в журнале.";
@@ -35,17 +36,57 @@ internal sealed partial class JournalColorRulesWindow
             Name = "JournalColorMode", ItemsSource = HighlightModes,
             SelectedIndex = Array.FindIndex(HighlightModes, choice => choice.Mode == rule.EffectiveMode),
             ItemTemplate = new FuncDataTemplate<ModeChoice>((choice, _) =>
-                choice != null ? Row(ModeSample(choice.Mode, swatch), Label(choice.Label)) : null)
+                choice != null ? Row(ModeSample(choice.Mode, choice.Mode == JournalColorMode.CellText ? textColor : swatch), Label(choice.Label)) : null)
         };
-        ToolTip.SetTip(picker, cellScope);
+        var preview = new Border { Name = "JournalColorPreview", Padding = new Thickness(0, 3) };
+        preview.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Surface"));
+        preview.AttachedToVisualTree += (_, _) =>
+        {
+            if (picker.SelectedItem is ModeChoice choice)
+                preview.Child = PreviewRow(choice.Mode, swatch.Color);
+        };
+        ToolTip.SetTip(picker, new StackPanel
+        {
+            MaxWidth = 320, Spacing = 6,
+            Children = { preview, new TextBlock { Text = cellScope, TextWrapping = TextWrapping.Wrap } }
+        });
         AutomationProperties.SetHelpText(picker, cellScope);
         picker.SelectionChanged += (_, _) =>
         {
             if (picker.SelectedItem is not ModeChoice choice || Selected is not { } current || current.Id != rule.Id) return;
             rules[selectedIndex] = current with { Mode = choice.Mode };
+            refreshPalette?.Invoke();
             UpdateSave();
         };
         return picker;
+    }
+
+    private Grid PreviewRow(JournalColorMode mode, Color color)
+    {
+        var row = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
+        var tint = new SolidColorBrush(JournalColorPaint.Tint(color, ActualThemeVariant == ThemeVariant.Dark));
+        if (mode is JournalColorMode.RowAndMarker or JournalColorMode.RowBackground)
+            row.Background = tint;
+        if (mode is JournalColorMode.RowAndMarker or JournalColorMode.LeftMarker)
+            row.Children.Add(new Border { Background = new SolidColorBrush(color), Width = 3, HorizontalAlignment = HorizontalAlignment.Left });
+
+        string[] columns = ["GET", "/api/orders/42", "200"];
+        for (int i = 0; i < columns.Length; i++)
+        {
+            var text = Label(columns[i]);
+            if (i == 1 && mode == JournalColorMode.CellText)
+            {
+                text.Foreground = new SolidColorBrush(JournalColorPaint.EndpointColor(color, ActualThemeVariant == ThemeVariant.Dark));
+                text.FontWeight = JournalColorPaint.EndpointWeight;
+            }
+            else text.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Ink"));
+            Add(row, new Border
+            {
+                Padding = new Thickness(9, 4), Child = text,
+                Background = i == 1 && mode == JournalColorMode.CellBackground ? tint : null
+            }, 0, i);
+        }
+        return row;
     }
 
     private static Border ModeSample(JournalColorMode mode, IBrush swatch)

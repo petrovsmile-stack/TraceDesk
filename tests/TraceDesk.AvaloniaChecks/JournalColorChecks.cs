@@ -147,22 +147,111 @@ internal static partial class JournalColorChecks
 
         CheckPaletteButton(0, "automatic colors enabled without rules");
         Check(!quick.Stack.IsEffectivelyVisible, "with zero rules the toolbar shows only the palette");
+        CheckPaletteText();
+
+        void CheckPaletteText()
+        {
+            var previous = app.CurrentThemeKey;
+            app.ApplyTheme("Studio");
+            const string sample = "light-text.har";
+            string[] paths = ["Account/Settings", "QS_PLByInstrument", "Data/AccountList", "Widgets/List", "Screen/List", "UserStat/ByTrade"];
+            session.Import(paths.Select((path, i) => new JournalImport.Entry(
+                new() { Method = "GET", Url = $"https://example.test/{path}" }, new() { Status = 200 },
+                now.AddSeconds(i + 1), 50)), sample);
+            wait(() => journal.ItemsSource!.Cast<Exchange>().Count() == rows.Length + paths.Length);
+            var examples = journal.ItemsSource!.Cast<Exchange>().Where(entry => entry.ImportedFileName == sample).ToArray();
+            var draft = Open();
+            foreach (var (path, color) in new[] { ("PLByInstrument", 3), ("Screen/List", 16) })
+            {
+                AddRule(draft, path, color, ("Путь", "содержит", path));
+                Find<ComboBox>(draft, "JournalColorMode").SelectedIndex = (int)JournalColorMode.CellText;
+            }
+            Save(draft);
+            var alias = journal.Columns.Single(c => c.Header is "Алиас");
+            TextBlock Alias(string path) => alias.GetCellContent(Realized(examples.Single(e => e.Path == path))!)!
+                .GetVisualDescendants().OfType<TextBlock>().Single();
+            journal.SelectedItem = null;
+            journal.ScrollIntoView(examples[0], alias);
+            draft = Open();
+            var colorPicker = Find<Button>(draft, "JournalColorRuleSwatch");
+            var palette = (UniformGrid)((Flyout)colorPicker.Flyout!).Content!;
+            Color Paint(IBrush? brush) => ((ISolidColorBrush)brush!).Color;
+            Color Sample(int index) => Paint(((Border)((Button)palette.Children[index]).Content!).Background);
+            foreach (var theme in App.Themes)
+            {
+                app.ApplyTheme(theme.Key);
+                owner.UpdateLayout();
+                wait(() => examples.All(e => Realized(e) != null) &&
+                    examples.Count(e => JournalColorPaint.GetCellText(Realized(e)!) != null) == 2);
+                var purple = Alias("/QS_PLByInstrument");
+                var pink = Alias("/Screen/List");
+                var surface = ((ISolidColorBrush)app.Resources["Surface"]!).Color;
+                var selection = JournalColorPaint.Blend(surface, ((ISolidColorBrush)app.Resources["JournalHighlight"]!).Color);
+                var dots = Find<Canvas>(owner, "JournalColorTogglesStrip").GetVisualDescendants().OfType<Ellipse>()
+                    .Where(dot => dot.Name == "JournalColorDot").ToArray();
+                var list = RuleRows(draft).Select(row => ((Grid)ChooseRule(row).Content!).Children.OfType<Border>().Single()).ToArray();
+                Check(Paint(Find<Border>(draft, "JournalColorSelectedSwatch").Background) == Paint(purple.Foreground) &&
+                    Sample(3) == Paint(purple.Foreground) && Sample(16) == Paint(pink.Foreground) &&
+                    Paint(list[0].Background) == Sample(3) && Paint(list[1].Background) == Sample(16) &&
+                    Paint(dots[0].Fill) == Sample(3) && Paint(dots[1].Fill) == Sample(16),
+                    $"{theme.Key} palette {Sample(3)}/{Sample(16)}, picker {Paint(Find<Border>(draft, "JournalColorSelectedSwatch").Background)}, " +
+                    $"list {Paint(list[0].Background)}/{Paint(list[1].Background)} and toolbar {Paint(dots[0].Fill)}/{Paint(dots[1].Fill)} " +
+                    $"match the actual purple and pink alias text {Paint(purple.Foreground)}/{Paint(pink.Foreground)}");
+                var colors = Enumerable.Range(0, palette.Children.Count).Select(Sample).ToArray();
+                Check(colors.Distinct().Count() == 20 && colors.All(c => JournalColorPaint.Contrast(c, surface) >= 4.5 &&
+                    JournalColorPaint.Contrast(c, selection) >= 4.5), $"{theme.Key} has twenty distinct readable text colors");
+                if (screenshots != null && theme.Key is "Studio" or "Harbor")
+                {
+                    var flyout = (Flyout)colorPicker.Flyout!;
+                    flyout.ShowAt(colorPicker);
+                    wait(() => flyout.IsOpen && palette.Bounds.Height > 0);
+                    using var frame = TopLevel.GetTopLevel(palette)!.CaptureRenderedFrame()!;
+                    frame.Save(System.IO.Path.Combine(screenshots, $"text-{theme.Key.ToLowerInvariant()}-palette.png"));
+                    flyout.Hide();
+                }
+                Capture(owner, screenshots, $"text-{theme.Key}.png");
+                if (theme.Dark) continue;
+                foreach (var label in new[] { purple, pink })
+                {
+                    var paint = ((ISolidColorBrush)label.Foreground!).Color;
+                    Check(new HsvColor(paint).S > .85 && JournalColorPaint.Contrast(paint, surface) >= 4.5 &&
+                        JournalColorPaint.Contrast(paint, selection) >= 4.5 && label.FontWeight == FontWeight.Bold,
+                        $"{theme.Key} {label.Text} retains saturation and contrast on regular and selected rows ({paint})");
+                }
+                Check(Alias("/Widgets/List").FontWeight == FontWeight.Normal && purple.Foreground != pink.Foreground,
+                    $"{theme.Key} light text uses distinct colors and leaves neighboring aliases unchanged");
+            }
+            app.ApplyTheme(previous);
+            var mode = Find<ComboBox>(draft, "JournalColorMode");
+            mode.SelectedIndex = (int)JournalColorMode.LeftMarker;
+            Check(Sample(3) == Color.Parse("#B788E9"), "marker mode restores the original purple swatch");
+            mode.SelectedIndex = (int)JournalColorMode.CellText;
+            Check(Sample(3) == Paint(Alias("/QS_PLByInstrument").Foreground), "text mode restores the rendered swatch");
+            foreach (var _ in RuleRows(draft)) Click(RemoveRuleButton(RuleRows(draft)[0]));
+            Save(draft);
+            session.Remove(examples.Select(e => e.Id));
+            wait(() => journal.ItemsSource!.Cast<Exchange>().Count() == rows.Length);
+            journal.SelectedItem = overlap;
+            journal.ScrollIntoView(overlap, null);
+            owner.UpdateLayout();
+        }
+
         var editor = Open();
-        AddRule(editor, "Ошибки сервера", 4, ("Статус", "равно", "5xx"));
+        AddRule(editor, "Ошибки сервера", 14, ("Статус", "равно", "5xx"));
         CheckInlineRuleValidation(editor, wait, screenshots);
         Save(editor);
         wait(() => IsMarked(overlap, Red));
         quick.CheckSingleRule(() => IsMarked(overlap, Red) && ReferenceEquals(journal.ItemsSource, source), screenshots);
         editor = Open();
-        AddRule(editor, "Медленные ответы", 5, ("Статус", "равно", "200"), ("Длительность", "больше", "999"));
-        AddRule(editor, "Самовывоз", 7,
+        AddRule(editor, "Медленные ответы", 12, ("Статус", "равно", "200"), ("Длительность", "больше", "999"));
+        AddRule(editor, "Самовывоз", 6,
             ("Тело запроса", "содержит", @"""delivery"":""pickup"""),
             ("Тело ответа", "содержит", @"""state"":""available"""),
             ("Заголовки запроса", "содержит", "x-client: desktop"),
             ("Заголовки ответа", "содержит", "X-Fulfillment: pickup"));
         CheckValidationAcrossRules(editor, wait);
-        Check(Find<CheckBox>(editor, "JournalColorEnabledCheck") is { Content: "Включить подсветку" } global &&
-            AutomationProperties.GetName(global) == "Включить автоматическую подсветку для журнала",
+        Check(Find<CheckBox>(editor, "JournalColorEnabledCheck") is { Content: "Применять правила подсветки" } global &&
+            AutomationProperties.GetName(global) == "Применять правила подсветки",
             "the editor title and global checkbox use the new labels and accessible name");
         foreach (var theme in new[] { "Paper", "Harbor" })
         {
@@ -178,7 +267,7 @@ internal static partial class JournalColorChecks
                 && hint.TranslatePoint(new Point(hint.Bounds.Width, hint.Bounds.Height), editor) is { } bottom
                 && bottom.X < editor.ClientSize.Width && bottom.Y < editor.ClientSize.Height - 30;
             wait(() => ReadableHint(ordered));
-            Check(ordered.Text == "Цвет задаёт первое совпавшее включённое правило сверху.",
+            Check(ordered.Text == "Чем выше правило в списке, тем выше его приоритет.",
                 $"the rule order explanation fits at the minimum editor width in {theme}");
             Check(!editor.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text is
                 "Ручная отметка имеет приоритет." or "После сохранения" ||
@@ -238,6 +327,21 @@ internal static partial class JournalColorChecks
         Save(editor);
         wait(() => IsMarked(overlap, Red));
         editor = Open();
+        var logic = Find<ComboBox>(editor, "JournalColorMatch");
+        Check(logic.SelectedItem is "Выполняются все условия", "rules require every condition by default");
+        Select(logic, "Выполняется любое условие");
+        Check(IsMarked(overlap, Red), "change to OR is a draft until saved");
+        Save(editor);
+        wait(() => IsMarked(overlap, Teal));
+        editor = Open();
+        Check(Find<ComboBox>(editor, "JournalColorMatch").SelectedIndex == 1, "the selected rule retains OR");
+        Click(ChooseRule(RuleRows(editor)[1]));
+        Check(Find<ComboBox>(editor, "JournalColorMatch").SelectedIndex == 0, "other rules still use AND");
+        Click(ChooseRule(RuleRows(editor)[0]));
+        Select(Find<ComboBox>(editor, "JournalColorMatch"), "Выполняются все условия");
+        Save(editor);
+        wait(() => IsMarked(overlap, Red));
+        editor = Open();
         SetCondition(editor, 4, "Заголовки ответа", "содержит", "X-Fulfillment: pickup");
         Save(editor);
         wait(() => IsMarked(overlap, Teal));
@@ -249,7 +353,7 @@ internal static partial class JournalColorChecks
         session.Annotate(overlap, false, "Проверка комментария", "");
         var manual = ContextCommand("Цвет этой записи");
         manual.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, "Синий")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        wait(() => IsMarked(overlap, "#58BFF3"));
+        wait(() => IsMarked(overlap, "#4276ED"));
         Check((string?)ToolTip.GetTip(Realized(overlap)!) == "Проверка комментария", "manual color wins and preserves the comment tooltip");
         manual = ContextCommand("Цвет этой записи");
         manual.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, "Сбросить")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -272,23 +376,53 @@ internal static partial class JournalColorChecks
         journal.SelectedItem = overlap;
         manual = ContextCommand("Цвет этой записи");
         manual.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, "Синий")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        wait(() => IsMarked(overlap, "#58BFF3"));
+        wait(() => IsMarked(overlap, "#4276ED"));
         var ruleStatesBeforePause = quick.RuleStates();
         editor = Open();
+        var notice = Find<Grid>(owner, "JournalColorPausedNotice");
+        var paused = Find<TextBlock>(editor, "JournalColorPaused");
+        Check(!paused.IsVisible && Find<TextBox>(editor, "JournalColorRuleName").IsEffectivelyEnabled,
+            "active highlighting keeps rules editable without a pause hint");
         Find<CheckBox>(editor, "JournalColorEnabledCheck").IsChecked = false;
+        editor.UpdateLayout();
+        Check(paused.IsEffectivelyVisible && paused.Text == "После сохранения правила не будут применяться." && !notice.IsVisible &&
+            Find<TextBox>(editor, "JournalColorRuleName").IsEffectivelyEnabled,
+            "pausing in the draft explains the change and keeps rules editable");
+        Capture(editor, screenshots, "manager-paused.png");
+        var temp = System.IO.Path.Combine(profile, "journal-ui.json.tmp");
+        Directory.CreateDirectory(temp);
+        try
+        {
+            Click(Find<Button>(editor, "JournalColorSaveButton"));
+            Check(editor.IsVisible && !notice.IsVisible &&
+                Find<TextBlock>(editor, "JournalColorFeedback") is { IsVisible: true, Text: { } error } &&
+                error.Contains("Не удалось сохранить правила"), "failed writes keep the editor open without a success notice");
+        }
+        finally { Directory.Delete(temp); }
         Save(editor);
         wait(() => Marker(added) == null);
+        Check(notice.IsEffectivelyVisible && notice.Children.OfType<TextBlock>().Single().Text ==
+            "Правила сохранены. Автоматическая подсветка отключена.", "saving while paused shows a notice in the journal");
+        Capture(owner, screenshots, "journal-paused-notice.png");
+        Click(notice.Children.OfType<Button>().Single());
+        Check(!notice.IsVisible, "the paused notice can be dismissed");
+        editor = Open();
+        Select(Find<ComboBox>(editor, "JournalColorMatch"), "Выполняется любое условие");
+        Save(editor);
+        Check(notice.IsEffectivelyVisible, "saving changes while already paused shows the notice again");
         CheckPaletteButton(0, "automatic colors paused", paused: true);
-        quick.CheckPaused(ruleStatesBeforePause, () => Marker(added) == null && IsMarked(overlap, "#58BFF3"));
+        quick.CheckPaused(ruleStatesBeforePause, () => Marker(added) == null && IsMarked(overlap, "#4276ED"));
         Check(ReferenceEquals(journal.ItemsSource, source) && ReferenceEquals(journal.SelectedItem, overlap) &&
-            IsMarked(overlap, "#58BFF3"), "disabling auto-color preserves the selection and manual mark");
+            IsMarked(overlap, "#4276ED"), "disabling auto-color preserves the selection and manual mark");
         manual = ContextCommand("Цвет этой записи");
         manual.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, "Сбросить")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         wait(() => Marker(overlap) == null);
 
         editor = Open();
+        Select(Find<ComboBox>(editor, "JournalColorMatch"), "Выполняются все условия");
         Find<CheckBox>(editor, "JournalColorEnabledCheck").IsChecked = true;
         Save(editor);
+        Check(!notice.IsVisible, "resuming clears the paused notice");
         wait(() => IsMarked(added, Teal));
         quick.CheckResumed(ruleStatesBeforePause);
 
@@ -317,7 +451,7 @@ internal static partial class JournalColorChecks
         editor = Open();
         for (int i = 0; i < 13; i++)
             AddRule(editor, i >= 10 ? DuplicateQuickRuleName : i == 9 ? LongQuickRuleName : $"Проверка переполнения {i + 1}",
-                i == 10 ? 7 : 4,
+                i == 10 ? 6 : 14,
                 ("Хост", "равно", "do-not-highlight.example.test"));
         Save(editor);
         quick.CheckOverflow(screenshots);
@@ -398,6 +532,24 @@ internal static partial class JournalColorChecks
             [new(JournalColorField.RequestBody, JournalColorComparison.DoesNotContain, "text")]);
         Check(new JournalColorMatcher([negative]).Find(expired, CancellationToken.None) == null,
             "a deleted request does not match a negative body comparison");
+        var either = negative with
+        {
+            MatchAny = true,
+            Conditions = [new(JournalColorField.Status, JournalColorComparison.Equals, "500"),
+                new(JournalColorField.Status, JournalColorComparison.Equals, "503")]
+        };
+        var fallback = shortDuration with { Conditions = [either.Conditions[1]] };
+        Check(new JournalColorMatcher([either, fallback]).Find(row, default) == either &&
+            new JournalColorMatcher([either]).Find(expired, default) == null &&
+            new JournalColorMatcher([either with { Enabled = false }, fallback]).Find(row, default) == fallback,
+            "OR matches later conditions, rejects rows with no match and respects priority and disabled rules");
+        var fast = either with { Conditions = [negative.Conditions[0], either.Conditions[1]] };
+        var lazy = new Exchange
+        {
+            Request = new() { CapturedBodyLength = 4, LoadBody = () => throw new InvalidOperationException("unexpected body read") },
+            Response = new() { Status = 503 }
+        };
+        Check(new JournalColorMatcher([fast]).Find(lazy, default) == fast, "an OR status match avoids loading the request body");
         var seed = JournalColorRule.FromEntry(row, Red);
         Check(seed.Conditions.Select(condition => condition.Value).SequenceEqual(["shop.example.test", "/api/delivery/quote"]),
             "a new rule from a row uses host and exact path without query");

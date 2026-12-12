@@ -15,12 +15,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private static readonly (string Name, string Value)[] JournalColors =
-    [
-        ("Синий", "#58BFF3"), ("Зелёный", "#39A766"), ("Фиолетовый", "#B788E9"), ("Розовый", "#E477AD"),
-        ("Красный", "#EA5056"), ("Оранжевый", "#F59A35"), ("Жёлтый", "#D2AB22"), ("Бирюзовый", "#29B8B8"),
-        ("Лаймовый", "#86A928"), ("Серый", "#9099A4")
-    ];
+    private static (string Name, string Value)[] JournalColors => JournalColorPaint.Choices;
 
     private bool journalHeaderContext;
 

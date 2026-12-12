@@ -7,6 +7,7 @@
   <Window.Resources>
     <local:JournalFormat x:Key="JournalFormat" />
     <local:JournalEndpointTextConverter x:Key="JournalEndpointText" />
+    <local:JournalEndpointWeightConverter x:Key="JournalEndpointWeight" />
   </Window.Resources>
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
     <Grid ColumnDefinitions="Auto,Auto,*,Auto">
@@ -390,6 +391,7 @@
                               ToolTip.Tip="Запрос закреплён" />
                         <TextBlock Grid.Column="1" Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Alias}"
                                    ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis">
+                          <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
                           <TextBlock.Foreground>
                             <MultiBinding Converter="{StaticResource JournalEndpointText}">
                               <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
@@ -444,6 +446,7 @@
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
                       <TextBlock Text="{Binding JournalAddress}" ToolTip.Tip="{Binding JournalAddress}">
+                        <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
                         <TextBlock.Foreground>
                           <MultiBinding Converter="{StaticResource JournalEndpointText}">
                             <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
@@ -459,6 +462,7 @@
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
                       <TextBlock Text="{Binding Path}">
+                        <TextBlock.FontWeight><CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" Converter="{StaticResource JournalEndpointWeight}" /></TextBlock.FontWeight>
                         <TextBlock.Foreground>
                           <MultiBinding Converter="{StaticResource JournalEndpointText}">
                             <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
@@ -557,6 +561,14 @@
     <Border Grid.Row="4" x:Name="JournalFooter" Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}"
             BorderThickness="0,1,0,0" Padding="14,3" MinHeight="30">
       <StackPanel>
+        <Grid x:Name="JournalColorPausedNotice" IsVisible="False" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,1,0,4">
+          <TextBlock Text="Правила сохранены. Автоматическая подсветка отключена." TextWrapping="Wrap"
+                     VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+          <Button Grid.Column="1" Classes="tool iconOnly" AutomationProperties.Name="Скрыть сообщение о подсветке"
+                  ToolTip.Tip="Скрыть сообщение" Click="DismissJournalColorNotice">
+            <local:IconGlyph Kind="Close" Width="12" Height="12" />
+          </Button>
+        </Grid>
         <Grid x:Name="SavedReportNotice" IsVisible="False" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,1,0,4">
           <TextBlock x:Name="SavedReportName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
           <Button x:Name="CopyReportPath" Grid.Column="1" Classes="tool" Content="Скопировать путь" Click="CopySavedReportPath" />

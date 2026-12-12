@@ -19,18 +19,19 @@ internal sealed partial class JournalColorRulesWindow : Window
     private readonly Func<JournalColorSettings, string?> save;
     private readonly CheckBox automatic = new()
     {
-        Name = "JournalColorEnabledCheck", Content = "Включить подсветку", VerticalAlignment = VerticalAlignment.Center
+        Name = "JournalColorEnabledCheck", Content = "Применять правила подсветки", VerticalAlignment = VerticalAlignment.Center
     };
     private readonly StackPanel ruleList = new() { Name = "JournalColorRulesList", Spacing = 3 };
     private readonly StackPanel ruleEditor = new() { Name = "JournalColorRuleEditor", Spacing = 10 };
     private readonly StackPanel conditions = new() { Name = "JournalColorConditions", Spacing = 6 };
-    private readonly TextBlock feedback = Note();
+    private readonly TextBlock feedback = ValidationNote("JournalColorFeedback");
+    private readonly TextBlock paused = Note("После сохранения правила не будут применяться.");
     private readonly Button apply;
     private readonly Button addRule;
     private readonly Button addCondition;
     private TextBox? nameInput;
     private TextBlock? selectedName;
-    private Border? selectedSwatch;
+    private Action? refreshPalette;
     private int selectedIndex;
 
     internal JournalColorRulesWindow(JournalColorSettings initial, (string Name, string Value)[] palette,
@@ -56,19 +57,24 @@ internal sealed partial class JournalColorRulesWindow : Window
         MinHeight = 370;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        automatic.HorizontalAlignment = HorizontalAlignment.Right;
+        automatic.HorizontalAlignment = HorizontalAlignment.Left;
         automatic.IsChecked = initial.Enabled;
-        AutomationProperties.SetName(automatic, "Включить автоматическую подсветку для журнала");
+        AutomationProperties.SetName(automatic, (string)automatic.Content!);
+        const string help = "Если снять флажок, правила перестанут применяться после сохранения. Ручные отметки сохранятся.";
+        ToolTip.SetTip(automatic, help);
+        AutomationProperties.SetHelpText(automatic, help);
+        paused.Name = "JournalColorPaused";
+        AutomationProperties.SetLiveSetting(paused, AutomationLiveSetting.Polite);
         automatic.IsCheckedChanged += (_, _) => UpdateSave();
 
         addRule = Button("Добавить правило", AddRule);
         addRule.Name = "JournalColorAddRuleButton";
-        var left = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 8 };
+        var left = new Grid { RowDefinitions = new("Auto,Auto,*"), RowSpacing = 8 };
         Add(left, addRule, 0);
-        Add(left, BuildReorderableList(), 1);
-        var orderedPriority = Note("Цвет задаёт первое совпавшее включённое правило сверху.");
+        var orderedPriority = Note("Чем выше правило в списке, тем выше его приоритет.");
         orderedPriority.Name = "JournalColorOrderedPriority";
-        Add(left, orderedPriority, 2);
+        Add(left, orderedPriority, 1);
+        Add(left, BuildReorderableList(), 2);
 
         var workspace = new Grid { ColumnDefinitions = new("220,*"), ColumnSpacing = 12 };
         Add(workspace, Panel(left), 0);
@@ -83,14 +89,16 @@ internal sealed partial class JournalColorRulesWindow : Window
         addCondition.HorizontalAlignment = HorizontalAlignment.Left;
         Add(workspace, scroll, 0, 1);
 
-        apply = Button("Сохранить правила", Save, primary: true);
+        apply = Button("Сохранить", Save, primary: true);
         apply.Name = "JournalColorSaveButton";
         var cancel = Button("Отмена", () => Close());
         cancel.IsCancel = true;
-        var layout = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 12, Margin = new Thickness(14) };
-        Add(layout, automatic, 0);
-        Add(layout, workspace, 1);
-        Add(layout, Footer(feedback, cancel, apply), 2);
+        var actions = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 10 };
+        Add(actions, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { automatic, paused } }, 0);
+        Add(actions, Row(cancel, apply), 0, 1);
+        var layout = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 12, Margin = new Thickness(14) };
+        Add(layout, workspace, 0);
+        Add(layout, new StackPanel { Spacing = 6, Children = { feedback, actions } }, 1);
         Content = layout;
 
         KeyDown += (_, e) =>
@@ -99,6 +107,11 @@ internal sealed partial class JournalColorRulesWindow : Window
             e.Handled = true;
             if (apply.IsEnabled) Save();
         };
+        if (Application.Current is App app)
+        {
+            app.PropertyChanged += OnThemeChanged;
+            Closed += (_, _) => app.PropertyChanged -= OnThemeChanged;
+        }
         Closed += (_, _) => CancelRuleDrag();
         Opened += (_, _) =>
         {
@@ -145,6 +158,14 @@ internal sealed partial class JournalColorRulesWindow : Window
         else addRule.Focus(method);
     }
 
+    private void OnThemeChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != App.CurrentThemeKeyProperty) return;
+        foreach (var rule in rules)
+            ruleControls[rule.Id].Swatch.Background = new SolidColorBrush(JournalColorPaint.SwatchColor(rule.Color, rule.EffectiveMode));
+        refreshPalette?.Invoke();
+    }
+
     private void RenderSelection()
     {
         RenderRuleList();
@@ -155,23 +176,31 @@ internal sealed partial class JournalColorRulesWindow : Window
     private void RenderRuleList()
     {
         ruleList.Children.Clear();
-        ruleValidation.Clear();
+        ruleControls.Clear();
         selectedName = null;
-        selectedSwatch = null;
         for (int i = 0; i < rules.Count; i++)
         {
             var rule = rules[i];
             var enabled = new CheckBox { IsChecked = rule.Enabled, VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(enabled, $"Включить правило {rule.Name}");
+            var swatch = Swatch();
+            swatch.Background = new SolidColorBrush(JournalColorPaint.SwatchColor(rule.Color, rule.EffectiveMode));
+            var name = Label(rule.Name);
+            void UpdateAppearance()
+            {
+                bool active = enabled.IsChecked == true;
+                name.Classes.Set("muted", !active);
+                swatch.Opacity = active ? 1 : .5;
+            }
+            UpdateAppearance();
             enabled.IsCheckedChanged += (_, _) =>
             {
                 int index = RuleIndex(rule.Id);
                 if (index < 0) return;
                 rules[index] = rules[index] with { Enabled = enabled.IsChecked == true };
+                UpdateAppearance();
                 UpdateSave();
             };
-            var swatch = Swatch(rule.Color);
-            var name = Label(rule.Name);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             var invalid = ValidationNote("JournalColorRuleError", "!");
             invalid.FontWeight = FontWeight.Bold;
@@ -193,12 +222,12 @@ internal sealed partial class JournalColorRulesWindow : Window
             };
             if (i == selectedIndex)
             {
+                line.Classes.Add("selected");
                 line.Bind(Grid.BackgroundProperty, new DynamicResourceExtension("JournalHighlight"));
                 selectedName = name;
-                selectedSwatch = swatch;
             }
             AutomationProperties.SetName(choose, rule.Name);
-            ruleValidation[rule.Id] = (choose, invalid);
+            ruleControls[rule.Id] = (choose, invalid, swatch);
             choose.Click += (_, _) =>
             {
                 int index = RuleIndex(rule.Id);
@@ -225,6 +254,7 @@ internal sealed partial class JournalColorRulesWindow : Window
 
     private void RenderEditor()
     {
+        refreshPalette = null;
         nameInput = null;
         nameError = null;
         conditionRows.Clear();
@@ -252,12 +282,12 @@ internal sealed partial class JournalColorRulesWindow : Window
             UpdateSave();
         };
         var schemeColor = new SolidColorBrush(Color.Parse(rule.Color));
-        var color = BuildColorPicker(rule.Color, value =>
+        var textColor = new SolidColorBrush();
+        var color = BuildColorPicker(rule.Color, textColor, value =>
         {
             if (Selected is not { } current) return;
             rules[selectedIndex] = current with { Color = value };
             schemeColor.Color = Color.Parse(value);
-            if (selectedSwatch != null) selectedSwatch.Background = Brush.Parse(value);
             UpdateSave();
         });
 
@@ -265,7 +295,7 @@ internal sealed partial class JournalColorRulesWindow : Window
         var nameField = Field("Название", input);
         nameError = ValidationNote("JournalColorNameError");
         nameField.Children.Add(nameError);
-        var mode = BuildModePicker(rule, schemeColor);
+        var mode = BuildModePicker(rule, schemeColor, textColor);
         mode.MinWidth = 198;
         var modeField = Field("Выделение", mode);
         var colorField = Field("Цвет", color);
@@ -288,9 +318,17 @@ internal sealed partial class JournalColorRulesWindow : Window
             fields.Children.Move(compact ? 1 : 2, compact ? 2 : 1);
         };
         ruleEditor.Children.Add(fields);
-        var heading = Label("Все условия должны выполняться");
-        heading.FontWeight = FontWeight.SemiBold;
-        ruleEditor.Children.Add(heading);
+        string[] matchOptions = ["Выполняются все условия", "Выполняется любое условие"];
+        var match = Choices(matchOptions, matchOptions[rule.MatchAny ? 1 : 0], "Условия применения правила");
+        match.Name = "JournalColorMatch";
+        match.HorizontalAlignment = HorizontalAlignment.Left;
+        match.SelectionChanged += (_, _) =>
+        {
+            if (match.SelectedIndex < 0 || Selected is not { } current || current.Id != rule.Id) return;
+            rules[selectedIndex] = current with { MatchAny = match.SelectedIndex == 1 };
+            UpdateSave();
+        };
+        ruleEditor.Children.Add(match);
         ruleEditor.Children.Add(missingConditions);
         ruleEditor.Children.Add(conditions);
         ruleEditor.Children.Add(addCondition);
@@ -302,8 +340,9 @@ internal sealed partial class JournalColorRulesWindow : Window
         UpdateValidation();
         bool valid = rules.All(rule => rule.IsValid);
         apply.IsEnabled = valid && (automatic.IsChecked != initial.Enabled || !rules.SequenceEqual(initial.Rules));
-        string validation = valid ? "" : "Исправьте отмеченные правила.";
-        if (feedback.Text != validation) Message(feedback, validation, valid ? "Muted" : "Error");
+        paused.IsVisible = automatic.IsChecked != true;
+        feedback.Text = valid ? null : "Исправьте отмеченные правила.";
+        feedback.IsVisible = !valid;
     }
 
     private void Save()
@@ -311,13 +350,16 @@ internal sealed partial class JournalColorRulesWindow : Window
         if (!apply.IsEnabled) return;
         var error = save(new() { Enabled = automatic.IsChecked == true, Rules = rules.ToArray() });
         if (error == null) Close();
-        else Message(feedback, error, "Error");
+        else
+        {
+            feedback.Text = error;
+            feedback.IsVisible = true;
+        }
     }
 
-    private static Border Swatch(string color) => new()
+    private static Border Swatch() => new()
     {
-        Width = 12, Height = 12, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center,
-        Background = Brush.Parse(color)
+        Width = 12, Height = 12, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center
     };
 
     private static string FieldLabel(JournalColorField field) => field switch

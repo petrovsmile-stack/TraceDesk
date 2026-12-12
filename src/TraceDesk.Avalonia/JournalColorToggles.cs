@@ -139,7 +139,7 @@ public sealed class JournalColorToggles : Grid
                 choices.Children.Add(toggle.Button);
             }
         }
-        var duplicateIds = rules.GroupBy(rule => (rule.Name, Color.Parse(rule.Color)))
+        var duplicateIds = rules.GroupBy(rule => (rule.Name, JournalColorPaint.SwatchColor(rule.Color, rule.EffectiveMode)))
             .Where(group => group.Count() > 1).SelectMany(group => group).Select(rule => rule.Id).ToHashSet();
         for (int i = 0; i < rules.Length; i++) toggles[i].Update(rules[i], i + 1, duplicateIds.Contains(rules[i].Id));
     }
@@ -285,7 +285,7 @@ public sealed class JournalColorToggles : Grid
 
         internal void Update(JournalColorRule rule)
         {
-            var color = Brush.Parse(rule.Color);
+            var color = new SolidColorBrush(JournalColorPaint.SwatchColor(rule.Color, rule.EffectiveMode));
             circle.Fill = rule.Enabled ? color : Brushes.Transparent;
             circle.Stroke = rule.Enabled ? null : color;
             circle.StrokeThickness = rule.Enabled ? 0 : 2;

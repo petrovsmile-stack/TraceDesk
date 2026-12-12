@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
+using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
@@ -17,16 +18,17 @@ internal sealed partial class JournalColorRulesWindow
 {
     private const int PaletteColumns = 5;
 
-    private Button BuildColorPicker(string value, Action<string> change)
+    private Button BuildColorPicker(string value, SolidColorBrush textColor, Action<string> change)
     {
         int selected = Array.FindIndex(palette, choice => choice.Value.Equals(value, StringComparison.OrdinalIgnoreCase));
-        var chip = Swatch(value);
+        var chip = Swatch();
         chip.Name = "JournalColorSelectedSwatch";
         chip.Width = 22;
         chip.Height = 16;
         var picker = new Button
         {
             Name = "JournalColorRuleSwatch", Classes = { "tool" }, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Content = new DockPanel
             {
@@ -37,20 +39,20 @@ internal sealed partial class JournalColorRulesWindow
         var swatches = new UniformGrid { Name = "JournalColorPalette", Columns = PaletteColumns, ColumnSpacing = 4, RowSpacing = 4 };
         var flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedRight, Content = swatches };
         picker.Flyout = flyout;
-        var marks = new List<IconGlyph>(palette.Length);
+        var samples = new List<(Border Swatch, IconGlyph Mark)>(palette.Length);
         for (int i = 0; i < palette.Length; i++)
         {
             int index = i;
             var (name, color) = palette[index];
-            var sample = Swatch(color);
+            var sample = Swatch();
             sample.Width = 23;
             sample.Height = 20;
             var mark = new IconGlyph
             {
-                Kind = "Check", Foreground = Brushes.Black, Width = 14, Height = 14,
+                Kind = "Check", Width = 14, Height = 14,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
-            marks.Add(mark);
+            samples.Add((sample, mark));
             sample.Child = mark;
             var option = new Button
             {
@@ -69,8 +71,8 @@ internal sealed partial class JournalColorRulesWindow
                 if (selected != index)
                 {
                     selected = index;
-                    UpdateSelection();
                     change(color);
+                    UpdateSelection();
                 }
                 flyout.Hide();
                 picker.Focus(NavigationMethod.Tab);
@@ -106,19 +108,28 @@ internal sealed partial class JournalColorRulesWindow
             e.Handled = true;
             if ((uint)next < (uint)swatches.Children.Count) swatches.Children[next].Focus(NavigationMethod.Tab);
         }, RoutingStrategies.Tunnel);
+        refreshPalette = UpdateSelection;
         UpdateSelection();
         return picker;
 
         void UpdateSelection()
         {
-            for (int i = 0; i < marks.Count; i++)
+            if (Selected is not { } rule) return;
+            textColor.Color = JournalColorPaint.SwatchColor(rule.Color, JournalColorMode.CellText);
+            for (int i = 0; i < samples.Count; i++)
             {
-                marks[i].IsVisible = i == selected;
+                var (sample, mark) = samples[i];
+                var paint = JournalColorPaint.SwatchColor(palette[i].Value, rule.EffectiveMode);
+                sample.Background = new SolidColorBrush(paint);
+                mark.IsVisible = i == selected;
+                mark.Foreground = JournalColorPaint.Contrast(paint, Colors.White) > JournalColorPaint.Contrast(paint, Colors.Black)
+                    ? Brushes.White : Brushes.Black;
                 AutomationProperties.SetItemStatus(swatches.Children[i], i == selected ? "Выбран" : null);
             }
             if (selected < 0) return;
             string name = palette[selected].Name;
-            chip.Background = Brush.Parse(palette[selected].Value);
+            chip.Background = samples[selected].Swatch.Background;
+            ruleControls[rule.Id].Swatch.Background = chip.Background;
             AutomationProperties.SetItemStatus(picker, name);
             ToolTip.SetTip(picker, name);
         }

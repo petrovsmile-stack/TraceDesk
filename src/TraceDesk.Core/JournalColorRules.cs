@@ -77,6 +77,7 @@ internal sealed record JournalColorCondition(JournalColorField Field, JournalCol
 internal sealed record JournalColorRule(Guid Id, string Name, string Color, bool Enabled, JournalColorCondition[] Conditions)
 {
     public JournalColorMode Mode { get; init; } = JournalColorMode.RowAndMarker;
+    public bool MatchAny { get; init; }
     internal JournalColorMode EffectiveMode => Enum.IsDefined(Mode) ? Mode : JournalColorMode.RowAndMarker;
 
     internal bool IsValid => Id != Guid.Empty && !string.IsNullOrWhiteSpace(Name) && Conditions is { Length: > 0 }
@@ -125,15 +126,13 @@ internal sealed class JournalColorMatcher
         Dictionary<JournalColorField, string?>? payload = null;
         foreach (var (rule, conditions) in activeRules)
         {
-            bool matches = true;
+            bool matches = false;
             foreach (var condition in conditions)
             {
                 token.ThrowIfCancellationRequested();
-                if (!Matches(row, condition, ref payload))
-                {
-                    matches = false;
-                    break;
-                }
+                matches = Matches(row, condition, ref payload);
+                // ИЛИ завершается при первом совпадении, И — при первом несовпадении.
+                if (matches == rule.MatchAny) break;
             }
             if (matches) return rule;
         }

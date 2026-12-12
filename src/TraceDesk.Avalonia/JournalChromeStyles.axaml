@@ -177,7 +177,8 @@
     <Setter Property="Opacity" Value="0" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
-  <Style Selector="Grid.journalColorEditorRule:pointerover Button.journalColorRemoveRule,
+  <Style Selector="Grid.journalColorEditorRule.selected Button.journalColorRemoveRule,
+                   Grid.journalColorEditorRule:pointerover Button.journalColorRemoveRule,
                    Button.journalColorRemoveRule:focus-visible">
     <Setter Property="Opacity" Value="1" />
     <Setter Property="IsHitTestVisible" Value="True" />

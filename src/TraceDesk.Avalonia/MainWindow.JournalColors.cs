@@ -155,6 +155,7 @@ public sealed partial class MainWindow
     {
         if (e.Property != App.CurrentThemeKeyProperty) return;
         endpointTextBrushes.Clear();
+        JournalColorTogglesButton.Update(journalConfig.RowColors);
         RefreshJournalColorVisuals();
     }
 
@@ -173,15 +174,15 @@ public sealed partial class MainWindow
         bool marked = manual || TryJournalColor(rule?.Color, out color);
         JournalColorMode? mode = marked ? manual ? JournalColorMode.RowAndMarker : rule!.EffectiveMode : null;
         bool showMarker = mode is JournalColorMode.RowAndMarker or JournalColorMode.LeftMarker;
-        byte opacity = manual ? (byte)52 : ActualThemeVariant == ThemeVariant.Dark ? (byte)46 : (byte)36;
-        var tint = Color.FromArgb(opacity, color.R, color.G, color.B);
+        bool dark = ActualThemeVariant == ThemeVariant.Dark;
+        var tint = manual ? Color.FromArgb(52, color.R, color.G, color.B) : JournalColorPaint.Tint(color, dark);
         if (mode is JournalColorMode.RowAndMarker or JournalColorMode.RowBackground)
             visual.Background = new SolidColorBrush(tint);
         else visual.ClearValue(DataGridRow.BackgroundProperty);
 
         visual.Classes.Set("journalColorRowBackground", mode == JournalColorMode.RowBackground);
         visual.SetValue(JournalColorPaint.SelectedBackgroundProperty, mode == JournalColorMode.RowBackground
-            ? new SolidColorBrush(JournalColorPaint.Blend(JournalSelectionSurface(), tint)) : null);
+            ? new SolidColorBrush(JournalColorPaint.Blend(JournalColorPaint.SelectionSurface(dark), tint)) : null);
         visual.SetValue(JournalColorPaint.CellBackgroundProperty,
             mode == JournalColorMode.CellBackground ? new SolidColorBrush(tint) : null);
         visual.SetValue(JournalColorPaint.CellTextProperty, mode == JournalColorMode.CellText ? EndpointTextBrush(color) : null);
@@ -218,21 +219,11 @@ public sealed partial class MainWindow
         ToolTip.SetTip(marker, hint);
     }
 
-    private Color JournalSurface() => JournalResourceColor("Surface",
-        ActualThemeVariant == ThemeVariant.Dark ? Colors.Black : Colors.White);
-
-    private Color JournalSelectionSurface() =>
-        JournalColorPaint.Blend(JournalSurface(), JournalResourceColor("JournalHighlight", Colors.Transparent));
-
-    private static Color JournalResourceColor(string key, Color fallback) =>
-        Application.Current?.Resources.TryGetResource(key, null, out object? value) == true && value is ISolidColorBrush brush
-            ? brush.Color : fallback;
-
     private IBrush EndpointTextBrush(Color color)
     {
         if (!endpointTextBrushes.TryGetValue(color, out var brush))
             endpointTextBrushes[color] = brush = new SolidColorBrush(
-                JournalColorPaint.ReadableText(color, JournalSurface(), JournalSelectionSurface()));
+                JournalColorPaint.EndpointColor(color, ActualThemeVariant == ThemeVariant.Dark));
         return brush;
     }
 
@@ -255,6 +246,8 @@ public sealed partial class MainWindow
     }
 
     private void OpenJournalColorRules(object? sender, RoutedEventArgs e) => _ = EditJournalColorRules();
+
+    private void DismissJournalColorNotice(object? sender, RoutedEventArgs e) => JournalColorPausedNotice.IsVisible = false;
 
     private async Task EditJournalColorRules(Exchange? seed = null, Guid? selected = null)
     {
@@ -285,6 +278,7 @@ public sealed partial class MainWindow
         }
         journalConfig = updated;
         RebuildJournalColors();
+        JournalColorPausedNotice.IsVisible = !settings.Enabled;
         return null;
     }
 }

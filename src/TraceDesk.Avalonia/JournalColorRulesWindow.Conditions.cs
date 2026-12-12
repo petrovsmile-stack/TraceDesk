@@ -17,7 +17,7 @@ internal sealed partial class JournalColorRulesWindow
     private const string MissingCondition = "Добавьте хотя бы одно условие.";
     private readonly TextBlock missingConditions = ValidationNote("JournalColorMissingConditions", MissingCondition);
     private readonly List<ConditionRow> conditionRows = [];
-    private readonly Dictionary<Guid, (Button Choose, TextBlock Mark)> ruleValidation = [];
+    private readonly Dictionary<Guid, (Button Choose, TextBlock Mark, Border Swatch)> ruleControls = [];
     private TextBlock? nameError;
     private bool narrowConditions;
 
@@ -68,7 +68,7 @@ internal sealed partial class JournalColorRulesWindow
             var field = Choices(fieldNames, FieldLabel(condition.Field), $"Поле условия {index + 1}");
             var comparison = Choices([], "", $"Сравнение в условии {index + 1}");
             var value = Input(condition.Value, $"Значение условия {index + 1}");
-            var delete = Button("×", () => RemoveCondition(index));
+            var delete = IconButton("Clear", $"Удалить условие {index + 1}", () => RemoveCondition(index));
             var row = new ConditionRow(index + 1, field, comparison, value, delete);
             conditionRows.Add(row);
 
@@ -151,7 +151,7 @@ internal sealed partial class JournalColorRulesWindow
         for (int i = 0; i < rules.Count; i++)
         {
             var rule = rules[i];
-            if (!ruleValidation.TryGetValue(rule.Id, out var item)) continue;
+            if (!ruleControls.TryGetValue(rule.Id, out var item)) continue;
             string? error = RuleError(rule);
             item.Mark.IsVisible = error != null;
             string? status = i == selectedIndex ? "Выбрано" : null;
@@ -227,8 +227,6 @@ internal sealed partial class JournalColorRulesWindow
             value.Name = $"JournalColorValue{number}";
             Error = ValidationNote($"JournalColorValueError{number}");
             valueArea = new StackPanel { Spacing = 3, Children = { value, Error, bodyHint } };
-            AutomationProperties.SetName(delete, $"Удалить условие {number}");
-            ToolTip.SetTip(delete, $"Удалить условие {number}");
             delete.VerticalAlignment = VerticalAlignment.Top;
             field.VerticalAlignment = comparison.VerticalAlignment = VerticalAlignment.Top;
             field.HorizontalAlignment = comparison.HorizontalAlignment = HorizontalAlignment.Stretch;

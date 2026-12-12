@@ -36,8 +36,8 @@ internal static partial class JournalColorChecks
         editor.MouseMove(OwnerPoint(editor, first));
         wait(() => remove.Opacity == 1 && remove.IsHitTestVisible);
         Check(choose.Bounds == originalNameBounds, "revealing the cross keeps the name in place");
-        Check(RemoveRuleButton(rows[2]).Opacity == 0,
-            "hovering another row exposes only its cross even with the edited row focused");
+        Check(RemoveRuleButton(rows[2]) is { Opacity: 1, IsHitTestVisible: true },
+            "the selected rule keeps its delete button while another row is hovered");
         foreach (var row in rows)
         {
             var selection = ChooseRule(row);
@@ -47,6 +47,14 @@ internal static partial class JournalColorChecks
         }
         Check(rows[2].Background is ISolidColorBrush brush && brush.Color != Colors.Transparent,
             "the selected rule keeps a filled row background");
+        var check = rows[2].Children.OfType<CheckBox>().Single();
+        var label = ChooseRule(rows[2]).GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Самовывоз");
+        check.IsChecked = false;
+        Check(label.Classes.Contains("muted") && ChooseRule(rows[2]).IsEffectivelyEnabled,
+            "a disabled rule stays editable and its name is muted even when selected");
+        Capture(editor, screenshots, "manager-disabled-rule.png");
+        check.IsChecked = true;
+        Check(!label.Classes.Contains("muted"), "re-enabling the rule restores the normal label");
         Capture(editor, screenshots, "manager-row-hover.png");
         MouseRulePress(editor, OwnerPoint(editor, remove));
         MouseRuleRelease(editor, OwnerPoint(editor, remove));

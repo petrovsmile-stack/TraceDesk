@@ -29,6 +29,8 @@ internal static partial class JournalColorChecks
         var stored = ReadSettings().Rules[0];
         var legacy = JsonSerializer.SerializeToNode(stored)!.AsObject();
         legacy.Remove("Mode");
+        legacy.Remove("MatchAny");
+        Check(legacy.Deserialize<JournalColorRule>()?.MatchAny == false, "rules stored without a match option still require all conditions");
         Check(legacy.Deserialize<JournalColorRule>()?.Mode == defaultMode && stored.Mode == defaultMode,
             "old JSON and new rules default to row background and marker");
         JournalColorSettings ReadSettings() => JsonNode.Parse(File.ReadAllText(file))!["RowColors"]!.Deserialize<JournalColorSettings>()!;
@@ -61,6 +63,13 @@ internal static partial class JournalColorChecks
         Check(picker.Focus(NavigationMethod.Tab), "the mode selector is available by keyboard");
         KeyRule(editor, Key.Down, PhysicalKey.ArrowDown);
         wait(() => picker.SelectedIndex == 1);
+        ToolTip.SetIsOpen(picker, true);
+        var preview = ((StackPanel)ToolTip.GetTip(picker)!).Children.OfType<Border>().Single();
+        wait(() => preview.Child is Grid { Bounds.Width: > 0 });
+        Check(IsTint(((Grid)preview.Child!).Background) &&
+            preview.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "/api/orders/42"),
+            "the highlight tooltip previews a request in the draft mode and color");
+        ToolTip.SetIsOpen(picker, false);
         Check(Solid(Marker(winner)?.Background) == teal, "changing a mode in the draft preserves the current mark");
         KeyRule(editor, Key.Escape, PhysicalKey.Escape);
         wait(() => !editor.IsVisible);
@@ -95,7 +104,7 @@ internal static partial class JournalColorChecks
                     var baseline = DefaultTextColor();
                     var surface = Resource("Surface");
                     var selection = JournalColorPaint.Blend(surface, Resource("JournalHighlight"));
-                    var textColor = JournalColorPaint.ReadableText(teal, surface, selection);
+                    var textColor = JournalColorPaint.EndpointColor(teal, theme == "Harbor");
                     foreach (bool selected in new[] { false, true })
                     {
                         journal.SelectedItem = selected ? winner : unmatched;
@@ -192,7 +201,7 @@ internal static partial class JournalColorChecks
             wait(HasWinner);
             Check(JournalColorPaint.GetCellText(Row(winner)!) != null, "pausing restores ordinary text and resuming reapplies the mode");
             mark("Синий");
-            wait(() => Solid(Marker(winner)?.Background) == Color.Parse("#58BFF3"));
+            wait(() => Solid(Marker(winner)?.Background) == Color.Parse("#4276ED"));
             Check(JournalColorPaint.GetCellText(Row(winner)!) == null, "manual row markup removes automatic text styling");
             mark("Сбросить");
             wait(() => HasWinner() && Marker(winner) == null && JournalColorPaint.GetCellText(Row(winner)!) != null);
