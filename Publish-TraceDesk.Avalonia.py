@@ -21,9 +21,12 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = "TraceDesk.Avalonia"
 APP = "TraceDesk"
 UPDATER = "TraceDesk.Updater"
-RIDS = ("win-x64", "osx-arm64", "osx-x64")
+RIDS = ("win-x64", "osx-arm64", "osx-x64", "linux-x64")
 JQ_VERSION = "1.8.2"
-JQ_HASH = "a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627"
+JQ_ASSETS = {
+    "win-x64": ("jq-windows-amd64.exe", "a6fc67fedaf9128a3309a1e2ebb8b986aeccf70122ee46d2cb4849e423f0c627"),
+    "linux-x64": ("jq-linux-amd64", "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"),
+}
 AVALONIA_NOTICES = ("Avalonia-LICENSE.txt", "Avalonia-NOTICE.md")
 VENDORED_NOTICES = {
     **{f"Avalonia{suffix}/11.3.13": AVALONIA_NOTICES for suffix in (
@@ -47,7 +50,7 @@ PACKAGE_NOTICES = {
     "SkiaSharp": ("LICENSE.txt", "THIRD-PARTY-NOTICES.txt"),
     "HarfBuzzSharp": ("LICENSE.txt",),
     **{f"{name}.NativeAssets.{platform}": ("LICENSE.txt", "THIRD-PARTY-NOTICES.txt")
-       for name in ("SkiaSharp", "HarfBuzzSharp") for platform in ("Win32", "macOS")},
+       for name in ("SkiaSharp", "HarfBuzzSharp") for platform in ("Win32", "macOS", "Linux")},
 }
 
 
@@ -133,23 +136,24 @@ def add_notices(manifest, package_folders, rid, destination):
         else:
             raise ValueError(f"Add the license and notices for {component} before publishing.")
         copy_and_list(component.removeprefix("runtimepack."), files)
-    if rid == "win-x64":
+    if rid in JQ_ASSETS:
         copy_and_list(f"jq/{JQ_VERSION}", [bundled("jq.txt"), bundled("Oniguruma-LICENSE.txt")])
     index.extend(["", "System SQLite copyright information: https://sqlite.org/copyright.html", ""])
     (destination / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(index), encoding="utf-8")
 
 
-def add_windows_jq(publish_dir, stage):
-    jq = ROOT / ".tools" / "jq.exe"
+def add_jq(publish_dir, stage, rid):
+    asset, checksum = JQ_ASSETS[rid]
+    jq = ROOT / ".tools" / ("jq.exe" if rid == "win-x64" else asset)
     if not jq.is_file():
-        jq = stage / "jq.exe"
-        url = f"https://github.com/jqlang/jq/releases/download/jq-{JQ_VERSION}/jq-windows-amd64.exe"
+        jq = stage / asset
+        url = f"https://github.com/jqlang/jq/releases/download/jq-{JQ_VERSION}/{asset}"
         with urlopen(url, timeout=60) as download, jq.open("wb") as file:
             shutil.copyfileobj(download, file)
     with jq.open("rb") as file:
-        if hashlib.file_digest(file, "sha256").hexdigest() != JQ_HASH:
+        if hashlib.file_digest(file, "sha256").hexdigest() != checksum:
             raise ValueError(f"Unexpected SHA-256 for {jq}")
-    shutil.copyfile(jq, publish_dir / "jq.exe")
+    shutil.copyfile(jq, publish_dir / ("jq.exe" if rid == "win-x64" else "jq"))
 
 
 def add_mac_metadata(contents, version):
@@ -175,7 +179,7 @@ def add_mac_metadata(contents, version):
     raise ValueError("TraceDesk.ico needs a 256×256 PNG entry for the macOS icon.")
 
 
-def write_zip(bundle, archive_path, executable, licenses):
+def write_zip(bundle, archive_path, programs, licenses):
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for path in sorted(bundle.rglob("*")):
             if not path.is_file():
@@ -183,15 +187,17 @@ def write_zip(bundle, archive_path, executable, licenses):
             relative = path.relative_to(bundle.parent).as_posix()
             info = zipfile.ZipInfo.from_file(path, relative)
             info.create_system = 3
-            mode = 0o755 if path == executable or path.name == UPDATER or path.suffix.lower() in (".exe", ".dylib") else 0o644
+            runnable = path in programs or path.suffix.lower() in (".exe", ".dylib")
+            mode = 0o755 if runnable else 0o644
             info.external_attr = (stat.S_IFREG | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             with path.open("rb") as source, archive.open(info, "w") as target:
                 shutil.copyfileobj(source, target)
     with zipfile.ZipFile(archive_path) as archive:
-        executable_info = archive.getinfo(executable.relative_to(bundle.parent).as_posix())
-        if executable_info.external_attr >> 16 & 0o111 != 0o111:
-            raise ValueError(f"Missing executable permissions in {archive_path}")
+        for program in programs:
+            info = archive.getinfo(program.relative_to(bundle.parent).as_posix())
+            if info.external_attr >> 16 & 0o111 != 0o111:
+                raise ValueError(f"Missing executable permissions for {info.filename} in {archive_path}")
         for file in licenses.iterdir():
             if archive.read(file.relative_to(bundle.parent).as_posix()) != file.read_bytes():
                 raise ValueError(f"Missing or different notice in {archive_path}: {file.name}")
@@ -205,15 +211,23 @@ def build(args, rid, stage):
     manifest = json.loads((published / f"{APP}.deps.json").read_text(encoding="utf-8-sig"))
     version, = (component.split("/", 1)[1] for component, details in manifest["libraries"].items()
                 if details["type"] == "project" and component.startswith(f"{APP}/"))
-    if rid == "win-x64":
+    if rid in ("win-x64", "linux-x64"):
         bundle = stage / f"TraceDesk-{rid}"
         published.rename(bundle)
+        licenses = bundle / "licenses"
         if args.build_log:
             print("      Adding jq and third-party licenses...", flush=True)
-        add_windows_jq(bundle, stage)
-        executable = bundle / f"{APP}.exe"
-        licenses = bundle / "licenses"
-        runtime = bundle / "coreclr.dll"
+        add_jq(bundle, stage, rid)
+        if rid == "win-x64":
+            executable = bundle / f"{APP}.exe"
+            runtime = bundle / "coreclr.dll"
+        else:
+            (bundle / "jq.exe").unlink(missing_ok=True)
+            executable = bundle / APP
+            runtime = bundle / "libcoreclr.so"
+            for name in ("libSkiaSharp.so", "libHarfBuzzSharp.so"):
+                if not (bundle / name).is_file():
+                    raise FileNotFoundError(f"Missing Linux native library: {name}")
     else:
         bundle = stage / "TraceDesk.app"
         contents = bundle / "Contents"
@@ -228,13 +242,21 @@ def build(args, rid, stage):
     if not executable.is_file() or not runtime.is_file():
         raise FileNotFoundError(f"Incomplete self-contained publish for {rid}")
     add_notices(manifest, packages, rid, licenses)
-    updater_publish, _ = publish(args, rid, stage / "updater", UPDATER, (
-        "-p:PublishTrimmed=true", "-p:TrimMode=full",
-        "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true",
-    ))
-    updater = UPDATER + (".exe" if rid == "win-x64" else "")
-    shutil.copyfile(updater_publish / updater, executable.parent / updater)
-    install_manifest = bundle if rid == "win-x64" else bundle / "Contents" / "Resources"
+    programs = [executable]
+    # UpdateBundle.Current only supports in-app installation on Windows and macOS.
+    if rid == "linux-x64":
+        programs.append(bundle / "jq")
+        if (bundle / "createdump").is_file():
+            programs.append(bundle / "createdump")
+    else:
+        updater_publish, _ = publish(args, rid, stage / "updater", UPDATER, (
+            "-p:PublishTrimmed=true", "-p:TrimMode=full",
+            "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true",
+        ))
+        updater = UPDATER + (".exe" if rid == "win-x64" else "")
+        shutil.copyfile(updater_publish / updater, executable.parent / updater)
+        programs.append(executable.parent / updater)
+    install_manifest = licenses.parent
     files = sorted(path.relative_to(bundle).as_posix() for path in bundle.rglob("*") if path.is_file())
     (install_manifest / ".tracedesk-install-files").write_text("\n".join(files) + "\n", encoding="utf-8")
     if args.bundle_directory is not None:
@@ -251,14 +273,14 @@ def build(args, rid, stage):
         shutil.copytree(bundle, destination)
         return destination
     archive_path = stage / f"TraceDesk-{version}-{rid}.zip"
-    write_zip(bundle, archive_path, executable, licenses)
+    write_zip(bundle, archive_path, programs, licenses)
     return archive_path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dotnet", default="dotnet", help="Path to the .NET 10 SDK executable.")
-    parser.add_argument("--rid", action="append", choices=RIDS, help="Build this target. Defaults to all three.")
+    parser.add_argument("--rid", action="append", choices=RIDS, help="Build this target. Defaults to all platforms.")
     parser.add_argument("--source", action="append", default=[], help="Optional NuGet source for restore.")
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts", help="Destination for the ZIP archives.")
     parser.add_argument("--bundle-directory", type=Path,
