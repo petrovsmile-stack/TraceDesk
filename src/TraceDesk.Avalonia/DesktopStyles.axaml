@@ -220,8 +220,8 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Border.workspacePill">
-    <Setter Property="CornerRadius" Value="5" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
     <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Padding" Value="0,0,2,0" />
@@ -230,8 +230,7 @@
     <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
   </Style>
   <Style Selector="Border.workspacePill.current">
-    <Setter Property="Background" Value="{DynamicResource Selection}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Border.workspacePill Button.workspaceTitle, Border.workspacePill Button.workspaceClose">
     <Setter Property="Background" Value="Transparent" />
@@ -239,7 +238,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
   </Style>
   <Style Selector="Border.workspacePill.current Button.workspaceTitle, Border.workspacePill.current Button.workspaceClose">
-    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="Border.workspacePill.current Button.workspaceTitle">
     <Setter Property="FontWeight" Value="SemiBold" />

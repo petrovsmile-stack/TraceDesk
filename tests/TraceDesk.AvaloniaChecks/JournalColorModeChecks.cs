@@ -130,11 +130,11 @@ internal static partial class JournalColorChecks
                         if (selected)
                         {
                             var outline = Selection(winningRow);
-                            Check(outline.StrokeThickness == 1 && Solid(outline.Stroke) == Resource("JournalOutline") &&
+                            Check(outline.StrokeThickness == 0 && outline.RadiusX == 0 && outline.RadiusY == 0 &&
                                 (mode == JournalColorMode.RowBackground
                                     ? Solid(outline.Fill) != Resource("JournalHighlight") && HasPaintedSelection(owner, winningRow, Solid(outline.Fill))
                                     : Solid(outline.Fill) == Resource("JournalHighlight")),
-                                $"the selected {theme} row preserves the normal outline in {mode}");
+                                $"the selected {theme} row preserves the full-width highlight in {mode}");
                         }
                     }
                     if (mode == JournalColorMode.CellText)

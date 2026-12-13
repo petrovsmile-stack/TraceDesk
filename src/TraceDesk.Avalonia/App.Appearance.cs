@@ -6,7 +6,7 @@ using Avalonia.Media;
 namespace TraceDesk.Avalonia;
 
 internal sealed record AppearanceSettings(string Font = "Системный", string CodeFont = "Системный",
-    int FontSize = 13, int Scale = 100)
+    int FontSize = 13, int Scale = 100, bool Compact = false)
 {
     internal static readonly int[] FontSizes = [11, 12, 13, 14, 15, 16, 18, 20];
     internal static readonly int[] Scales = [80, 90, 100, 110, 125, 150];
@@ -24,13 +24,25 @@ internal sealed record AppearanceSettings(string Font = "Системный", st
 public sealed partial class App
 {
     private double interfaceScale = 1;
-    private int interfaceFontSize = 13;
 
-    private void SetJournalMetrics(int size, bool studio)
+    private void SetJournalMetrics(int size, bool compact)
     {
-        Resources["GridFontSize"] = (double)(studio ? size : size - 1);
-        Resources["JournalRowHeight"] = (double)size + (studio ? 18 : 11);
-        Resources["JournalHeaderHeight"] = (double)size + (studio ? 20 : 13);
+        Resources["GridFontSize"] = (double)size;
+        double rowHeight = size + (compact ? 11d : 18d);
+        Resources["JournalRowHeight"] = rowHeight;
+        Resources["JournalHeaderHeight"] = rowHeight + 2;
+        Resources["FeedRowHeight"] = 2d * size + (compact ? 25 : 33);
+        Resources["FeedInsets"] = new Thickness(10, compact ? 2 : 6);
+        Resources["JournalToolbarHeight"] = compact ? 44d : 54d;
+        Resources["JournalSearchHeight"] = compact ? 28d : 32d;
+        Resources["BrandTitleSize"] = compact ? 14d : 18d;
+        Resources["BrandMarkSize"] = compact ? 12d : 14d;
+        Resources["BrandWaveSize"] = compact ? 10d : 12d;
+        Resources["SourceHeadingSize"] = size + 1d;
+        double caption = 35 + size * 4;
+        Resources["PacketTabMargin"] = new Thickness(caption, 2, 34, 2);
+        Resources["PacketTreeTabMargin"] = new Thickness(caption, 2, 62, 2);
+        Resources["PacketSocketTabMargin"] = new Thickness(caption, 2, 152, 2);
     }
 
     internal void ApplyAppearance(AppearanceSettings settings)
@@ -39,9 +51,7 @@ public sealed partial class App
         Resources["UiFont"] = ResolveFont(settings.Font, code: false);
         Resources["CodeFont"] = ResolveFont(settings.CodeFont, code: true);
         Resources["UiFontSize"] = (double)size;
-        Resources["SourceHeadingSize"] = size + 1d;
-        interfaceFontSize = size;
-        SetJournalMetrics(size, CurrentThemeKey == "Studio");
+        SetJournalMetrics(size, settings.Compact);
         Resources["SecondaryFontSize"] = Math.Max(11d, size - 1);
         Resources["CodeFontSize"] = (double)size;
         interfaceScale = AppearanceSettings.Scales.Contains(settings.Scale) ? settings.Scale / 100d : 1;
@@ -53,7 +63,8 @@ public sealed partial class App
     {
         if (name != AppearanceSettings.SystemFont && AppearanceSettings.IsInstalled(name))
             return new FontFamily(name);
-        return code ? new FontFamily("Consolas, Menlo, monospace") : FontFamily.Default;
+        if (code) return new FontFamily("Consolas, Menlo, monospace");
+        return OperatingSystem.IsWindows() ? new FontFamily("Segoe UI") : FontFamily.Default;
     }
 
     private void ScaleContent(Window window)

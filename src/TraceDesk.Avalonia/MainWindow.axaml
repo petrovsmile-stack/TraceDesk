@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:core="using:TraceDesk.Core"
         xmlns:local="using:TraceDesk.Avalonia"
-        x:Class="TraceDesk.Avalonia.MainWindow" Classes.studio="{DynamicResource StudioThemeActive}"
+        x:Class="TraceDesk.Avalonia.MainWindow"
         Title="TraceDesk" Width="1360" Height="820" MinWidth="830" MinHeight="480">
   <Window.Resources>
     <local:JournalFormat x:Key="JournalFormat" />
@@ -87,7 +87,7 @@
       <StackPanel x:Name="CaptionBrand" Orientation="Horizontal" Spacing="6"
                   Margin="8,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
         <Border Classes="brandMark">
-          <local:IconGlyph Kind="Wave" StrokeThickness="2.4" Foreground="{DynamicResource OnAccent}" />
+          <local:IconGlyph Kind="Wave" StrokeThickness="2.4" Foreground="{DynamicResource BrandForeground}" />
         </Border>
         <TextBlock Classes="brandTitle" Text="TraceDesk" FontWeight="Bold" VerticalAlignment="Center" />
       </StackPanel>
@@ -124,6 +124,8 @@
             </MenuItem.Styles>
           </MenuItem>
           <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
+          <MenuItem x:Name="CompactModeMenu" Click="ToggleCompactMode"
+                    AutomationProperties.HelpText="Изменить высоту строк журнала, панели инструментов и размер заголовка." />
           <Separator />
           <MenuItem Header="Добавить вкладку журнала" local:IconGlyph.MenuIcon="Add" Click="AddJournalTab" />
           <MenuItem Header="Настроить столбцы…" local:IconGlyph.MenuIcon="Columns" Click="EditJournalColumns" />
@@ -198,7 +200,9 @@
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="5,3">
       <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
         <StackPanel x:Name="WorkspaceTabItems" Orientation="Horizontal" Spacing="4">
-          <Button x:Name="JournalTab" Classes="tool workspaceTab current" Content="Журнал" Click="ShowJournalWorkspace" />
+          <Border x:Name="JournalTabHeader" Classes="workspacePill current">
+            <Button x:Name="JournalTab" Classes="tool workspaceTitle" Content="Журнал" Click="ShowJournalWorkspace" />
+          </Border>
         </StackPanel>
       </ScrollViewer>
     </Border>
@@ -429,7 +433,7 @@
                 <DataGridTemplateColumn Header="Метод" SortMemberPath="Request.Method" Width="76" MinWidth="62">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
-                      <Border Classes="journalBadge" Background="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
+                      <Border Classes="journalBadge">
                         <TextBlock Text="{Binding Request.Method}" Margin="0" FontWeight="SemiBold"
                                    Foreground="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
                       </Border>
@@ -441,8 +445,7 @@
                     <DataTemplate x:DataType="core:Exchange">
                       <Border Classes="journalBadge journalStatus" Classes.tlsEvent="{Binding IsTlsFailure}"
                               Classes.socketOpen="{Binding Socket.ConnectionState, Converter={StaticResource JournalFormat}, ConverterParameter=SocketOpen, FallbackValue=False}"
-                              Classes.socketClosed="{Binding Socket.ConnectionState, Converter={StaticResource JournalFormat}, ConverterParameter=SocketClosed, FallbackValue=False}"
-                              Background="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBackground}">
+                              Classes.socketClosed="{Binding Socket.ConnectionState, Converter={StaticResource JournalFormat}, ConverterParameter=SocketClosed, FallbackValue=False}">
                         <StackPanel Orientation="Horizontal">
                           <TextBlock Text="{Binding ShortJournalStatus}" AutomationProperties.Name="{Binding JournalStatus}"
                                      ToolTip.Tip="{Binding JournalStatus}" Margin="0" FontSize="{DynamicResource SecondaryFontSize}"

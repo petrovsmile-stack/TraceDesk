@@ -1,9 +1,0 @@
-<Styles xmlns="https://github.com/avaloniaui">
-  <Style Selector="Button.captureMain.active">
-    <Setter Property="Background" Value="#403039" />
-    <Setter Property="Foreground" Value="{DynamicResource Error}" />
-  </Style>
-  <Style Selector="TextBox#HostSearch, TextBox#UrlSearch">
-    <Setter Property="CornerRadius" Value="7" />
-  </Style>
-</Styles>

@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Platform.Storage;
@@ -26,7 +25,8 @@ public sealed partial class App : Application
         ("Signal", "Сигнал", true), ("Paper", "Фарфор", false), ("Midnight", "Графит", true), ("Harbor", "Ночная гавань", true),
         ("Meadow", "Шалфей", false), ("Plum", "Слива", true),
         ("GrayLight", "Светло-серая", false), ("GrayMedium", "Серая", true),
-        ("GrayDark", "Тёмно-серая", true), ("Studio", "Студия", false)
+        ("GrayDark", "Тёмно-серая", true), ("Studio", "Студия", false),
+        ("Sapphire", "Сапфир", true), ("Violet", "Фиолетовая", true)
     ];
 
     internal static readonly DirectProperty<App, string> CurrentThemeKeyProperty =
@@ -135,11 +135,6 @@ public sealed partial class App : Application
     internal static readonly IReadOnlyDictionary<string, Dictionary<string, Color>> Palettes =
         Themes.ToDictionary(theme => theme.Key, theme => ReadPalette(theme.Key));
 
-    private readonly StyleInclude harborStyles = new(new Uri("avares://TraceDesk/"))
-    {
-        Source = new Uri("avares://TraceDesk/HarborStyles.axaml")
-    };
-
     private static Dictionary<string, Color> ReadPalette(string key)
     {
         using var stream = typeof(App).Assembly.GetManifestResourceStream("TraceDesk.Palette." + key)
@@ -193,15 +188,20 @@ public sealed partial class App : Application
         Resources["ComboBoxItemBackgroundSelectedPointerOver"] = Resources["Hover"];
         Resources["ComboBoxItemForegroundSelectedPointerOver"] = Resources["SelectionInk"];
         bool studio = theme.Key == "Studio";
+        bool modern = theme.Key is "Sapphire" or "Violet";
+        Resources["BrandForeground"] = Resources[modern ? "Ink" : "OnAccent"];
+        Resources["CaptureActiveBackground"] = theme.Key == "Harbor" ? Brush.Parse("#403039") : Brushes.Transparent;
+        Resources["CaptureActiveForeground"] = Resources[theme.Key == "Harbor" ? "Error" : "Ink"];
         bool signal = theme.Key == "Signal";
         Resources["SearchField"] = theme.Key switch
         {
             "Signal" => Brush.Parse("#0D1322"),
             "Harbor" => Brush.Parse("#303342"),
+            "Violet" or "Sapphire" => Resources["SurfaceAlt"],
             _ => Resources["Surface"]
         };
         Resources["JournalToolbarSurface"] = Resources[signal ? "Side" : studio ? "Canvas" : "Surface"];
-        Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources["SurfaceAlt"];
+        Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources[studio ? "Canvas" : "SurfaceAlt"];
         Resources["WindowCaptionDivider"] = new SolidColorBrush(palette["Muted"], 0.7);
         Resources["ModalScrimBrush"] = Brush.Parse(theme.Dark ? "#9905080E" : "#80263044");
         Resources["PacketTreeHover"] = new SolidColorBrush(palette["Hover"], 0.6);
@@ -214,6 +214,7 @@ public sealed partial class App : Application
             EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
             GradientStops = { new(Color.Parse("#2BD9EC"), 0), new(Color.Parse("#4D8DFF"), 1) }
         } : Resources["Accent"];
+        Resources["BrandBackground"] = studio ? Brush.Parse("#233C63") : Resources[modern ? "LogoInk" : "FilterPrimary"];
         Resources["FilterStatus1"] = Resources["Muted"];
         Resources["FilterStatus3"] = signal ? Brush.Parse("#79AAFF") : Resources["Accent"];
         Resources["FilterGroupAccent"] = signal ? Brush.Parse("#A89AFF") : Resources["Accent"];
@@ -236,20 +237,13 @@ public sealed partial class App : Application
             Resources[$"Comparison{side}Row"] = Tint(rowStrength);
             Resources[$"Comparison{side}Fragment"] = Tint(fragmentStrength);
         }
-        if (theme.Key == "Harbor")
-        {
-            if (!Styles.Contains(harborStyles)) Styles.Add(harborStyles);
-        }
-        else Styles.Remove(harborStyles);
-        Resources["StudioThemeActive"] = studio;
-        SetJournalMetrics(interfaceFontSize, studio);
-        var secondary = studio ? palette["Ink"] : signal ? palette["Muted"] :
+        var secondary = studio || modern ? palette["Ink"] : signal ? palette["Muted"] :
             theme.Dark ? Color.FromArgb(155, 255, 255, 255) : Color.Parse("#52555D");
         Resources["JournalText"] = new SolidColorBrush(secondary);
-        Resources["JournalDivider"] = Brush.Parse(signal ? "#80243049" : theme.Dark ? "#13FFFFFF" : "#18000000");
-        Resources["JournalHighlight"] = Brush.Parse(studio ? "#CFE1FF" : signal ? "#244D8DFF" : theme.Dark ? "#300A84FF" : "#201272BC");
-        Resources["JournalOutline"] = Brush.Parse(signal ? "#784D8DFF" : theme.Dark ? "#A30A84FF" : "#A31272BC");
-        JournalFormat.ApplyPalette(theme.Dark, secondary, studio);
+        Resources["JournalDivider"] = modern ? Resources["Line"] : Brush.Parse(signal ? "#80243049" : theme.Dark ? "#13FFFFFF" : "#18000000");
+        Resources["JournalHighlight"] = modern ? Resources["Selection"] : Brush.Parse(studio ? "#CFE1FF" : signal ? "#244D8DFF" : theme.Dark ? "#300A84FF" : "#201272BC");
+        Resources["JournalOutline"] = modern ? Resources["Accent"] : Brush.Parse(signal ? "#784D8DFF" : theme.Dark ? "#A30A84FF" : "#A31272BC");
+        JournalFormat.ApplyPalette(theme.Dark, secondary, modern);
         SetAndRaise(CurrentThemeKeyProperty, ref currentThemeKey, theme.Key);
     }
 }

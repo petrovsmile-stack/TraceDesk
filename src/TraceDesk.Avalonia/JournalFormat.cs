@@ -20,14 +20,14 @@ public sealed class JournalFormat : IValueConverter
     private static readonly SolidColorBrush getBackground = new(Color.Parse("#260A84FF"));
     private static readonly SolidColorBrush get = new(Color.Parse("#155ABC"));
 
-    internal static void ApplyPalette(bool dark, Color text, bool studio)
+    internal static void ApplyPalette(bool dark, Color text, bool modern)
     {
         ink.Color = text;
-        getBackground.Opacity = successBackground.Opacity = redirectBackground.Opacity = failureBackground.Opacity = studio ? 0 : 1;
-        get.Color = studio ? text : Color.Parse(dark ? "#6FB6FF" : "#155ABC");
-        success.Color = Color.Parse(dark ? "#4CD964" : "#147342");
+        getBackground.Color = Color.Parse(modern ? "#185FD7AE" : "#260A84FF");
+        get.Color = Color.Parse(modern ? "#5FD7AE" : dark ? "#6FB6FF" : "#155ABC");
+        success.Color = Color.Parse(modern ? "#5FD7AE" : dark ? "#4CD964" : "#147342");
         redirect.Color = Color.Parse(dark ? "#FFC270" : "#834600");
-        failure.Color = Color.Parse(dark ? "#FF827A" : "#AA2838");
+        failure.Color = Color.Parse(modern ? "#FF8EA2" : dark ? "#FF827A" : "#AA2838");
     }
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => (parameter, value) switch

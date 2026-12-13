@@ -40,6 +40,21 @@
       </Setter>
     </ControlTheme>
   </Styles.Resources>
+  <Style Selector="GridSplitter#SidebarSplitter, GridSplitter#InspectorSplitter, GridSplitter#PacketSplitter">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent">
+          <Border Name="DividerLine" Background="{DynamicResource Line}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="GridSplitter[ResizeDirection=Columns] /template/ Border#DividerLine">
+    <Setter Property="Width" Value="1" />
+  </Style>
+  <Style Selector="GridSplitter[ResizeDirection=Rows] /template/ Border#DividerLine">
+    <Setter Property="Height" Value="1" />
+  </Style>
   <Style Selector="DataGrid.compactJournal">
     <Setter Property="CellTheme" Value="{StaticResource JournalCellTheme}" />
     <Setter Property="RowHeight" Value="{DynamicResource JournalRowHeight}" />
@@ -59,12 +74,11 @@
   </Style>
   <Style Selector="DataGrid.compactJournal DataGridRow:selected /template/ Rectangle#BackgroundRectangle">
     <Setter Property="Fill" Value="{DynamicResource JournalHighlight}" />
-    <Setter Property="Stroke" Value="{DynamicResource JournalOutline}" />
-    <Setter Property="StrokeThickness" Value="1" />
-    <Setter Property="RadiusX" Value="6" />
-    <Setter Property="RadiusY" Value="6" />
+    <Setter Property="StrokeThickness" Value="0" />
+    <Setter Property="RadiusX" Value="0" />
+    <Setter Property="RadiusY" Value="0" />
     <Setter Property="Opacity" Value="1" />
-    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="Margin" Value="0" />
   </Style>
   <Style Selector="DataGrid.compactJournal DataGridRow.journalColorRowBackground:selected /template/ Rectangle#BackgroundRectangle">
     <Setter Property="Fill" Value="{Binding (local:JournalColorPaint.SelectedBackground), RelativeSource={RelativeSource Self}}" />
@@ -77,6 +91,7 @@
   </Style>
   <Style Selector="DataGrid.compactJournal Border.journalBadge">
     <Setter Property="Margin" Value="5,0" />
+    <Setter Property="Padding" Value="2,0" />
   </Style>
   <Style Selector="DataGrid.compactJournal Border.journalStatus.socketOpen, DataGrid.compactJournal Border.journalStatus.socketClosed">
     <Setter Property="Margin" Value="5,0,0,0" />
@@ -115,14 +130,11 @@
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Panel>
-          <Border Name="DurationTint" CornerRadius="12" Background="{TemplateBinding Background}" Opacity="0.14" />
-          <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0">
-            <Ellipse Width="6" Height="6" Fill="{TemplateBinding Background}" VerticalAlignment="Center" />
-            <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource Ink}"
-                       FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" Margin="0" />
-          </StackPanel>
-        </Panel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0">
+          <Ellipse Width="6" Height="6" Fill="{TemplateBinding Background}" VerticalAlignment="Center" />
+          <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource Ink}"
+                     FontSize="{DynamicResource SecondaryFontSize}" VerticalAlignment="Center" Margin="0" />
+        </StackPanel>
       </ControlTemplate>
     </Setter>
   </Style>
@@ -133,6 +145,7 @@
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="Padding" Value="9,2" />
     <Setter Property="Background" Value="{DynamicResource JournalHeaderSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
   <Style Selector="Button.tool.command">
@@ -210,13 +223,25 @@
     <Setter Property="Height" Value="28" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="MinWidth" Value="34" />
+    <Setter Property="Padding" Value="9,0" />
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command > local|IconGlyph">
+    <Setter Property="Width" Value="19" />
+    <Setter Property="Height" Value="19" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button.tool.command.inline, Grid.journalToolbar Button.tool.command.captureOptions">
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="Padding" Value="3,0" />
+  </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command.inline">
     <Setter Property="Height" Value="25" />
-    <Setter Property="Padding" Value="3,0" />
+  </Style>
+  <Style Selector="Button.captureMain.active">
+    <Setter Property="Background" Value="{DynamicResource CaptureActiveBackground}" />
+    <Setter Property="Foreground" Value="{DynamicResource CaptureActiveForeground}" />
   </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command.inline.compactSearchAction">
     <Setter Property="Width" Value="17" />
@@ -251,24 +276,25 @@
     <Setter Property="Opacity" Value="0.55" />
   </Style>
   <Style Selector="Grid.journalToolbar">
-    <Setter Property="MinHeight" Value="44" />
+    <Setter Property="MinHeight" Value="{DynamicResource JournalToolbarHeight}" />
   </Style>
   <Style Selector="TextBox.journalSearch">
     <Setter Property="CornerRadius" Value="8" />
   </Style>
-  <Style Selector="Border.brandMark, Border.filterBadge">
+  <Style Selector="Border.filterBadge">
     <Setter Property="Background" Value="{DynamicResource FilterPrimary}" />
   </Style>
   <Style Selector="Border.brandMark">
-    <Setter Property="Width" Value="12" />
-    <Setter Property="Height" Value="12" />
+    <Setter Property="Background" Value="{DynamicResource BrandBackground}" />
+    <Setter Property="Width" Value="{DynamicResource BrandMarkSize}" />
+    <Setter Property="Height" Value="{DynamicResource BrandMarkSize}" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="CornerRadius" Value="3" />
     <Setter Property="Padding" Value="1" />
   </Style>
   <Style Selector="Border.brandMark > local|IconGlyph">
-    <Setter Property="Width" Value="10" />
-    <Setter Property="Height" Value="10" />
+    <Setter Property="Width" Value="{DynamicResource BrandWaveSize}" />
+    <Setter Property="Height" Value="{DynamicResource BrandWaveSize}" />
   </Style>
   <Style Selector="Border.filterBadge">
     <Setter Property="CornerRadius" Value="8" />
@@ -311,23 +337,24 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="Grid.journalToolbar Grid.journalSearchBox">
-    <Setter Property="Height" Value="28" />
+    <Setter Property="Height" Value="{DynamicResource JournalSearchHeight}" />
   </Style>
   <Style Selector="Grid.journalSearchBox TextBox.journalSearch">
     <Setter Property="MinHeight" Value="0" />
   </Style>
   <Style Selector="TextBlock.brandTitle">
-    <Setter Property="FontSize" Value="14" />
+    <Setter Property="FontSize" Value="{DynamicResource BrandTitleSize}" />
   </Style>
   <Style Selector="Border.exchangeHeader">
-    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
-    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="Background" Value="{DynamicResource Canvas}" />
+    <Setter Property="Padding" Value="10,8" />
   </Style>
   <Style Selector="Border.exchangeAddress">
-    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Background" Value="Transparent" />
   </Style>
   <Style Selector="local|UrlPreview.exchangeUrl">
-    <Setter Property="FontFamily" Value="{DynamicResource CodeFont}" />
+    <Setter Property="FontFamily" Value="{DynamicResource UiFont}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
   <Style Selector="Border.windowCaption">
     <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />

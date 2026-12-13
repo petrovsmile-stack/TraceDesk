@@ -116,7 +116,6 @@ public sealed partial class MainWindow : Window
                 app.ApplyTheme(theme.Key);
                 File.WriteAllText(Path.Combine(directory, "theme.txt"), theme.Key);
                 UpdateCaptureStatus();
-                ApplyFilters();
                 comparisonPage?.UpdatePalette();
             });
             return item;

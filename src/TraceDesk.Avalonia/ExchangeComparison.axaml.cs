@@ -47,7 +47,7 @@ public sealed partial class ExchangeComparison : UserControl
     private ComparisonSyntax leftSyntax = ComparisonSyntax.Empty, rightSyntax = ComparisonSyntax.Empty;
     private IReadOnlyDictionary<ComparedLine, InlineComparison.Change[]> inlineChanges =
         FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
-    private GridLength candidateHeight = new(110);
+    private GridLength candidateHeight;
     private bool? showCandidates;
     private string summaryColor = "Muted";
     private IReadOnlyList<ComparedLine> Rows => comparison?.Rows ?? [];
@@ -63,6 +63,9 @@ public sealed partial class ExchangeComparison : UserControl
     public ExchangeComparison()
     {
         InitializeComponent();
+        // Leave room for three candidates, the header, row dividers and horizontal scrollbar.
+        double rowHeight = (double)Application.Current!.Resources["JournalRowHeight"]!;
+        candidateHeight = new GridLength(4 * rowHeight + 14);
         _ = new ComparisonRowLayout(LeftEditor, RightEditor);
         Candidates.ItemsSource = candidates;
         InitializeNavigation();

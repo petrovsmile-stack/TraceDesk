@@ -482,6 +482,10 @@ static void CheckJournalToolbarSizing(MainWindow owner)
     owner.UpdateLayout();
     var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
     var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var density = owner.FindControl<MenuItem>("CompactModeMenu")!;
+    Check(toolbar.Bounds.Height == 54 && search.Bounds.Height == 32, "the default toolbar uses Studio spacing");
+    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    owner.UpdateLayout();
     var actions = toolbar.GetVisualDescendants().OfType<Control>()
         .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel"));
     double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value.Y;
@@ -513,6 +517,9 @@ static void CheckJournalToolbarSizing(MainWindow owner)
         Check(bitmap.GetPixel((int)edge.X, (int)edge.Y) == background,
             $"{name} blends into the idle toolbar");
     }
+    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    owner.UpdateLayout();
+    Check(toolbar.Bounds.Height == 54, "turning compact mode off restores the default toolbar");
 }
 
 static void CheckRenderedCaptionBoundary(Window window, Border caption)
@@ -1610,6 +1617,11 @@ static void CheckCompactMainCaption(MainWindow owner)
     owner.Height = 480;
     buttons.SetCurrentValue(Visual.IsVisibleProperty, true);
     owner.UpdateLayout();
+    var density = owner.FindControl<MenuItem>("CompactModeMenu")!;
+    Check(label.FontSize == 18 && mark.Bounds.Size == new Size(14, 14) && menu.Bounds.Right < buttons.Bounds.Left,
+        "the default Studio title leaves room for the menu at the minimum width");
+    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    owner.UpdateLayout();
     Check(mark.Bounds.Size == new Size(12, 12) && mark.Padding == new Thickness(1) &&
         mark.CornerRadius == new CornerRadius(3) && mark.Child is IconGlyph wave &&
         wave.Bounds.Size == new Size(10, 10) && wave.StrokeThickness == 2.4 &&
@@ -1619,6 +1631,7 @@ static void CheckCompactMainCaption(MainWindow owner)
             b.Bounds.Size == new Size(44, 35) && b.Content is IconGlyph glyph && glyph.Bounds.Size == new Size(13, 13)) &&
         menu.Bounds.Right < buttons.Bounds.Left,
         "the 830-DIP main caption fits its menu, drag region and three window actions in 35 DIP");
+    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     foreach (int percent in new[] { 125, 150, 100 })
     {
         app.ApplyAppearance(new AppearanceSettings(Scale: percent));
@@ -1865,6 +1878,9 @@ static void CheckThemeMenu(MainWindow owner)
     void Choose(MenuItem item)
     {
         var level = TopLevel.GetTopLevel(item)!;
+        Wait(() => level.IsArrangeValid && item.IsArrangeValid && item.IsEffectivelyEnabled &&
+            level.InputHitTest(item.TranslatePoint(new Rect(item.Bounds.Size).Center, level)!.Value)
+                is Visual hit && (hit == item || item.IsVisualAncestorOf(hit)));
         var point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, level)!.Value;
         level.MouseMove(point);
         level.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
@@ -2304,6 +2320,10 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     }
     var header = owner.FindControl<StackPanel>("WorkspaceTabItems")!;
     var secondary = header.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Журнал 2");
+    var secondaryHeader = header.Children.OfType<Border>().Single(tab => tab.IsVisualAncestorOf(secondary));
+    var accent = Application.Current!.Resources["Accent"];
+    Check(secondaryHeader.BorderThickness == new Thickness(0, 0, 0, 2) && Equals(secondaryHeader.BorderBrush, accent),
+        "the selected secondary journal tab uses the accent underline");
     Rename("Телефон", secondary);
     Check(AutomationProperties.GetName(secondary) == "Телефон", "double-click renames an added journal tab");
     search.Text = "two";
@@ -2336,6 +2356,9 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     var primary = owner.FindControl<Button>("JournalTab")!;
     primary.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => search.Text == "one" && Equals(journal.SelectedItem, first));
+    var primaryHeader = owner.FindControl<Border>("JournalTabHeader")!;
+    Check(primaryHeader.BorderThickness == new Thickness(0, 0, 0, 2) && Equals(primaryHeader.BorderBrush, accent) &&
+        !Equals(secondaryHeader.BorderBrush, accent), "the underline follows the active journal tab");
     Rename("Основной журнал", primary);
     Check(Equals(primary.Content, "Основной журнал") && AutomationProperties.GetName(primary) == "Основной журнал",
         "double-click renames the primary journal tab");
@@ -3972,9 +3995,8 @@ static void CheckJournalInspector(MainWindow owner)
         owner.UpdateLayout();
         row = grid.GetVisualDescendants().OfType<DataGridRow>().Single(r => Equals(r.DataContext, grid.SelectedItem));
         highlight = row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Rectangle>().Single(r => r.Name == "BackgroundRectangle");
-        var studio = theme == "Studio";
-        Check(grid.RowHeight == (studio ? 31 : 24) && highlight.RadiusX == (studio ? 0 : 6) &&
-            highlight.StrokeThickness == (studio ? 0 : 1), $"journal row spacing and selection follow {theme} (height {grid.RowHeight}, radius {highlight.RadiusX}, stroke {highlight.StrokeThickness})");
+        Check(grid.RowHeight == 31 && highlight.RadiusX == 0 && highlight.StrokeThickness == 0,
+            $"journal row spacing and selection geometry stay unchanged in {theme}");
     }
     grid.CurrentColumn = grid.Columns[1];
     grid.Focus();

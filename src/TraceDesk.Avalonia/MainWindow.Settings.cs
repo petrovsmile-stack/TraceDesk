@@ -84,7 +84,7 @@ public sealed partial class MainWindow
             SoftHighlight = journalConfig.SoftComparisonHighlight,
             InspectJsonFields = journalConfig.InspectComparisonJsonFields
         };
-        if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(journalConfig.Appearance);
+        ApplyJournalAppearance();
         RequestInspector.ConfigureTabVisibility(journalConfig.RequestInspectorTabs, tabs =>
         {
             journalConfig = journalConfig with { RequestInspectorTabs = tabs };
@@ -440,6 +440,22 @@ public sealed partial class MainWindow
         comparisonPage?.UpdatePalette(refreshCandidates: true);
     }
 
+    private void ApplyJournalAppearance()
+    {
+        var appearance = journalConfig.Appearance;
+        if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(appearance);
+        CompactModeMenu.Header = appearance.Compact ? "Выключить компактный режим" : "Включить компактный режим";
+        IconGlyph.SetMenuIcon(CompactModeMenu, appearance.Compact ? "RoomyRows" : "CompactRows");
+    }
+
+    private void ToggleCompactMode(object? sender, RoutedEventArgs e)
+    {
+        var appearance = journalConfig.Appearance;
+        journalConfig = journalConfig with { Appearance = appearance with { Compact = !appearance.Compact } };
+        ApplyJournalAppearance();
+        SaveJournalConfiguration();
+    }
+
     private async void EditAppearance(object? sender, RoutedEventArgs e)
     {
         var current = journalConfig.Appearance;
@@ -468,11 +484,14 @@ public sealed partial class MainWindow
         };
         if (!await Dialog("Шрифт и масштаб", panel, "Применить", draft: () =>
             (font.SelectedIndex, codeFont.SelectedIndex, size.SelectedIndex, scale.SelectedIndex))) return;
-        var appearance = new AppearanceSettings((string)font.SelectedItem!, (string)codeFont.SelectedItem!,
-            sizes[size.SelectedIndex], scales[scale.SelectedIndex]);
+        var appearance = current with
+        {
+            Font = (string)font.SelectedItem!, CodeFont = (string)codeFont.SelectedItem!,
+            FontSize = sizes[size.SelectedIndex], Scale = scales[scale.SelectedIndex]
+        };
         journalConfig = journalConfig with { Appearance = appearance };
         SaveJournalConfiguration();
-        if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(appearance);
+        ApplyJournalAppearance();
     }
 
     private async void EditGeneralSettings(object? sender, RoutedEventArgs e)

@@ -75,7 +75,7 @@ public sealed partial class MainWindow
         else if (page is SummaryPage summary) ActivateJournal(summary.OwnerPane);
         ToolWorkspaces.IsVisible = !isJournal;
         JournalToolbarBand.IsVisible = JournalWorkspace.IsVisible = JournalStatistics.IsVisible = isJournal;
-        JournalTab.Classes.Set("current", page == null);
+        JournalTabHeader.Classes.Set("current", page == null);
         foreach (var tab in workTabs)
         {
             bool selected = tab.Page == page;
