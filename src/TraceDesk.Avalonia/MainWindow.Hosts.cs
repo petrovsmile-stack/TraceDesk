@@ -321,6 +321,8 @@ public sealed partial class MainWindow
     {
         var include = (journalConfig.IncludeHostsEnabled ? journalConfig.IncludeHosts : []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var exclude = (journalConfig.ExcludeHostsEnabled ? journalConfig.ExcludeHosts : []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        IncludeHostsIndicator.IsVisible = include.Count > 0;
+        ExcludeHostsIndicator.IsVisible = exclude.Count > 0;
         session.IncludeInJournal = include.Count + exclude.Count == 0 ? null
             : host => !exclude.Contains(host) && (include.Count == 0 || include.Contains(host));
     }

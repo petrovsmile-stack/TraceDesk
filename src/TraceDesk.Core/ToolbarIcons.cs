@@ -5,6 +5,7 @@ internal static class ToolbarIcons
     internal static readonly IReadOnlyDictionary<string, string> Paths = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Wave"] = "M2,12 H6 L9,4 L13,20 L16,12 H22",
+        ["Steps"] = "M6,9 A3,3 0 1 1 6,3 A3,3 0 1 1 6,9 M9,6 H17 A3,3 0 0 1 17,12 H7 A3,3 0 0 0 7,18 H15 M18,21 A3,3 0 1 1 18,15 A3,3 0 1 1 18,21",
         ["Request"] = "M5,19 L19,5 M6,5 H19 V18",
         ["Response"] = "M19,5 L5,19 M18,19 H5 V6",
         ["Phone"] = "M7,2 H17 Q19,2 19,4 V20 Q19,22 17,22 H7 Q5,22 5,20 V4 Q5,2 7,2 Z M11,18.5 H13",

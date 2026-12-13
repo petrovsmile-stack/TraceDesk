@@ -346,9 +346,57 @@ public sealed partial class MainWindow : Window
 
     private bool IsJournalToolbarCompact => JournalToolbar.Bounds.Width is > 0 and < 980;
 
+    private bool compactFooter;
+    private string footerCount = "";
+    private (long Used, int Limit) footerSize;
+
+    private void UpdateFooterLayout(object? sender, SizeChangedEventArgs e)
+    {
+        double width = FooterContent.Bounds.Width;
+        double font = CountLabel.FontSize;
+        double tools = ToolIndicators.DesiredSize.Width;
+        double capture = CaptureSummary.DesiredSize.Width;
+        double statistics = AutoScroll.DesiredSize.Width + JournalStatistics.DesiredSize.Width;
+        // Reserve room for the full labels even while their shorter versions are displayed.
+        double expanded = capture + statistics + tools + (tools > 0 ? 23 : 0) +
+            (compactFooter && JournalStatistics.IsVisible ? 8 * font : 0);
+        bool compact = width < Math.Max(72 * font, expanded + 4 * font);
+        if (compactFooter != compact)
+        {
+            compactFooter = compact;
+            DisplayFooterStatistics();
+        }
+        if (systemProxy?.ActiveTarget is { } target) ShowProxyStatus(target);
+
+        bool separateStats = compact && width < capture + statistics + 10;
+        bool separateTools = compact && tools > 0 && width < tools + 12 * font;
+        FooterDivider.IsVisible = compact;
+        ToolDivider.IsVisible = !compact && tools > 0 && JournalStatistics.IsVisible;
+        Grid.SetColumnSpan(CaptureSummary, separateStats ? 5 : 1);
+        Grid.SetRow(AutoScroll, separateStats ? 1 : 0);
+        Grid.SetRow(JournalStatistics, separateStats ? 1 : 0);
+        Grid.SetRow(Feedback, compact ? 3 : 0);
+        Grid.SetColumn(Feedback, compact ? 0 : 1);
+        Grid.SetColumnSpan(Feedback, compact ? 5 : 1);
+        Feedback.Margin = compact ? new Thickness(0, 0, separateTools || tools == 0 ? 0 : tools + 10, 0) : new Thickness(10, 0);
+        Grid.SetRow(ToolGroup, compact ? (separateTools ? 4 : 3) : 0);
+        Grid.SetColumn(ToolGroup, compact ? 0 : 3);
+        Grid.SetColumnSpan(ToolGroup, compact ? 5 : 1);
+        ToolGroup.MinHeight = compact ? 23 : 0;
+    }
+
+    private void DisplayFooterStatistics()
+    {
+        CountLabel.Text = compactFooter ? footerCount : $"Показано {footerCount}";
+        if (footerSize.Limit == 0) return;
+        string used = JournalFormat.FormatBytes(footerSize.Used);
+        if (compactFooter && used.EndsWith(" МБ", StringComparison.Ordinal)) used = used[..^3];
+        SizeLabel.Text = $"{used} / {footerSize.Limit:N0} МБ";
+    }
+
     private void UpdateJournalToolbarLayout(object? sender, SizeChangedEventArgs e)
     {
-        CaptureLabel.IsVisible = FilterLabel.IsVisible = !IsJournalToolbarCompact;
+        StepsLabel.IsVisible = CaptureLabel.IsVisible = FilterLabel.IsVisible = !IsJournalToolbarCompact;
         UpdateUrlSearchLayout();
     }
 
@@ -642,7 +690,8 @@ public sealed partial class MainWindow : Window
     private void UpdateCounts()
     {
         RefreshTrafficSummary();
-        CountLabel.Text = $"Показано {visibleEntries.Count:N0} из {entries.Count:N0}";
+        footerCount = $"{visibleEntries.Count:N0} из {entries.Count:N0}";
+        DisplayFooterStatistics();
         UpdateReproductionStepRows();
         UpdateEmptyJournal();
         int sourceCount = selectedDevices.Count == 0 ? entries.Count : selectedDevices.Sum(id => deviceCounts.GetValueOrDefault(id));
@@ -657,13 +706,15 @@ public sealed partial class MainWindow : Window
         {
             var (usedBytes, diskBytes, limitMegabytes) = await Task.Run(session.ReadJournalStorage);
             if (closing) return;
-            SizeLabel.Text = $"{JournalFormat.FormatBytes(usedBytes)} / {limitMegabytes:N0} МБ";
+            footerSize = (usedBytes, limitMegabytes);
+            DisplayFooterStatistics();
             journalDiskSizeTip.Text = $"На диске: {JournalFormat.FormatBytes(diskBytes)}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
             if (closing) return;
-            SizeLabel.Text = $"— / {session.JournalLimits.Megabytes:N0} МБ";
+            footerSize = (-1, session.JournalLimits.Megabytes);
+            DisplayFooterStatistics();
             journalDiskSizeTip.Text = "На диске: —";
         }
         finally { refreshingJournalSize = false; }

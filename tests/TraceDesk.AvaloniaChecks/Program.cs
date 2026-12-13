@@ -86,6 +86,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-footer"] or ["--verify-footer", _])
+    {
+        CheckJournalFooter(owner, args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args.Length == 0 || args is ["--verify-pause-queue"] or ["--verify-pause-queue", _])
     {
         PauseQueueChecks.Run(owner, Field<TraceSession>(owner, "session").Rules, Wait, args.Length == 2 ? args[1] : null);
@@ -1611,6 +1616,8 @@ static void CheckProxymanImport(MainWindow owner, string directory)
         && cfg.GetProperty("ExcludeHosts").EnumerateArray().Select(v => v.GetString()).ToHashSet().SetEquals(["block.test", "extra.test"])
         && !cfg.GetProperty("IncludeHostsEnabled").GetBoolean() && session.InspectHosts.Contains("tls.test"),
         "journal policies, pinned hosts and HTTPS selection are applied separately");
+    Check(!owner.FindControl<Button>("IncludeHostsIndicator")!.IsVisible && owner.FindControl<Button>("ExcludeHostsIndicator")!.IsVisible,
+        "only the enabled host list appears in the footer after import");
     using var prefs = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory,"window.json")));
     Check(prefs.RootElement.GetProperty("Port").GetInt32() == 18222, "proxy port persists");
     Apply(0);
@@ -2063,6 +2070,79 @@ static void CheckDevices(MainWindow owner, string profile)
     Check(Choice(second).IsChecked == false, "clear resets the device selection in inactive tabs too");
 }
 
+static void CheckJournalFooter(MainWindow owner, string? screenshots)
+{
+    T Find<T>(string name) where T : Control => owner.FindControl<T>(name)!;
+    var footer = Find<Border>("JournalFooter");
+    var capture = Find<TextBlock>("CaptureState");
+    var address = Find<Button>("Listener");
+    var feedback = Find<TextBlock>("Feedback");
+    var scroll = Find<CheckBox>("AutoScroll");
+    var count = Find<TextBlock>("CountLabel");
+    var size = Find<TextBlock>("SizeLabel");
+    var buttons = Find<Panel>("ToolIndicators").Children.OfType<Button>().ToArray();
+    var target = new SystemProxyTarget("test", "Прокси текущего пользователя");
+    var app = (App)Application.Current!;
+    app.ApplyTheme("Harbor");
+    Field<DispatcherTimer>(owner, "journalSizeTimer").Stop();
+    Wait(() => !Field<bool>(owner, "refreshingJournalSize"));
+    // Use fixed readings without starting capture or changing the system proxy.
+    const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+    typeof(MainWindow).GetField("footerCount", flags)!.SetValue(owner, "116 из 418");
+    typeof(MainWindow).GetField("footerSize", flags)!.SetValue(owner, (34_510_000L, 150));
+    Call(owner, "DisplayFooterStatistics");
+    capture.Text = "Захват включён · Windows с localhost";
+    address.Content = "192.168.1.224:9090";
+    Find<Avalonia.Controls.Shapes.Ellipse>("CaptureLight").Fill = (IBrush)app.Resources["Live"]!;
+    buttons.Single(b => b.Classes.Contains("pauseIndicator")).Content = "Ⅱ На паузе · 2";
+    string[] labels = ["Хосты ✓", "Хосты ✕", "Брейкпоинты", "Подмены", "Задержка", "Скрипты", "Ⅱ На паузе · 2"];
+    Check(buttons.Select(button => button.Content).SequenceEqual(labels), "the pause queue follows all rule and host indicators");
+
+    Rect Bounds(Control control) => new(control.TranslatePoint(default, footer)!.Value, control.Bounds.Size);
+    bool Fits(Control control) => control.IsEffectivelyVisible && Bounds(control) is { Width: > 0, X: >= 0, Y: >= 0 } rect &&
+        rect.Right <= footer.Bounds.Width && rect.Bottom <= footer.Bounds.Height;
+    bool InOrder(params Control[] row) => row.All(Fits) && row.Zip(row.Skip(1)).All(pair =>
+        Bounds(pair.First).Right <= Bounds(pair.Second).Left &&
+        Math.Abs(Bounds(pair.First).Center.Y - Bounds(pair.Second).Center.Y) <= 1);
+
+    foreach (var active in new[] { false, true })
+    foreach (var width in new[] { 830, 1360 })
+    {
+        bool compact = width == 830;
+        owner.Width = width;
+        foreach (var button in buttons) button.IsVisible = active;
+        Wait(() => footer.Bounds.Width == width && (!active || buttons.All(b => b.Bounds.Width > 0)));
+        owner.UpdateLayout();
+        Call(owner, "ShowProxyStatus", target);
+        using var frame = owner.CaptureRenderedFrame();
+        string name = $"footer-{width}-{(active ? "on" : "off")}";
+        if (screenshots != null)
+        {
+            Directory.CreateDirectory(screenshots);
+            using var image = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(footer.Bounds.Size, 1));
+            image.Render(footer);
+            image.Save(Path.Combine(screenshots, name + ".png"));
+        }
+        var tools = buttons.Where(b => b.IsEffectivelyVisible).ToArray();
+        Check(footer.Bounds.Height == (compact ? 60 : 32) && Find<Border>("FooterDivider").IsVisible == compact &&
+            feedback.Text == (compact ? target.Name : active ? "" : $"Системный прокси подключён · {target.Name}") &&
+            tools.Length == (active ? labels.Length : 0) && count.Text == (compact ? "116 из 418" : "Показано 116 из 418") &&
+            size.Text == (compact ? "34,51 / 150 МБ" : "34,51 МБ / 150 МБ"), $"{name} height, labels and divider");
+        Check(compact ? InOrder(capture, address, scroll, count, size) && InOrder([feedback, .. tools]) &&
+                Bounds(feedback).Top > Bounds(scroll).Bottom :
+            InOrder([capture, address, scroll, .. tools, count, size]), $"{name} has the expected row order without clipping");
+    }
+    owner.Width = 1140;
+    Wait(() => footer.Bounds.Width == 1140 && Find<Border>("FooterDivider").IsVisible);
+    foreach (var button in buttons) button.IsVisible = button.Name is "IncludeHostsIndicator" or "ExcludeHostsIndicator";
+    Wait(() => !Find<Border>("FooterDivider").IsVisible);
+    Call(owner, "ShowProxyStatus", target);
+    Check(feedback.Text == target.Name, "fewer tools make room for a single row and the short proxy status");
+    feedback.Text = "Журнал сохранён";
+    Call(owner, "ShowProxyStatus", target);
+    Check(feedback.Text == "Журнал сохранён", "proxy status preserves other feedback");
+}
+
 static void CheckHostUpdates(MainWindow owner)
 {
     var session = Field<TraceSession>(owner, "session");
@@ -2262,6 +2342,31 @@ static void CheckHostUpdates(MainWindow owner)
     Wait(() => Host().IsChecked == false && PathChoice("/projects").IsChecked == false);
     session.Remove(session.Snapshot().Where(row => row.Path is "/projects/inco" or "/projects2").Select(row => row.Id));
     Call(owner, "RefreshJournal");
+
+    var include = owner.FindControl<Button>("IncludeHostsIndicator")!;
+    var exclude = owner.FindControl<Button>("ExcludeHostsIndicator")!;
+    Check(!include.IsVisible && !exclude.IsVisible, "empty host lists have no footer indicators");
+    Call(owner, "MarkJournalHost", "a.test", true);
+    Check(include.IsVisible && !exclude.IsVisible, "adding an allowed host shows its indicator");
+    Call(owner, "MarkJournalHost", "b.test", false);
+    Check(include.IsVisible && Equals(include.Content, "Хосты ✓") && exclude.IsVisible && Equals(exclude.Content, "Хосты ✕"),
+        "both host list indicators show distinct labels");
+    double previousWidth = owner.Width;
+    owner.Width = owner.MinWidth;
+    Wait(() => owner.Bounds.Width == owner.MinWidth && exclude.Bounds.Width > 0);
+    Check(exclude.TranslatePoint(new Point(exclude.Bounds.Width, 0), owner)!.Value.X <= owner.ClientSize.Width,
+        "both host lists fit in the narrow journal footer");
+    owner.Width = previousWidth;
+    exclude.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var settings = owner.OwnedWindows.Single(w => w.Title == "Настройки");
+    Wait(() => settings.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.Text == "b.test"));
+    settings.Close();
+    Wait(() => !settings.IsVisible);
+    Call(owner, "MarkJournalHost", "a.test", false);
+    Check(!include.IsVisible && exclude.IsVisible, "moving the last allowed host hides only its indicator");
+    Call(owner, "MarkJournalHost", "a.test", false);
+    Call(owner, "MarkJournalHost", "b.test", false);
+    Check(!include.IsVisible && !exclude.IsVisible, "removing the last excluded host clears the footer");
 }
 
 static void CheckImportedFileSources(MainWindow owner)

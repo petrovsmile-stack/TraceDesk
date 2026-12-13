@@ -2,6 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Automation;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using System.Globalization;
 using TraceDesk.Core;
 
 namespace TraceDesk.Avalonia;
@@ -23,17 +25,33 @@ public sealed partial class MainWindow
 
         bool started = !session.Running;
         if (started && !await StartCaptureWithHttps()) return;
+        await EnableSystemCapture(systemProxy, target, captureLocalhost, stopOnFailure: started);
+    }
+
+    private async Task EnableSystemCapture(SystemProxyConnection proxy, SystemProxyTarget target, bool captureLocalhost, bool stopOnFailure)
+    {
         int port = session.Port;
         try
         {
-            await Task.Run(() => systemProxy.Enable(target, port, captureLocalhost));
-            Feedback.Text = $"Системный прокси подключён · {target.Name}";
+            await Task.Run(() => proxy.Enable(target, port, captureLocalhost));
+            ShowProxyStatus(target);
         }
         catch
         {
-            if (started && !systemProxy.OwnsRecovery) await session.StopAsync();
+            if (stopOnFailure && !proxy.OwnsRecovery) await session.StopAsync();
             throw;
         }
+    }
+
+    private void ShowProxyStatus(SystemProxyTarget target)
+    {
+        string connected = $"Системный прокси подключён · {target.Name}";
+        if (!string.IsNullOrEmpty(Feedback.Text) && Feedback.Text != connected && Feedback.Text != target.Name) return;
+        var face = new Typeface(Feedback.FontFamily, Feedback.FontStyle, Feedback.FontWeight, Feedback.FontStretch);
+        bool Fits(string text) => new FormattedText(text, CultureInfo.CurrentUICulture, Feedback.FlowDirection,
+            face, Feedback.FontSize, Feedback.Foreground).Width <= Feedback.Bounds.Width;
+        if (!compactFooter && Fits(connected)) Feedback.Text = connected;
+        else Feedback.Text = compactFooter || Fits(target.Name) ? target.Name : "";
     }
 
     private void OpenCaptureOptions(object? sender, RoutedEventArgs e)
