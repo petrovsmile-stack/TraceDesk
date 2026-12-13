@@ -132,9 +132,15 @@ internal static class JournalPresentationChecks
             "Feed keeps selection and uses two lines per request");
         Check(window.FindControl<GridSplitter>("InspectorSplitter")!.ResizeDirection == GridResizeDirection.Columns,
             "Feed opens details on the right");
-        var icons = window.GetVisualDescendants().OfType<IconGlyph>().Where(icon => icon.Name == "SourceSymbol" && icon.IsEffectivelyVisible)
-            .Select(icon => icon.Kind).ToHashSet();
-        Check(icons.IsSupersetOf(["Applications", "Phone", "Web", "Laptop"]), "Application and device icons are visible");
+        var applications = window.FindControl<StackPanel>("ApplicationChoices")!.Children.OfType<CheckBox>();
+        Control? AppIcon(string name) => applications.Single(box => AutomationProperties.GetName(box) == name)
+            .GetVisualDescendants().OfType<Control>().SingleOrDefault(c => c.IsEffectivelyVisible && c is Image or IconGlyph);
+        Check(AppIcon("Chrome") is Image { Source: not null } chrome && AppIcon("Edge") is Image { Source: not null } edge &&
+            !ReferenceEquals(chrome.Source, edge.Source) && AppIcon("Nova · Android") is IconGlyph { Kind: "Applications" },
+            "Feed shows distinct browser logos and the default application icon");
+        var devices = window.FindControl<StackPanel>("DeviceChoices")!.GetVisualDescendants().OfType<IconGlyph>()
+            .Where(icon => icon.IsEffectivelyVisible).Select(icon => icon.Kind).ToHashSet();
+        Check(devices.IsSupersetOf(["Phone", "Laptop"]), "Feed shows phone and local device icons");
         Frame("feed");
         app.ApplyTheme("Violet");
         Mode("Timeline");
