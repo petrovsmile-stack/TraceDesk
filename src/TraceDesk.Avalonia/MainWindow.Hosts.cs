@@ -20,6 +20,8 @@ public sealed partial class MainWindow
     private readonly HashSet<string> changedPathHosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Control> hostRows = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> hostBadges = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<JournalSource, TextBlock> applicationBadges = new(JournalSource.Comparer);
+    private readonly Dictionary<string, TextBlock> deviceBadges = [];
     private readonly Dictionary<string, StackPanel> pathPanels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Control> hostGroupLabels = [];
     private const int SourceIndent = 20;
@@ -79,18 +81,23 @@ public sealed partial class MainWindow
             SetCurrentValue(IsCheckedProperty, IsChecked != true ? true : hasSelectedChildren ? null : false);
     }
 
-    private static CheckBox SourceChoice(string name, bool selected, Border? count = null, bool showFileIcon = false,
-        bool hasSelectedChildren = false)
+    private static TextBlock SourceCount(int number) => new()
+    {
+        Text = number.ToString("N0"), Classes = { "mono", "sourceCount" },
+        VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center
+    };
+
+    private static CheckBox SourceChoice(string name, bool selected, Control? count = null, bool showFileIcon = false,
+        bool hasSelectedChildren = false, Control? symbol = null)
     {
         var caption = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         Control content = caption;
         if (showFileIcon)
         {
-            var icon = new IconGlyph { Kind = "File", Width = 14, Height = 14 };
-            icon.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("SideInk"));
-            var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 5 };
-            Add(row, icon, 0);
+            var row = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 5 };
+            Add(row, SourceIcons.Glyph("File", 14), 0);
             Add(row, caption, 0, 1);
+            if (count != null) Add(row, count, 0, 2);
             content = row;
         }
         else if (count != null)
@@ -104,6 +111,11 @@ public sealed partial class MainWindow
         {
             Content = content, IsChecked = selected ? true : hasSelectedChildren ? null : false, Classes = { "sourceChoice" }
         };
+        if (symbol != null)
+        {
+            choice.Classes.Add("withSymbol");
+            SourceIcons.SetSymbol(choice, symbol);
+        }
         AutomationProperties.SetName(choice, name);
         ToolTip.SetTip(choice, name);
         return choice;
@@ -172,7 +184,7 @@ public sealed partial class MainWindow
                 var count = new Border
                 {
                     Classes = { "hostCount" }, Margin = new Thickness(6, 0, 0, 0), IsVisible = journalConfig.ShowHostCounts,
-                    Child = new TextBlock { Classes = { "mono" }, FontSize = 10, VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center }
+                    Child = SourceCount(0)
                 };
                 var choice = SourceChoice(host, hosts.Contains(host), count, hasSelectedChildren: pathHosts.Contains(host));
                 hostBadges[host] = count;
@@ -249,6 +261,10 @@ public sealed partial class MainWindow
     {
         AllHostsCount.IsVisible = journalConfig.ShowHostCounts;
         SetHostCountMenuState(HostCountsMenu);
+        HostCountsIcon.Kind = journalConfig.ShowHostCounts ? "EyeOff" : "Eye";
+        string action = (string)HostCountsMenu.Header!;
+        AutomationProperties.SetName(HostCountsButton, action);
+        ToolTip.SetTip(HostCountsButton, action);
         foreach (var badge in hostBadges.Values) badge.IsVisible = journalConfig.ShowHostCounts;
     }
 

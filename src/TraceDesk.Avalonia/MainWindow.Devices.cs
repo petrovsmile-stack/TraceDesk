@@ -74,9 +74,11 @@ public sealed partial class MainWindow
         if (!Devices.IsVisible)
         {
             rows.Clear();
+            deviceBadges.Clear();
             return;
         }
 
+        foreach (var key in deviceBadges.Keys.Where(key => !DeviceAvailable(key)).ToArray()) deviceBadges.Remove(key);
         var ids = deviceCounts.Keys.Where(IsRemoteDevice).Order().Prepend(ClientOrigin.Local);
         if (deviceCounts.ContainsKey("")) ids = ids.Append("");
         int index = 0;
@@ -87,10 +89,15 @@ public sealed partial class MainWindow
             if (index < rows.Count && rows[index] is CheckBox existing && Equals(existing.Tag, id) &&
                 existing.IsChecked == selected && AutomationProperties.GetName(existing) == name)
             {
+                if (deviceBadges.TryGetValue(id, out var countLabel)) countLabel.Text = deviceCounts.GetValueOrDefault(id).ToString("N0");
                 index++;
                 continue;
             }
-            var choice = SourceChoice(name, selected);
+            var count = deviceBadges[id] = SourceCount(deviceCounts.GetValueOrDefault(id));
+            var choice = SourceChoice(name, selected, count, symbol: SourceIcons.Glyph(id switch
+            {
+                ClientOrigin.Local => "Laptop", "" => "Help", _ => "Phone"
+            }));
             choice.Tag = id;
             choice.Margin = new Thickness(SourceRowInset, 0, 0, 0);
             if (IsRemoteDevice(id))

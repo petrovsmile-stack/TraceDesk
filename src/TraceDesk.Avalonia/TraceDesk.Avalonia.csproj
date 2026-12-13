@@ -19,6 +19,7 @@
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <PackageReference Include="YamlDotNet" Version="18.1.1" />
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="TraceDesk.WindowIcon" />
+    <EmbeddedResource Include="Assets/Browsers/*.png" LogicalName="TraceDesk.Browser.%(Filename)" />
     <EmbeddedResource Include="Palettes/*.xaml" LogicalName="TraceDesk.Palette.%(Filename)" />
     <None Update="Assets/Help/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

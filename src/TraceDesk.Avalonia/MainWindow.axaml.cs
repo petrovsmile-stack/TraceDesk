@@ -426,6 +426,11 @@ public sealed partial class MainWindow : Window
             ScheduleJournalColorWork();
             bool devicesChanged = sourcesChanged && (changes.Reset || changes.Removed.Length > 0) && PruneDeviceSelection();
             if (sourcesChanged) RefreshSources(incremental: !changes.Reset && !devicesChanged);
+            else
+            {
+                foreach (var (id, label) in deviceBadges) label.Text = deviceCounts.GetValueOrDefault(id).ToString("N0");
+                foreach (var (source, label) in applicationBadges) label.Text = appCounts.GetValueOrDefault(source).ToString("N0");
+            }
             RefreshChangedPaths();
             PreviewJournalChanged?.Invoke(changes.Reset, changes.Added, changes.Removed);
             ObserveRepeatChanges(changes.Reset, changes.Added, changes.Removed);
@@ -737,6 +742,7 @@ public sealed partial class MainWindow : Window
         SelectedApplicationsCount.Text = selection.Count.ToString();
         SelectedApplicationsBadge.IsVisible = selection.Count > 0;
         ToolTip.SetTip(SelectedApplicationsBadge, $"Выбрано приложений — {selection.Count}");
+        applicationBadges.Clear();
         panel.Children.Clear();
         var all = appCounts.Keys.Union(selection, JournalSource.Comparer)
             .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -750,7 +756,9 @@ public sealed partial class MainWindow : Window
             panel.Children.Add(SourceGroup(label));
             foreach (var source in group)
             {
-                var choice = SourceChoice(source.DisplayName, selection.Contains(source), showFileIcon: source.IsFile);
+                var count = applicationBadges[source] = SourceCount(appCounts.GetValueOrDefault(source));
+                var choice = SourceChoice(source.DisplayName, selection.Contains(source), count, showFileIcon: source.IsFile,
+                    symbol: SourceIcons.ForApplication(source));
                 choice.Margin = new Thickness(SourceRowInset, 0, 0, 0);
                 ToolTip.SetTip(choice, source.IsFile ? $"Фильтровать запросы из файла «{source.DisplayName}»"
                     : $"Фильтровать запросы приложения «{source.DisplayName}»");

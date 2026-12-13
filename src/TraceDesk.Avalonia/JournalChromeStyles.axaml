@@ -496,6 +496,9 @@
         <Border x:Name="SourceBackground" Background="Transparent" CornerRadius="4"
                 BorderThickness="1" BorderBrush="Transparent" Padding="2,2,4,2">
           <Grid ColumnDefinitions="14,*" ColumnSpacing="7">
+            <ContentPresenter x:Name="SourceSymbol" Content="{TemplateBinding local:SourceIcons.Symbol}"
+                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="-1,0"
+                              IsVisible="False" IsHitTestVisible="False" />
             <Border x:Name="SourceIndicator" Background="Transparent" BorderBrush="{DynamicResource SideLine}" BorderThickness="1" CornerRadius="3"
                     Width="14" Height="14" VerticalAlignment="Center">
               <Grid>
@@ -517,6 +520,12 @@
   </Style>
   <Style Selector="CheckBox.sourceChoice:pointerover /template/ Border#SourceBackground">
     <Setter Property="Background" Value="{DynamicResource SideHover}" />
+  </Style>
+  <Style Selector="CheckBox.withSymbol:unchecked /template/ ContentPresenter#SourceSymbol">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="CheckBox.withSymbol:unchecked /template/ Border#SourceIndicator">
+    <Setter Property="IsVisible" Value="False" />
   </Style>
   <Style Selector="CheckBox.sourceChoice Border.hostCount">
     <Setter Property="BorderBrush" Value="{DynamicResource SideLine}" />

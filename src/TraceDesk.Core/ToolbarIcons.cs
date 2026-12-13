@@ -5,6 +5,10 @@ internal static class ToolbarIcons
     internal static readonly IReadOnlyDictionary<string, string> Paths = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Wave"] = "M2,12 H6 L9,4 L13,20 L16,12 H22",
+        ["Phone"] = "M7,2 H17 Q19,2 19,4 V20 Q19,22 17,22 H7 Q5,22 5,20 V4 Q5,2 7,2 Z M11,18.5 H13",
+        ["Laptop"] = "M4,16 V5 Q4,4 5,4 H19 Q20,4 20,5 V16 M4,16 H20 L22,19 Q22,20 21,20 H3 Q2,20 2,19 Z",
+        ["Web"] = "M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 Z M2,12 H22 M12,2 C6,7 6,17 12,22 C18,17 18,7 12,2",
+        ["SystemProcess"] = "M10,2 H14 L14.6,4.8 L16.9,6.1 L19.6,5.3 L21.6,8.7 L19.5,10.6 V13.4 L21.6,15.3 L19.6,18.7 L16.9,17.9 L14.6,19.2 L14,22 H10 L9.4,19.2 L7.1,17.9 L4.4,18.7 L2.4,15.3 L4.5,13.4 V10.6 L2.4,8.7 L4.4,5.3 L7.1,6.1 L9.4,4.8 Z M12,8.5 A3.5,3.5 0 1 1 12,15.5 A3.5,3.5 0 1 1 12,8.5 Z",
         ["CompactRows"] = "M3,9 H21 M3,15 H21 M9,3 L12,6 15,3 M9,21 L12,18 15,21",
         ["RoomyRows"] = "M3,4 H21 M3,20 H21 M9,10 L12,7 15,10 M9,14 L12,17 15,14",
         ["Play"] = "M7,4.5 L20,12 7,19.5 Z",

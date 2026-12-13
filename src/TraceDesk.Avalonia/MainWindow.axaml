@@ -324,8 +324,11 @@
     </Border>
     <Grid Grid.Row="3" x:Name="JournalWorkspace" ColumnDefinitions="262,4,*">
       <Grid x:Name="HostSidebar" RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource Side}">
-        <Grid Margin="10,0" MinHeight="34">
+        <Grid Margin="10,0" MinHeight="34" ColumnDefinitions="*,Auto">
           <TextBlock x:Name="HostHeading" Text="Хосты" Classes="sourceHeading" />
+          <Button x:Name="HostCountsButton" Grid.Column="1" Classes="sourceAction" Click="ToggleHostCounts" Padding="5,2">
+            <local:IconGlyph x:Name="HostCountsIcon" Foreground="{DynamicResource SideMuted}" />
+          </Button>
         </Grid>
         <Grid Grid.Row="1" x:Name="HostSearchRegion" Classes="journalSearchBox" Margin="10,3" Height="30">
           <TextBox x:Name="HostSearch" Classes="input journalSearch" Background="{DynamicResource SearchField}" Watermark="Найти хост"
@@ -349,7 +352,7 @@
               <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
                 <local:IconGlyph Kind="Hosts" Foreground="{DynamicResource SideInk}" />
                 <TextBlock Grid.Column="1" Text="Все хосты" VerticalAlignment="Center" Foreground="{DynamicResource SideInk}" />
-                <TextBlock Grid.Column="2" x:Name="AllHostsCount" Classes="mono muted" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" x:Name="AllHostsCount" Classes="mono" Foreground="{DynamicResource SideMuted}" VerticalAlignment="Center" />
               </Grid>
             </Button>
             <StackPanel x:Name="HostChoices" />

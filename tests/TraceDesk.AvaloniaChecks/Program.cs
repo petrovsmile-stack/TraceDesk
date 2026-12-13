@@ -157,6 +157,7 @@ try
     {
         CheckHostUpdates(owner);
         CheckImportedFileSources(owner);
+        CheckApplicationIcons(owner);
         return;
     }
     if (args is ["--verify-journal-toolbar"])
@@ -293,6 +294,7 @@ try
     CheckShortcutRecording(owner);
     CheckHostUpdates(owner);
     CheckImportedFileSources(owner);
+    CheckApplicationIcons(owner);
     CheckJournalToolbarSizing(owner);
     var statusLabel = owner.FindControl<TextBlock>("CaptureState")!;
     var address = owner.FindControl<Button>("Listener")!.GetVisualDescendants().OfType<TextBlock>().Single();
@@ -2242,14 +2244,15 @@ static void CheckImportedFileSources(MainWindow owner)
 
     var choices = owner.FindControl<StackPanel>("ApplicationChoices")!;
     CheckBox FileChoice() => choices.Children.OfType<CheckBox>().Single(box =>
-        AutomationProperties.GetName(box) == fileName && box.Content is Grid);
+        AutomationProperties.GetName(box) == fileName && box.Content is Grid row &&
+        row.Children.OfType<IconGlyph>().Any(icon => icon.Kind == "File"));
     foreach (string theme in new[] { "Paper", "Midnight" })
     {
         var app = (App)Application.Current!;
         app.ApplyTheme(theme);
         var row = (Grid)FileChoice().Content!;
         var icon = row.Children.OfType<IconGlyph>().Single();
-        var name = row.Children.OfType<TextBlock>().Single();
+        var name = row.Children.OfType<TextBlock>().Single(text => !text.Classes.Contains("sourceCount"));
         Wait(() => Equals(icon.Foreground, app.Resources["SideInk"]) && icon.Bounds.Width > 0);
         Check(icon.Kind == "File" && name.Text == fileName && icon.Bounds.Right < name.Bounds.Left,
             $"the import source shows a themed file icon before the complete filename in {theme}");
@@ -2259,7 +2262,7 @@ static void CheckImportedFileSources(MainWindow owner)
     var badge = owner.FindControl<Border>("SelectedApplicationsBadge")!;
     var count = owner.FindControl<TextBlock>("SelectedApplicationsCount")!;
     CheckBox AppChoice() => choices.Children.OfType<CheckBox>().Single(box =>
-        AutomationProperties.GetName(box) == fileName && box.Content is TextBlock);
+        AutomationProperties.GetName(box) == fileName && box.Classes.Contains("withSymbol"));
     FileChoice().IsChecked = true;
     Wait(() => journal.ItemsSource.OfType<Exchange>().Select(row => row.Path).SequenceEqual(["/from-file"]));
     AppChoice().IsChecked = true;
@@ -2278,8 +2281,44 @@ static void CheckImportedFileSources(MainWindow owner)
     Dispatcher.UIThread.RunJobs();
 }
 
+static void CheckApplicationIcons(MainWindow owner)
+{
+    string[] brands = ["brave", "browser", "chrome", "chromium", "firefox", "msedge", "opera", "Safari", "Tor Browser", "vivaldi", "TraceDesk"];
+    var session = Field<TraceSession>(owner, "session");
+    session.Import(brands.Concat(["svchost.exe", "dotnet", "ChatGPT"]).Select(name => new JournalImport.Entry(
+        new Packet { Url = "https://icons.test/", ClientApplication = name }, new Packet { Status = 200 }, DateTimeOffset.UtcNow, 1)));
+    Call(owner, "RefreshJournal");
+    var choices = owner.FindControl<StackPanel>("ApplicationChoices")!;
+    CheckBox Choice(string name) => choices.Children.OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == name);
+    Image? Logo(string name) => Choice(name).GetVisualDescendants().OfType<Image>().SingleOrDefault(i => i.IsEffectivelyVisible);
+    bool HasGlyph(string name, string kind) => Choice(name).GetVisualDescendants().OfType<IconGlyph>()
+        .Any(icon => icon.IsEffectivelyVisible && icon.Kind == kind);
+
+    owner.UpdateLayout();
+    Check(brands.All(name => Logo(name) is { Source: not null, Bounds.Width: 16, Bounds.Height: 16 }) &&
+        brands.Select(name => Logo(name)!.Source).Distinct().Count() == brands.Length,
+        "ten browsers and TraceDesk each display their own logo in the source column");
+    Check(HasGlyph("svchost.exe", "SystemProcess") && HasGlyph("dotnet", "Applications") && HasGlyph("ChatGPT", "Applications"),
+        "system processes have a gear and other applications keep the default icon");
+    var chrome = Logo("chrome")!.Source;
+    Check(SourceIcons.ForApplication(new(@"C:\Apps\CHROME.EXE")) is Image alias && ReferenceEquals(alias.Source, chrome) &&
+        SourceIcons.ForApplication(new("chrome.har", IsFile: true)) == null &&
+        SourceIcons.ForApplication(new("chrome.helper")) is IconGlyph { Kind: "Applications" },
+        "process matching handles executable paths without mistaking files or unrelated applications for a browser");
+
+    Choice("chrome").IsChecked = true;
+    Wait(() => HasGlyph("chrome", "Check") && Logo("chrome") == null);
+    Choice("chrome").IsChecked = false;
+    Wait(() => ReferenceEquals(Logo("chrome")?.Source, chrome));
+    Check(!HasGlyph("chrome", "Check"), "clearing an application filter restores its logo in place of the checkmark");
+    session.Remove(session.Snapshot().Where(row => row.Host == "icons.test").Select(row => row.Id));
+    Call(owner, "RefreshJournal");
+    Dispatcher.UIThread.RunJobs();
+}
+
 static void CheckTrafficWorkspaces(MainWindow owner)
 {
+    ((App)Application.Current!).ApplyTheme("Violet");
     var session = Field<TraceSession>(owner, "session");
     var journal = owner.FindControl<DataGrid>("Journal")!;
     var search = owner.FindControl<TextBox>("UrlSearch")!;
