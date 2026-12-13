@@ -110,11 +110,7 @@ internal static class RequestRepeatUiChecks
 
         void SetDepth(int previous, int next)
         {
-            var general = owner.FindControl<Menu>("CaptionMenu")!.Items.OfType<MenuItem>()
-                .Single(menu => Equals(menu.Header, "_Настройки")).Items.OfType<MenuItem>()
-                .Single(item => Equals(item.Header, "Общие…"));
-            general.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            var dialog = owner.OwnedWindows.Single(window => window.Title == "Общие настройки");
+            var dialog = SettingsChecks.Open(owner, "SettingsJournal");
             var depth = dialog.GetVisualDescendants().OfType<NumericUpDown>().Single(control => control.Name == "RepeatDepthMinutes");
             if (depth.Value != previous) throw new Exception($"Expected a repeat search depth of {previous} minutes.");
             depth.Value = next;

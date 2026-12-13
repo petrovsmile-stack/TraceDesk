@@ -1,0 +1,260 @@
+using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using TraceDesk.Avalonia;
+using TraceDesk.Core;
+
+internal static class SettingsChecks
+{
+    internal static Window Open(MainWindow owner, string? section = null)
+    {
+        owner.FindControl<MenuItem>("SettingsMenu")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var dialog = owner.OwnedWindows.Single(w => w.Title == "Настройки");
+        if (section != null)
+            dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Name == section)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        return dialog;
+    }
+
+    internal static void Run(MainWindow owner, string profile, TraceSession session, Action<Func<bool>> wait, string? shots)
+    {
+        static void Check(bool ok, string detail)
+        {
+            if (!ok) throw new InvalidOperationException(detail);
+        }
+
+        static T Get<T>(Window window, string name) where T : Control =>
+            window.GetVisualDescendants().OfType<T>().Single(x => x.Name == name);
+        static Button ButtonByLabel(Window window, string label) =>
+            window.GetVisualDescendants().OfType<Button>().Single(x => Equals(x.Content, label));
+        static void Click(Button button)
+        {
+            Check(button.IsEffectivelyEnabled, $"Disabled button {button.Name} {button.Content}");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        static void Press(Window window, string label) => Click(ButtonByLabel(window, label));
+        static ModalScrim? Scrim(Window window) => window.GetVisualDescendants().OfType<ModalScrim>().SingleOrDefault();
+
+        var app = (App)Application.Current!;
+        owner.Activate();
+        owner.UpdateLayout();
+        var settings = owner.FindControl<MenuItem>("SettingsMenu")!;
+        if (shots != null)
+        {
+            Directory.CreateDirectory(shots);
+            owner.MouseMove(new Point(700, 300));
+            owner.FindControl<DataGrid>("Journal")!.Focus(NavigationMethod.Pointer);
+            string entryTheme = app.CurrentThemeKey;
+            foreach (var theme in new[] { "Studio", "Paper", "Midnight", "Harbor" })
+            {
+                app.ApplyTheme(theme);
+                using var frame = owner.CaptureRenderedFrame()!;
+                frame.Save(Path.Combine(shots, $"settings-entry-{theme}.png"));
+            }
+            app.ApplyTheme(entryTheme);
+        }
+        var center = settings.TranslatePoint(new Rect(settings.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(center);
+        Check(owner.OwnedWindows.Count == 0 && !settings.IsSubMenuOpen, "Hover does not open Settings");
+        owner.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+        owner.MouseUp(center, MouseButton.Left, RawInputModifiers.None);
+        wait(() => owner.OwnedWindows.Any(w => w.Title == "Настройки"));
+        var dialog = owner.OwnedWindows.Single();
+        Check(!settings.IsSubMenuOpen && Get<NumericUpDown>(dialog, "ProxyPort") != null &&
+            !Get<Button>(dialog, "SettingsMcp").IsEnabled, "One click opens Connection and MCP is unavailable without its service");
+        Click(Get<Button>(dialog, "SettingsHttps"));
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible);
+        owner.Activate();
+        var modifiers = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        owner.KeyPress(Key.OemComma, modifiers, PhysicalKey.Comma, ",");
+        owner.KeyRelease(Key.OemComma, modifiers, PhysicalKey.Comma, ",");
+        dialog = owner.OwnedWindows.Single(w => w.Title == "Настройки");
+        Check(Get<TextBox>(dialog, "SettingsHttpsHosts") != null, "The shortcut reopens the last section in the same session");
+        Click(Get<Button>(dialog, "SettingsConnection"));
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible);
+
+        // The headless lifetime only applies the zoom transform when the window opens.
+        app.ApplyAppearance(new AppearanceSettings(FontSize: 20, Scale: 150));
+        dialog = Open(owner);
+        wait(() => Get<ScrollViewer>(dialog, "SettingsScroll").Bounds.Width > 0);
+        var scrim = Scrim(owner)!;
+        wait(() => scrim.Bounds.Size == owner.ClientSize);
+        Check(!scrim.IsHitTestVisible && !scrim.Focusable && Scrim(dialog) == null,
+            "The scrim covers only the owner without intercepting input or focus");
+        Check(dialog.Content is WindowChrome { ClipToBounds: true, CornerRadius.TopLeft: > 0 } chrome &&
+            chrome.CornerRadius == new CornerRadius(chrome.CornerRadius.TopLeft) &&
+            dialog.TransparencyLevelHint.Contains(WindowTransparencyLevel.Transparent) && dialog.CanResize,
+            "The resizable modal clips the caption and body to the same rounded outline");
+        dialog.Width = 560;
+        dialog.Height = 420;
+        var scroll = Get<ScrollViewer>(dialog, "SettingsScroll");
+        wait(() => Get<ComboBox>(dialog, "SettingsPagePicker").IsVisible && scroll.Extent.Height > scroll.Viewport.Height);
+        var save = ButtonByLabel(dialog, "Сохранить");
+        Check(save.TranslatePoint(new Point(0, save.Bounds.Height), dialog)!.Value.Y <= dialog.ClientSize.Height,
+            "The footer stays in the viewport at large scale");
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible && Scrim(owner) == null);
+        app.ApplyAppearance(new());
+
+        dialog = Open(owner);
+        var port = Get<NumericUpDown>(dialog, "ProxyPort");
+        var originalPort = port.Value;
+        save = ButtonByLabel(dialog, "Сохранить");
+        Check(!save.IsEnabled, "An untouched settings window cannot be saved");
+        var editorPort = port.GetVisualDescendants().OfType<TextBox>().Single();
+        dialog.Activate();
+        wait(() => Get<ComboBox>(dialog, "NetworkProxyAddress").IsKeyboardFocusWithin);
+        Check(editorPort.Focus(), "Port editor receives focus");
+        editorPort.SelectAll();
+        dialog.KeyTextInput("80000");
+        Check(port.Text == "80000" && save.IsEnabled, $"Invalid input updates the draft ({editorPort.Text}, {port.Text}, {port.Value}, {save.IsEnabled})");
+        Click(save);
+        Check(dialog.IsVisible && dialog.GetVisualDescendants().OfType<TextBlock>().Any(x =>
+            x.IsEffectivelyVisible && x.Text?.Contains("укажите целое число") == true),
+            "An out-of-range port cannot save the previous numeric value");
+        port.Value = 18124;
+        wait(() => save.IsEnabled && Get<TextBlock>(dialog, "SettingsNextAddress").Text == "127.0.0.1:18124");
+        Click(Get<Button>(dialog, "SettingsJournal"));
+        var depth = Get<NumericUpDown>(dialog, "RepeatDepthMinutes");
+        depth.Value = 25;
+        Click(Get<Button>(dialog, "SettingsConnection"));
+        Check(Get<NumericUpDown>(dialog, "ProxyPort").Value == 18124, "Navigation preserves the connection draft");
+        string originalTheme = app.CurrentThemeKey;
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            using var frame = dialog.CaptureRenderedFrame();
+            Check(frame != null && save.IsEffectivelyVisible && Equals(Scrim(owner)?.Background, app.Resources["ModalScrimBrush"]),
+                $"Settings and their backdrop follow {theme}");
+        }
+        app.ApplyTheme(originalTheme);
+        dialog.Activate();
+        Get<ComboBox>(dialog, "NetworkProxyAddress").Focus();
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        wait(() => !dialog.IsVisible && Scrim(owner) == null);
+
+        dialog = Open(owner, "SettingsHttps");
+        var editor = Get<TextBox>(dialog, "SettingsHttpsHosts");
+        editor.Text = "example.org/path";
+        Click(Get<Button>(dialog, "SettingsConnection"));
+        Check(Get<NumericUpDown>(dialog, "ProxyPort").Value == originalPort, "Cancel discarded the port change");
+        Click(Get<Button>(dialog, "SettingsJournal"));
+        depth = Get<NumericUpDown>(dialog, "RepeatDepthMinutes");
+        Check(depth.Value == 60, "Cancel discarded changes across sections");
+        depth.Value = 12;
+        var include = dialog.GetVisualDescendants().OfType<TextBox>()
+            .Single(x => AutomationProperties.GetName(x) == "Список включённых хостов");
+        include.Text = "api.example.org";
+        var enabled = dialog.GetVisualDescendants().OfType<CheckBox>().Single(x => Equals(x.Content, "Включать в журнал"));
+        enabled.IsChecked = false;
+        Check(!include.IsEnabled, "Recording list can be disabled without losing its contents");
+        Press(dialog, "Сохранить");
+        wait(() => dialog.IsVisible && editor.IsEffectivelyVisible);
+        Check(session.InspectHosts.Count == 0 && !File.Exists(Path.Combine(profile, "https-hosts.json")),
+            "Invalid HTTPS hosts do not modify the profile");
+        editor.Text = "api.example.org";
+        Press(dialog, "Сохранить");
+        wait(() => !dialog.IsVisible);
+        Check(session.InspectHosts.SetEquals(["api.example.org"]) && session.IncludeInJournal == null,
+            "Saving applies HTTPS and preserves the disabled recording list independently");
+        dialog = Open(owner, "SettingsJournal");
+        Check(Get<NumericUpDown>(dialog, "RepeatDepthMinutes").Value == 12 &&
+            dialog.GetVisualDescendants().OfType<TextBox>().Any(x => !x.IsEnabled && x.Text == "api.example.org"),
+            "Journal draft saved together with HTTPS");
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible);
+        dialog = Open(owner, "SettingsHttps");
+        var journalScrim = Scrim(owner);
+        Click(Get<Button>(dialog, "ManageHttpsCertificate"));
+        var certificates = dialog.OwnedWindows.Single(w => w.Title == "Сертификат HTTPS");
+        wait(() => Scrim(dialog)?.Bounds.Size == dialog.ClientSize);
+        Check(journalScrim != null && Scrim(owner) == journalScrim && Scrim(certificates) == null,
+            "A nested modal dims the settings without dimming the journal twice");
+        certificates.Close();
+        wait(() => !certificates.IsVisible && Scrim(dialog) == null);
+        Check(Scrim(owner) == journalScrim, "The journal stays dimmed until settings close");
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible && Scrim(owner) == null);
+
+        session.Import(Enumerable.Range(0, 3).Select(i => new JournalImport.Entry(
+            new Packet { Url = $"http://example.org/{i}" }, new Packet { Status = 200 }, DateTimeOffset.UtcNow, 1)));
+        var previous = session.JournalLimits;
+        var lower = previous with { Requests = 1 };
+        Check(!session.TryConfigureJournal(lower, allowTrim: false) && session.JournalLimits == previous &&
+            session.Recent(0).Count == 3, "The writer refuses an unconfirmed trim even if traffic arrives during save");
+        dialog = Open(owner, "SettingsStorage");
+        Get<NumericUpDown>(dialog, "JournalLimitRequests").Value = 1;
+        wait(() => Get<TextBlock>(dialog, "JournalLimitWarning").Text?.Contains("не менее 2") == true);
+        Window Confirm()
+        {
+            Press(dialog, "Сохранить");
+            wait(() => dialog.OwnedWindows.Any(w => w.Title == "Сократить журнал?"));
+            return dialog.OwnedWindows.Single(w => w.Title == "Сократить журнал?");
+        }
+        Press(Confirm(), "Вернуться");
+        wait(() => dialog.IsEnabled && ButtonByLabel(dialog, "Сохранить").IsEnabled && dialog.OwnedWindows.Count == 0);
+        Check(session.JournalLimits == previous && session.Recent(0).Count == 3 &&
+            Get<NumericUpDown>(dialog, "JournalLimitRequests").Value == 1, "Back keeps all entries and the unsaved limit");
+        Press(Confirm(), "Сократить журнал");
+        wait(() => !dialog.IsVisible);
+        Check(session.JournalLimits == lower && session.Recent(0).Count == 1 &&
+            File.Exists(Path.Combine(profile, "journal-limits.json")), "Confirmed limit is applied and saved");
+
+        // Exercise the session-only permissions without starting an MCP server.
+        var service = new McpService(session, CancellationToken.None);
+        typeof(MainWindow).GetField("mcpService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(owner, service);
+        dialog = Open(owner, "SettingsMcp");
+        dialog.GetVisualDescendants().OfType<CheckBox>().First().IsChecked = true;
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible);
+        Check(!service.AllowSensitive && !service.AllowLoopbackActions, "Cancel leaves MCP permissions alone");
+        dialog = Open(owner);
+        dialog.GetVisualDescendants().OfType<CheckBox>().Last().IsChecked = true;
+        Press(dialog, "Сохранить");
+        wait(() => !dialog.IsVisible);
+        Check(!service.AllowSensitive && service.AllowLoopbackActions && !new McpService(session, CancellationToken.None).AllowLoopbackActions,
+            "MCP permissions are independent and only apply to the current session");
+        typeof(MainWindow).GetField("mcpService", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(owner, null);
+        dialog = Open(owner);
+        Check(Get<NumericUpDown>(dialog, "ProxyPort") != null, "Unavailable last section falls back to Connection");
+        Press(dialog, "Отмена");
+        wait(() => !dialog.IsVisible);
+
+        // A pre-existing profile may bind the new default to a different action.
+        var oldProfile = Directory.CreateDirectory(Path.Combine(profile, "previous-shortcuts"));
+        File.WriteAllText(Path.Combine(oldProfile.FullName, "journal-ui.json"),
+            System.Text.Json.JsonSerializer.Serialize(new { Shortcuts = new { wrap = settings.InputGesture!.ToString() } }));
+        var previousWindow = new MainWindow(oldProfile.FullName, null);
+        previousWindow.Show();
+        try
+        {
+            var action = previousWindow.FindControl<MenuItem>("SettingsMenu")!;
+            var native = previousWindow.CreateNativeSettingsItem();
+            Check(previousWindow.WrapShortcut.Equals(settings.InputGesture) && action.InputGesture == null &&
+                native.Gesture == null, "Settings does not steal an existing shortcut");
+            var shortcuts = Open(previousWindow, "SettingsShortcuts");
+            var recorder = shortcuts.GetVisualDescendants().OfType<ShortcutRecorder>()
+                .Single(x => AutomationProperties.GetName(x) == "Открыть настройки");
+            Check(Equals(recorder.Content, "Не назначено") && !ButtonByLabel(shortcuts, "Сохранить").IsEnabled,
+                "A conflict leaves the settings shortcut unassigned without changing the draft");
+            recorder.SetGesture("Ctrl+Shift+P");
+            Press(shortcuts, "Сохранить");
+            wait(() => !shortcuts.IsVisible);
+            Check(KeyGesture.Parse("Ctrl+Shift+P").Equals(action.InputGesture) && Equals(action.InputGesture, native.Gesture),
+                "A replacement shortcut updates both the window and native menu");
+        }
+        finally
+        {
+            previousWindow.Close();
+            wait(() => !previousWindow.IsVisible);
+        }
+        Console.WriteLine("PASS settings");
+    }
+}

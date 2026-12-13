@@ -5,12 +5,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
-using Avalonia.Platform.Storage;
+using Avalonia.Media;
 using Avalonia.Threading;
 using System.Globalization;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -69,7 +66,9 @@ public sealed partial class MainWindow
         ("wrap", "Перенос строк", "Alt+Z"), ("filters", "Фильтры журнала", OperatingSystem.IsMacOS() ? "Meta+Shift+F" : "Ctrl+Shift+F"),
         ("compare", "Добавить в сравнение", "D"), ("delete", "Удалить из журнала", "Delete"),
         ("comment", "Добавить комментарий", "C"), ("replay", "Изменить и повторить", "R"),
-        ("alias", "Переименовать алиас", "F2"), ("previous", "Предыдущее отличие", "S"), ("next", "Следующее отличие", "J")
+        ("alias", "Переименовать алиас", "F2"), ("previous", "Предыдущее отличие", "S"), ("next", "Следующее отличие", "J"),
+        ("settings", "Открыть настройки", new KeyGesture(Key.OemComma,
+            OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control).ToString())
     ];
     private string JournalConfigPath => Path.Combine(directory, "journal-ui.json");
 
@@ -142,12 +141,20 @@ public sealed partial class MainWindow
 
     private void ApplyShortcuts()
     {
+        gestures.Clear();
         foreach (var (key, _, fallback) in ShortcutOptions)
         {
             var value = journalConfig.Shortcuts.GetValueOrDefault(key, fallback);
+            if (key == "settings" && string.IsNullOrEmpty(value)) continue;
             try { gestures[key] = KeyGesture.Parse(value); }
             catch (Exception ex) when (ex is ArgumentException or FormatException) { gestures[key] = KeyGesture.Parse(fallback); }
         }
+        // Existing profiles may already use the new default for another action.
+        if (gestures.TryGetValue("settings", out var settingsGesture) &&
+            gestures.Any(pair => pair.Key != "settings" && pair.Value.Equals(settingsGesture)))
+            gestures.Remove("settings");
+        SettingsMenu.InputGesture = gestures.GetValueOrDefault("settings");
+        WrapMenu.InputGesture = WrapShortcut;
     }
 
     internal bool Shortcut(KeyEventArgs e, string key) => gestures.TryGetValue(key, out var gesture) && gesture.Matches(e);
@@ -156,14 +163,20 @@ public sealed partial class MainWindow
     private void WindowShortcuts(object? sender, KeyEventArgs e)
     {
         if (e.Handled) return;
+        bool commandKey = e.KeyModifiers != KeyModifiers.None ||
+            (activeWorkspace == null && e.Source is not TextBox &&
+             !RequestInspector.IsKeyboardFocusWithin && !ResponseInspector.IsKeyboardFocusWithin);
         if (e.Key == Key.F1 && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;
             ShowFullHelp(null, new RoutedEventArgs());
         }
-        else if (activeWorkspace == null && (Shortcut(e, "filters") || Shortcut(e, "wrap")) &&
-            (e.KeyModifiers != KeyModifiers.None ||
-                e.Source is not TextBox && !RequestInspector.IsKeyboardFocusWithin && !ResponseInspector.IsKeyboardFocusWithin))
+        else if (commandKey && Shortcut(e, "settings"))
+        {
+            e.Handled = true;
+            OpenSettings(null, new RoutedEventArgs());
+        }
+        else if (activeWorkspace == null && commandKey && (Shortcut(e, "filters") || Shortcut(e, "wrap")))
         {
             e.Handled = true;
             if (Shortcut(e, "filters")) EditAdvancedFilters(null, new RoutedEventArgs());
@@ -179,41 +192,68 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void EditShortcuts(object? sender, RoutedEventArgs e)
+    private SettingsSection CreateShortcutsSettingsSection(Action changed)
     {
-        var drafts = ShortcutOptions.Select(option => (option.Key, option.Label, option.Default,
-            Recorder: new ShortcutRecorder(option.Label, journalConfig.Shortcuts.GetValueOrDefault(option.Key, option.Default)))).ToArray();
-        var note = Note("Выберите команду и нажмите новое сочетание. Esc отменяет ввод.");
-        var pane = new StackPanel { Width = 420, Spacing = 5, Children = { note } };
-        foreach (var item in drafts) pane.Children.Add(Field(item.Label, item.Recorder));
-        pane.Children.Add(Button("По умолчанию", () => { foreach (var item in drafts) item.Recorder.SetGesture(item.Default); }));
-        var next = new Dictionary<string, string>();
-        if (!await Dialog("Горячие клавиши", pane, "Сохранить", validate: () =>
+        var drafts = ShortcutOptions.Select(option =>
         {
-            try
+            var original = option.Key == "settings" && !gestures.ContainsKey(option.Key)
+                ? "" : journalConfig.Shortcuts.GetValueOrDefault(option.Key, option.Default);
+            return (option.Key, option.Label, option.Default, Original: original, Recorder: new ShortcutRecorder(option.Label, original));
+        }).ToArray();
+        var pane = new StackPanel { Spacing = 8 };
+        pane.Children.Add(Note("Выберите команду и нажмите новое сочетание. Esc отменяет ввод."));
+        var error = Note();
+        error.IsVisible = false;
+        foreach (var item in drafts)
+        {
+            var row = new Grid { ColumnDefinitions = new("3*,2*"), ColumnSpacing = 10 };
+            Add(row, new TextBlock { Text = item.Label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }, 0);
+            Add(row, item.Recorder, 0, 1);
+            pane.Children.Add(row);
+            item.Recorder.GestureChanged += () =>
             {
-                next.Clear();
-                var used = new HashSet<(Key, KeyModifiers)>();
-                foreach (var item in drafts)
+                error.IsVisible = false;
+                changed();
+            };
+        }
+        pane.Children.Add(error);
+        pane.Children.Add(Button("По умолчанию", () => { foreach (var item in drafts) item.Recorder.SetGesture(item.Default); }));
+
+        bool Validate()
+        {
+            var used = new HashSet<(Key, KeyModifiers)>();
+            foreach (var item in drafts)
+            {
+                if (item.Key == "settings" && item.Recorder.Gesture.Length == 0) continue;
+                try
                 {
-                    var value = item.Recorder.Gesture;
-                    var gesture = KeyGesture.Parse(value);
+                    var gesture = KeyGesture.Parse(item.Recorder.Gesture);
                     if (gesture.Key == Key.None || !used.Add((gesture.Key, gesture.KeyModifiers)) ||
                         (gesture.KeyModifiers == KeyModifiers.None && gesture.Key is Key.F1 or Key.F3) ||
                         ((gesture.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta) &&
                             gesture.Key is Key.C or Key.F or Key.A or Key.V or Key.X or Key.Z or Key.Y or Key.S))
                         throw new FormatException($"Сочетание для «{item.Label}» уже занято.");
-                    next.Add(item.Key, value);
                 }
-                return true;
+                catch (Exception ex) when (ex is FormatException or ArgumentException)
+                {
+                    Message(error, ex.Message, "Error");
+                    error.IsVisible = true;
+                    Dispatcher.UIThread.Post(() => item.Recorder.Focus());
+                    return false;
+                }
             }
-            catch (Exception ex) when (ex is FormatException or ArgumentException)
-            { Message(note, ex.Message, "Error"); return false; }
-        }, draft: () => string.Join('\n', drafts.Select(item => item.Recorder.Gesture)),
-            watch: refresh => { foreach (var item in drafts) item.Recorder.GestureChanged += refresh; })) return;
-        journalConfig = journalConfig with { Shortcuts = next };
-        SaveJournalConfiguration();
-        ApplyShortcuts();
+            return true;
+        }
+
+        void Save()
+        {
+            var next = journalConfig with { Shortcuts = drafts.ToDictionary(d => d.Key, d => d.Recorder.Gesture) };
+            WriteJournalConfiguration(next);
+            journalConfig = next;
+            ApplyShortcuts();
+        }
+        return new(pane, () => drafts.Any(d => d.Recorder.Gesture != d.Original),
+            Validate, Save, drafts[0].Recorder);
     }
 
     private void ApplyColumns()
@@ -505,107 +545,13 @@ public sealed partial class MainWindow
         ApplyJournalAppearance();
     }
 
-    private async void EditGeneralSettings(object? sender, RoutedEventArgs e)
+    private sealed record NetworkProxyChoice(string? Address, string Label)
     {
-        var port = Number(settings.Port, 65535);
-        const string localOnly = "Только этот компьютер";
-        var addresses = new List<string> { localOnly };
-        addresses.AddRange(NetworkInterface.GetAllNetworkInterfaces()
-            .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
-            .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
-            .Select(item => item.Address)
-            .Where(address => address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address))
-            .Select(address => address.ToString()).Distinct().Order());
-        if (settings.NetworkAddress is { } savedAddress && !addresses.Contains(savedAddress)) addresses.Add(savedAddress);
-        var network = new ComboBox { Name = "NetworkProxyAddress", ItemsSource = addresses,
-            SelectedItem = settings.NetworkAddress ?? localOnly };
-        var timing = new ComboBox
-        {
-            Name = "CaptureTimingMode",
-            ItemsSource = new[] { "Выключены", "Базовые", "Диагностика соединений (DNS, TCP, TLS)" },
-            SelectedIndex = (int)session.Timings
-        };
-        var limits = session.JournalLimits;
-        var requests = Number(limits.Requests, int.MaxValue);
-        var megabytes = Number(limits.Megabytes, int.MaxValue);
-        var repeatDepth = Number(journalConfig.RepeatDepthMinutes, int.MaxValue);
-        repeatDepth.Name = "RepeatDepthMinutes";
-        repeatDepth.ParsingNumberStyle = NumberStyles.Integer;
-        var resource = Note(directory);
-        string? pendingFolder = null;
-        bool persistLimits = false;
-        Action? folderChanged = null;
-        var browse = Button("Выбрать папку…", async () =>
-        {
-            try
-            {
-                var result = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Папка ресурсов" });
-                if (result.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
-                pendingFolder = path;
-                resource.Text = path + Environment.NewLine + "Будет использована после перезапуска.";
-                folderChanged?.Invoke();
-            }
-            catch (Exception ex) { Message(resource, ex.Message, "Error"); }
-        });
-        browse.IsVisible = productionProfile;
-        var pane = new StackPanel { Width = 430, Spacing = 6, Children =
-        {
-            Field("Порт прослушивания", port), Field("Доступ по локальной сети", network),
-            Note("Для подключения телефона выберите IPv4 компьютера в той же сети."),
-            Field("Лимит запросов", requests), Field("Размер журнала, МБ", megabytes),
-            Field("Глубина поиска повторов, мин", repeatDepth),
-            Note("Период поиска отсчитывается назад от начала каждого запроса."),
-            Field("Тайминги новых запросов", timing), Note("Папка ресурсов"), resource, browse
-        }};
-        if (!await Dialog("Общие настройки", pane, "Сохранить", saveAsync: async () =>
-        {
-            if (port.Value == null || requests.Value == null || megabytes.Value == null || repeatDepth.Value == null) return false;
-            try
-            {
-                var changed = new JournalLimits((int)requests.Value, (int)megabytes.Value);
-                if (changed != session.JournalLimits || persistLimits)
-                {
-                    persistLimits = true;
-                    await Task.Run(() =>
-                    {
-                        if (session.JournalLimits != changed) session.ConfigureJournal(changed);
-                        var path = Path.Combine(directory, "journal-limits.json");
-                        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        try
-                        {
-                            File.WriteAllText(temp, JsonSerializer.Serialize(changed));
-                            File.Move(temp, path, overwrite: true);
-                        }
-                        finally { File.Delete(temp); }
-                    });
-                    persistLimits = false;
-                }
-                if (pendingFolder != null) AvaloniaResourceLocation.Select(profileDirectory, directory, pendingFolder);
-                if (journalConfig.RepeatDepthMinutes != (int)repeatDepth.Value)
-                {
-                    var changedDepth = journalConfig with { RepeatDepthMinutes = (int)repeatDepth.Value };
-                    WriteJournalConfiguration(changedDepth);
-                    journalConfig = changedDepth;
-                    DisplayRepeatCells();
-                }
-                return true;
-            }
-            catch (Exception ex) when (IsEditableError(ex)) { Message(resource, ex.Message, "Error"); return false; }
-        }, draft: () => (port.Value, network.SelectedIndex, timing.SelectedIndex, requests.Value, megabytes.Value, repeatDepth.Value, pendingFolder),
-            watch: refresh => folderChanged = refresh)) return;
-        session.Timings = (TimingMode)timing.SelectedIndex;
-        var networkAddress = network.SelectedIndex > 0 ? (string?)network.SelectedItem : null;
-        settings = settings with { Port = (int)port.Value!.Value, Timings = session.Timings, NetworkAddress = networkAddress };
-        SavePreferences();
-        RefreshJournal();
-        UpdateCounts();
-        UpdateCaptureStatus();
-        if (pendingFolder != null) Feedback.Text = "Папка ресурсов изменится после перезапуска.";
-        else if (session.Running && (session.Port != settings.Port || session.NetworkAddress?.ToString() != networkAddress))
-            Feedback.Text = "Настройки подключения вступят в силу при следующем запуске захвата.";
-        static NumericUpDown Number(int value, int max) => new()
-        {
-            Classes = { "settingsNumber" }, Minimum = 1, Maximum = max, Value = value, FormatString = "0"
-        };
+        public override string ToString() => Label;
     }
+
+    private enum SettingsPage { Connection, Journal, Storage, Https, Shortcuts, Mcp }
+
+    private async void OpenSettings(object? sender, RoutedEventArgs e) => await ShowSettingsWindow(lastSettingsPage);
+    private async void EditJournalSettings(object? sender, RoutedEventArgs e) => await ShowSettingsWindow(SettingsPage.Journal);
 }

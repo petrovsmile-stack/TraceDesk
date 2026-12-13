@@ -962,7 +962,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWrap()
     {
-        WrapMenu.IsChecked = settings.Wrap;
+        WrapMenu.Header = settings.Wrap ? "Выключить перенос строк" : "Включить перенос строк";
+        IconGlyph.SetMenuIcon(WrapMenu, settings.Wrap ? "Unwrap" : "Wrap");
         RequestInspector.SetWrap(settings.Wrap);
         ResponseInspector.SetWrap(settings.Wrap);
         if (Application.Current is { } app) app.Resources["ToolWordWrap"] = settings.Wrap;

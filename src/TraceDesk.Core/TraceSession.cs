@@ -156,7 +156,7 @@ public sealed class TraceSession : IAsyncDisposable
         transport.RefreshHostPolicy();
     }
 
-    private static string NormalizeInspectHost(string value)
+    internal static string NormalizeInspectHost(string value)
     {
         string host = value.Trim().Trim('[', ']');
         return Uri.CheckHostName(host) switch
@@ -488,14 +488,21 @@ public sealed class TraceSession : IAsyncDisposable
             return (reset,added,removed);
         }
     }
-    public void ConfigureJournal(JournalLimits limits)
+    public void ConfigureJournal(JournalLimits limits) => TryConfigureJournal(limits, allowTrim: true);
+
+    internal bool TryConfigureJournal(JournalLimits limits, bool allowTrim)
     {
         IndexReady.GetAwaiter().GetResult();
         lock (mutation)
         {
+            // New traffic may have arrived since the settings window estimated the impact.
+            if (!allowTrim && rows.Count > 0 &&
+                (rows.Count > limits.Requests || journal.ReadStorage().UsedBytes > limits.Megabytes * 1_000_000L))
+                return false;
             var removed = journal.Configure(limits);
             lock (gate) Forget(removed);
             journal.ReclaimDiskSpace();
+            return true;
         }
     }
     public void Annotate(Exchange row,bool pinned,string comment,string color)

@@ -99,6 +99,12 @@ public sealed partial class App : Application
             await window.CheckForUpdatesOnStartupAsync();
         };
         desktop.MainWindow = window;
+        if (OperatingSystem.IsMacOS())
+        {
+            var menu = NativeMenu.GetMenu(this)!;
+            menu.Add(new NativeMenuItemSeparator());
+            menu.Add(window.CreateNativeSettingsItem());
+        }
         window.StartMcpJournal();
         return window;
     }

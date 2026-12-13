@@ -24,7 +24,7 @@ internal static class PhoneCertificatePage
 
         if (!certificates.IsReady || !certificates.HasStoredAuthority)
             return Reply(503, "text/plain; charset=utf-8",
-                "Откройте «Настройки → Сертификат HTTPS → Установить на телефон» в TraceDesk, чтобы подготовить сертификат.");
+                "Откройте «Настройки… → HTTPS → Управление… → Установить на телефон…» в TraceDesk, чтобы подготовить сертификат.");
 
         byte[] certificate = certificates.Root.RawData;
         if (url.AbsolutePath == CertificatePath)

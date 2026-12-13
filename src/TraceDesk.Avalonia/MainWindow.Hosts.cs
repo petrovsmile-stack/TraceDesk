@@ -344,37 +344,58 @@ public sealed partial class MainWindow
         SaveJournalConfiguration();
     }
 
-    private async void EditJournalHosts(object? sender, RoutedEventArgs e)
+    private static string[] SettingsHosts(TextBox input) => (input.Text ?? "")
+        .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    private SettingsSection CreateJournalSettingsSection()
     {
-        var include = Input(string.Join(Environment.NewLine, journalConfig.IncludeHosts));
-        var exclude = Input(string.Join(Environment.NewLine, journalConfig.ExcludeHosts));
+        var include = Input(string.Join(Environment.NewLine, journalConfig.IncludeHosts), "Список включённых хостов");
+        var exclude = Input(string.Join(Environment.NewLine, journalConfig.ExcludeHosts), "Список исключённых хостов");
         var includeEnabled = new CheckBox { Content = "Включать в журнал", IsChecked = journalConfig.IncludeHostsEnabled };
         var excludeEnabled = new CheckBox { Content = "Исключать из журнала", IsChecked = journalConfig.ExcludeHostsEnabled };
-        include.IsEnabled = includeEnabled.IsChecked == true;
-        exclude.IsEnabled = excludeEnabled.IsChecked == true;
-        includeEnabled.IsCheckedChanged += (_, _) => include.IsEnabled = includeEnabled.IsChecked == true;
-        excludeEnabled.IsCheckedChanged += (_, _) => exclude.IsEnabled = excludeEnabled.IsChecked == true;
-        global::Avalonia.Automation.AutomationProperties.SetName(include, "Список включённых хостов");
-        global::Avalonia.Automation.AutomationProperties.SetName(exclude, "Список исключённых хостов");
-        include.AcceptsReturn = exclude.AcceptsReturn = true;
-        include.MinHeight = exclude.MinHeight = 110;
-        var panel = new StackPanel { Width = 430, Spacing = 6, Children =
+        static StackPanel HostList(CheckBox toggle, TextBox list)
         {
-            Note("Укажите по одному хосту на строку. Если первый список пуст или отключён, в журнал попадут запросы ко всем хостам, кроме исключённых. Исключения имеют приоритет."),
-            Panel(new StackPanel { Spacing = 5, Children = { includeEnabled, include } }),
-            Panel(new StackPanel { Spacing = 5, Children = { excludeEnabled, exclude } })
+            list.AcceptsReturn = true;
+            list.MinLines = 4;
+            list.MaxLines = 8;
+            list.IsEnabled = toggle.IsChecked == true;
+            toggle.IsCheckedChanged += (_, _) => list.IsEnabled = toggle.IsChecked == true;
+            return new StackPanel { Spacing = 5, Children = { toggle, list } };
+        }
+        var lists = SettingsPair(HostList(includeEnabled, include), HostList(excludeEnabled, exclude));
+        var depth = SettingsNumber("RepeatDepthMinutes");
+        depth.Value = journalConfig.RepeatDepthMinutes;
+        const string depthTitle = "Глубина поиска повторов, мин";
+        var panel = new StackPanel { Spacing = 13, Children =
+        {
+            SettingsHeading("Хосты для записи"), lists,
+            Note("По одному хосту на строку. Если первый список пуст или отключён, в журнал попадут запросы ко всем хостам, кроме исключённых. Исключения имеют приоритет."),
+            SettingsDivider(), Field(depthTitle, depth),
+            Note("Чтобы включить поиск повторов, выберите «Вид → Показать интервалы повторов».\n" +
+                 "Период поиска отсчитывается назад от начала каждого запроса.")
         }};
-        if (!await Dialog("Выбор хостов для записи в журнал", panel, "Сохранить", draft: () =>
-            (string.Join('\n', Read(include)), string.Join('\n', Read(exclude)), includeEnabled.IsChecked, excludeEnabled.IsChecked)))
-            return;
-        static string[] Read(TextBox input) => (input.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries |
-            StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        journalConfig = journalConfig with
+        string? initialInclude = include.Text, initialExclude = exclude.Text;
+        bool Dirty() => SettingsNumberChanged(depth, journalConfig.RepeatDepthMinutes) ||
+            includeEnabled.IsChecked != journalConfig.IncludeHostsEnabled || excludeEnabled.IsChecked != journalConfig.ExcludeHostsEnabled ||
+            include.Text != initialInclude || exclude.Text != initialExclude;
+
+        void Save()
         {
-            IncludeHosts = Read(include), ExcludeHosts = Read(exclude),
-            IncludeHostsEnabled = includeEnabled.IsChecked == true, ExcludeHostsEnabled = excludeEnabled.IsChecked == true
-        };
-        SetJournalHostPolicy();
-        SaveJournalConfiguration();
+            var next = journalConfig with
+            {
+                IncludeHosts = SettingsHosts(include), ExcludeHosts = SettingsHosts(exclude),
+                IncludeHostsEnabled = includeEnabled.IsChecked == true, ExcludeHostsEnabled = excludeEnabled.IsChecked == true,
+                RepeatDepthMinutes = (int)depth.Value!.Value
+            };
+            bool depthChanged = next.RepeatDepthMinutes != journalConfig.RepeatDepthMinutes;
+            WriteJournalConfiguration(next);
+            journalConfig = next;
+            initialInclude = include.Text;
+            initialExclude = exclude.Text;
+            SetJournalHostPolicy();
+            if (depthChanged) DisplayRepeatCells();
+        }
+        return new(panel, Dirty, () => ValidateSettingsNumber(depth, depthTitle), Save, includeEnabled);
     }
 }

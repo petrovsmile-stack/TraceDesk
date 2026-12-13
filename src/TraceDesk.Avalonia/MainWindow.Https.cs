@@ -18,44 +18,60 @@ public sealed partial class MainWindow
 {
     private static readonly FilePickerFileType CertificateFile = new("Сертификат X.509") { Patterns = ["*.crt"] };
 
-    private async void EditHttpsHosts(object? sender, RoutedEventArgs e)
+    private SettingsSection CreateHttpsSettingsSection(Window dialog)
     {
-        var editor = new TextBox
+        var editor = ToolEditorUi.Input(string.Join(Environment.NewLine, session.InspectHosts.Order(StringComparer.OrdinalIgnoreCase)),
+            "Хосты для расшифровки HTTPS");
+        editor.Name = "SettingsHttpsHosts";
+        editor.AcceptsReturn = true;
+        editor.MinLines = 5;
+        editor.MaxLines = 12;
+        editor.Watermark = "Имя хоста или IP-адрес";
+        string? original = editor.Text;
+        var error = ToolEditorUi.Note();
+        error.IsVisible = false;
+        editor.TextChanged += (_, _) => error.IsVisible = false;
+        var status = ToolEditorUi.Note();
+        void Refresh() => status.Text = session.Certificates.IsReady ? "Сертификат доступен" :
+            session.Certificates.HasStoredAuthority ? "Сертификат заблокирован" : "Сертификат ещё не создан";
+        Refresh();
+        var manage = ToolEditorUi.Button("Управление…", async () =>
         {
-            Text = string.Join(Environment.NewLine, session.InspectHosts.Order(StringComparer.OrdinalIgnoreCase)),
-            AcceptsReturn = true, MinLines = 6, MaxLines = 14, Classes = { "input" },
-            Watermark = "Имя хоста или IP-адрес"
-        };
-        var error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
-        error.Foreground = Application.Current!.Resources["Error"] as IBrush;
-        var fields = new StackPanel
+            await ShowCertificateSettings(dialog);
+            Refresh();
+        });
+        manage.Name = "ManageHttpsCertificate";
+        AutomationProperties.SetName(manage, "Управление сертификатом HTTPS");
+        var certificate = SettingsPair(new StackPanel { Spacing = 4, Children = { SettingsHeading("Сертификат HTTPS"), status } },
+            manage, "*,Auto");
+        var content = new StackPanel
         {
-            Width = 430, Spacing = 8, Children =
+            Spacing = 13, Children =
             {
-                new TextBlock
+                certificate, ToolEditorUi.Note("Изменения сертификата применяются отдельно от настроек."), SettingsDivider(),
+                SettingsHeading("Хосты для расшифровки HTTPS"), editor, error,
+                ToolEditorUi.Note("Укажите точные имена хостов или IP-адреса по одному на строку. Для остальных HTTPS-соединений в журнале будет виден только CONNECT.")
+            }
+        };
+        bool Validate()
+        {
+            foreach (var host in SettingsHosts(editor))
+                try { TraceSession.NormalizeInspectHost(host); }
+                catch (Exception ex) when (ex is ArgumentException or FormatException)
                 {
-                    Text = "Для просмотра заголовков и тел HTTPS-запросов и ответов укажите точные имена хостов или IP-адреса, по одному на строку. Для остальных HTTPS-соединений в журнале будет виден только CONNECT.",
-                    TextWrapping = TextWrapping.Wrap
-                },
-                editor,
-                error
-            }
-        };
-        await Dialog("Хосты для расшифровки HTTPS", fields, "Сохранить", validate: () =>
+                    ToolEditorUi.Message(error, $"«{host}» — {ex.Message}", "Error");
+                    error.IsVisible = true;
+                    global::Avalonia.Threading.Dispatcher.UIThread.Post(() => editor.Focus());
+                    return false;
+                }
+            return true;
+        }
+        void Save()
         {
-            try
-            {
-                var hosts = (editor.Text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                session.SetInspectHosts(hosts);
-                return true;
-            }
-            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
-            {
-                error.Text = ex.Message;
-                error.IsVisible = true;
-                return false;
-            }
-        }, draft: () => editor.Text);
+            session.SetInspectHosts(SettingsHosts(editor));
+            original = editor.Text;
+        }
+        return new(content, () => editor.Text != original, Validate, Save, manage);
     }
 
     private ContextMenu CreateHttpsHostMenu(string host)
@@ -99,7 +115,9 @@ public sealed partial class MainWindow
 
     private void ToggleHostInspection(string host) => Run(() => session.SetInspectHost(host, !session.InspectHosts.Contains(host)));
 
-    private async void OpenHttpsCertificates(object? sender, RoutedEventArgs e)
+    private async void OpenHttpsCertificates(object? sender, RoutedEventArgs e) => await ShowCertificateSettings();
+
+    private async Task ShowCertificateSettings(Window? dialogOwner = null)
     {
         var certificates = session.Certificates;
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -206,7 +224,7 @@ public sealed partial class MainWindow
             }
         };
         Refresh();
-        await Dialog("Сертификат HTTPS", form);
+        await Dialog("Сертификат HTTPS", form, owner: dialogOwner);
     }
 
     private async Task ShowPhoneCertificate(Window owner)
@@ -235,7 +253,7 @@ public sealed partial class MainWindow
         });
         var proxyHint = NetworkProxyAddress is { } address
             ? $"Укажите {address} в настройках ручного прокси Wi-Fi на телефоне."
-            : "Выберите IPv4 компьютера в «Настройки → Общие… → Доступ по локальной сети» и сохраните. Запустите захват заново и настройте ручной прокси Wi-Fi на телефоне.";
+            : "Выберите IPv4 компьютера в «Настройки… → Подключение → Доступ по локальной сети» и сохраните. Запустите захват заново и настройте ручной прокси Wi-Fi на телефоне.";
         var pane = new StackPanel { Width = 410, Spacing = 8, Children =
         {
             ToolEditorUi.Note(proxyHint), image,
@@ -285,7 +303,7 @@ public sealed partial class MainWindow
         {
             throw new InvalidOperationException(
                 $"Не удалось запустить прокси на порту {settings.Port} с доступом через {networkAddress}. " +
-                $"Проверьте порт и адрес в «Настройки → Общие…». {ex.Message}", ex);
+                $"Проверьте порт и адрес в «Настройки… → Подключение». {ex.Message}", ex);
         }
         return true;
     }

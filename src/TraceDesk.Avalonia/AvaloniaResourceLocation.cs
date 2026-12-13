@@ -40,12 +40,18 @@ internal static class AvaloniaResourceLocation
 
     internal static void Select(string profile, string active, string parent)
     {
+        string target = ValidateTarget(profile, parent);
+        Save(profile, new(active, SamePath(target, active) ? null : target));
+    }
+
+    internal static string ValidateTarget(string profile, string parent)
+    {
         parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
         if (!Directory.Exists(parent)) throw new DirectoryNotFoundException(parent);
         string target = SamePath(parent, profile) || Path.GetFileName(parent) == FolderName ? parent : Path.Combine(parent, FolderName);
         if (Directory.Exists(target) && !SamePath(target, profile) && !File.Exists(Path.Combine(target, "rules.json")) &&
             Directory.EnumerateFileSystemEntries(target).Any()) throw new IOException("Папка ресурсов уже содержит другие данные.");
-        Save(profile, new(active, SamePath(target, active) ? null : target));
+        return target;
     }
 
     private static string Pointer(string profile) => Path.Combine(profile, "resource-location.json");

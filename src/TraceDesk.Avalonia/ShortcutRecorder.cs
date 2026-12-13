@@ -35,7 +35,7 @@ internal sealed class ShortcutRecorder : Button
         recording = false;
         bool changed = Gesture != value;
         Gesture = value;
-        Content = value;
+        Content = value.Length == 0 ? "Не назначено" : value.Replace("OemComma", ",");
         if (changed) GestureChanged?.Invoke();
     }
 

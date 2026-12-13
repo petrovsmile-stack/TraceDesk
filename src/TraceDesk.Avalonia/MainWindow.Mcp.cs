@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
+using Avalonia.Automation;
+using Avalonia.Media;
 using Avalonia.Threading;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -20,7 +21,6 @@ public sealed partial class MainWindow
         var token = mcpStop.Token;
         var service = new McpService(session, token);
         mcpService = service;
-        McpAccessMenu.IsEnabled = true;
         mcpServer = RunServer();
 
         async Task RunServer()
@@ -33,7 +33,8 @@ public sealed partial class MainWindow
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SocketException or ArgumentException)
             {
                 AppDiagnostics.Error("Сбой сервера MCP", ex);
-                McpAccessMenu.IsEnabled = false;
+                mcpService = null;
+                settingsWindow?.DisableMcp();
                 Feedback.Text = "Не удалось запустить MCP. " + ex.Message;
             }
         }
@@ -58,34 +59,35 @@ public sealed partial class MainWindow
         mcpService = null;
     }
 
-    private async void OpenMcpSettings(object? sender, RoutedEventArgs e)
+    private SettingsSection CreateMcpSettingsSection()
     {
-        if (mcpService is not { } service) return;
-        var sensitive = new CheckBox
+        if (mcpService is not { } service)
+            return new(Note("Служба MCP недоступна."), () => false, () => true, () => { });
+        static CheckBox Permission(string label, bool allowed)
         {
-            Content = "Передавать заголовки авторизации и cookies по запросу",
-            IsChecked = service.AllowSensitive
-        };
-        var live = new CheckBox
-        {
-            Content = "Разрешить действия с трафиком loopback",
-            IsChecked = service.AllowLoopbackActions
-        };
+            var box = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, IsChecked = allowed };
+            AutomationProperties.SetName(box, label);
+            return box;
+        }
+        var sensitive = Permission("Передавать заголовки авторизации и cookies по запросу", service.AllowSensitive);
+        var live = Permission("Разрешить действия с трафиком loopback", service.AllowLoopbackActions);
         var options = new StackPanel
         {
-            Width = 500, Spacing = 7,
+            Spacing = 13,
             Children =
             {
-                Note("Подключённый MCP-клиент может читать журнал и редактировать правила. " +
-                     "Разрешения ниже действуют до закрытия TraceDesk."),
-                sensitive, live,
+                SettingsHeading("Разрешения действуют до закрытия TraceDesk"),
+                Note("Подключённый MCP-клиент может читать журнал и редактировать правила."),
+                SettingsDivider(), sensitive, SettingsDivider(), live,
                 Note("Действия с трафиком включают отправку запросов, активацию правил и управление очередью пауз на локальных адресах.")
             }
         };
-        if (await Dialog("Доступ MCP", options, "Применить"))
+        void Save()
         {
             service.AllowSensitive = sensitive.IsChecked == true;
             service.AllowLoopbackActions = live.IsChecked == true;
         }
+        return new(options, () => sensitive.IsChecked != service.AllowSensitive || live.IsChecked != service.AllowLoopbackActions,
+            () => true, Save, sensitive);
     }
 }

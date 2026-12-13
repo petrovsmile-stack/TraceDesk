@@ -97,6 +97,16 @@ try
             args.Length == 2 ? args[1] : null);
         return;
     }
+    if (args is ["--verify-settings"] or ["--verify-settings", _])
+    {
+        SettingsChecks.Run(owner, directory.FullName, Field<TraceSession>(owner, "session"), Wait,
+            args.Length == 2 ? args[1] : null);
+        CheckAppearanceMenu(owner);
+        CheckThemeMenu(owner);
+        CheckNativeCaptionMenu(owner);
+        CheckShortcutRecording(owner);
+        return;
+    }
     if (args is ["--verify-phone-help"])
     {
         CheckPhoneCertificateUi(owner);
@@ -260,9 +270,6 @@ try
         .Any(t => t.Text?.Contains("использовано открытое") == true), "warm connection is identified");
     responseInspector.Show(null);
     Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.Count == 0, "selection clears timings");
-    var generalMenu = owner.FindControl<Menu>("CaptionMenu")!.Items.OfType<MenuItem>()
-        .Single(item => Equals(item.Header, "_Настройки")).Items.OfType<MenuItem>()
-        .Single(item => Equals(item.Header, "Общие…"));
     var settingsSession = Field<TraceSession>(owner, "session");
     // Holding a second writer exposes accidental synchronous journal maintenance on Save.
     using (var competingWriter = new JournalDatabase(settingsSession.JournalPath))
@@ -270,11 +277,10 @@ try
         competingWriter.Execute("BEGIN IMMEDIATE");
         foreach (var mode in new[] { TimingMode.Diagnostic, TimingMode.Off, TimingMode.Basic })
         {
-            generalMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            var settingsDialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
+            var settingsDialog = SettingsChecks.Open(owner, "SettingsConnection");
             var choices = settingsDialog.GetVisualDescendants().OfType<ComboBox>();
             var network = choices.Single(box => box.Name == "NetworkProxyAddress");
-            Check(Equals(network.SelectedItem, "Только этот компьютер"), "existing preferences keep capture on loopback");
+            Check(network.SelectedItem?.ToString() == "Только этот компьютер", "existing preferences keep capture on loopback");
             choices.Single(box => box.Name == "CaptureTimingMode").SelectedIndex = (int)mode;
             settingsDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -282,8 +288,7 @@ try
             using var preferences = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "window.json")));
             Check(preferences.RootElement.GetProperty("Timings").GetInt32() == (int)mode, $"saved timing mode: {mode}");
         }
-        generalMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        var dialog = owner.OwnedWindows.Single(w => w.Title == "Общие настройки");
+        var dialog = SettingsChecks.Open(owner, "SettingsStorage");
         var limits = settingsSession.JournalLimits;
         dialog.GetVisualDescendants().OfType<NumericUpDown>().Single(input => input.Value == limits.Requests).Value = limits.Requests + 1;
         dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить"))
@@ -1661,13 +1666,17 @@ static void CheckNativeCaptionMenu(MainWindow owner)
 
     var nativeMenu = NativeMenu.GetMenu(owner) ?? owner.CreateNativeCaptionMenu();
     var groups = nativeMenu.Items.OfType<NativeMenuItem>().ToArray();
-    Check(groups.Select(item => item.Header).SequenceEqual(["Файл", "Вид", "Инструменты", "Настройки", "Справка"]),
-        "macOS native menu contains all caption menu groups without access key markers");
+    Check(groups.Select(item => item.Header).SequenceEqual(["Файл", "Вид", "Инструменты", "Справка"]),
+        "macOS does not duplicate Settings in the window menu");
     Check(groups.Single(item => item.Header == "Справка").Menu!.Items.OfType<NativeMenuItem>()
         .Any(item => item.Header == "Проверить обновления…" && item.Command?.CanExecute(null) == true),
         "macOS native Help menu can check for updates");
     var view = groups.Single(item => item.Header == "Вид").Menu!;
-    var settings = groups.Single(item => item.Header == "Настройки").Menu!;
+    var file = groups.Single(item => item.Header == "Файл").Menu!;
+    var settings = owner.CreateNativeSettingsItem();
+    Check(settings.Header == "Настройки…" && settings.Menu == null && settings.Gesture?.Key == Key.OemComma &&
+          settings.Gesture.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control),
+        "the app menu opens Settings directly with the platform shortcut");
     NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);
     var themes = Find(view, "Тема оформления").Menu!.Items.OfType<NativeMenuItem>().ToArray();
     var app = (App)Application.Current!;
@@ -1683,15 +1692,26 @@ static void CheckNativeCaptionMenu(MainWindow owner)
         themes.All(item => item.ToggleType == NativeMenuItemToggleType.None),
         "selecting a native theme updates the palette and current theme label");
     app.ApplyTheme(themeKey);
-    Check(settings.Items.OfType<NativeMenuItemSeparator>().Count() == 2, "macOS native menu preserves separators");
-
-    var wrap = Find(settings, "Перенос строк");
-    bool wrapWasChecked = wrap.IsChecked;
+    Check(file.Items.OfType<NativeMenuItemSeparator>().Count() == 1 &&
+        Find(file, "Импорт из Proxyman…").Command?.CanExecute(null) == true, "macOS File offers Proxyman import");
+    var wrapItem = owner.FindControl<MenuItem>("WrapMenu")!;
+    string oldLabel = (string)wrapItem.Header!;
+    var wrap = Find(view, oldLabel);
+    var beforeIcon = wrap.Icon;
     wrap.Command!.Execute(null);
-    Check(wrap.ToggleType == NativeMenuItemToggleType.CheckBox && wrap.IsChecked != wrapWasChecked &&
-        wrap.IsChecked == owner.FindControl<MenuItem>("WrapMenu")!.IsChecked,
-        "macOS native menu invokes the existing toggle and synchronizes its checkmark");
+    Check(wrap.ToggleType == NativeMenuItemToggleType.None && wrap.Header != oldLabel &&
+        beforeIcon != null && wrap.Icon != null && wrap.Icon != beforeIcon &&
+        wrap.Header == (string)wrapItem.Header! && Equals(wrap.Gesture, owner.WrapShortcut),
+        "native View updates the wrap action and icon and displays its shortcut without a checkmark");
     wrap.Command.Execute(null);
+
+    var compact = Find(view, "Включить компактный режим");
+    var compactIcon = compact.Icon;
+    compact.Command!.Execute(null);
+    Check(compact.ToggleType == NativeMenuItemToggleType.None && compact.Header == "Выключить компактный режим" &&
+        compactIcon != null && compact.Icon != null && compact.Icon != compactIcon,
+        "native View updates the compact mode action and icon without a checkmark");
+    compact.Command.Execute(null);
 
     var layout = owner.FindControl<MenuItem>("LayoutMenu")!;
     string layoutLabel = (string)layout.Header!;
@@ -1766,33 +1786,41 @@ static void CheckNativeCaptionMenu(MainWindow owner)
         splitter.IsEffectivelyVisible && toggle.Content is IconGlyph { Kind: "SidebarOpen" },
         "the toolbar button restores the host panel width and synchronizes the View menu");
 
-    var mcp = Find(settings, "Доступ MCP…");
-    var mcpSource = owner.FindControl<MenuItem>("McpAccessMenu")!;
-    Check(!mcp.Command!.CanExecute(null) && !mcp.IsEnabled, "macOS native menu disables unavailable actions");
-    mcpSource.IsEnabled = true;
-    Check(mcp.Command.CanExecute(null) && mcp.IsEnabled, "macOS native menu enables actions as they become available");
-    mcpSource.IsEnabled = false;
+    var export = owner.FindControl<MenuItem>("ExportHarMenu")!;
+    var nativeExport = Find(file, (string)export.Header!);
+    var enabled = export.IsEnabled;
+    export.IsEnabled = false;
+    Check(!nativeExport.Command!.CanExecute(null) && !nativeExport.IsEnabled, "macOS native menu disables unavailable actions");
+    export.IsEnabled = true;
+    Check(nativeExport.Command.CanExecute(null) && nativeExport.IsEnabled, "macOS native menu enables actions as they become available");
+    export.IsEnabled = enabled;
 }
 
 static void CheckAppearanceMenu(MainWindow owner)
 {
     var menu = owner.FindControl<Menu>("CaptionMenu")!;
-    var settings = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Настройки"));
+    var file = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Файл"));
+    var settings = owner.FindControl<MenuItem>("SettingsMenu")!;
     var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Вид"));
-    Check(settings.Items.Contains(owner.FindControl<MenuItem>("WrapMenu")!) &&
-        view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
-        "wrap in Settings and typography icon in View");
-    Check(view.Items.OfType<MenuItem>().All(item => item.Icon is IconGlyph glyph && ToolbarIcons.Paths.ContainsKey(glyph.Kind)),
-        "each View menu item has an icon");
-    settings.IsSubMenuOpen = true;
     var wrap = owner.FindControl<MenuItem>("WrapMenu")!;
-    bool original = wrap.IsChecked;
-    wrap.IsChecked = true;
-    Wait(() => wrap.GetVisualDescendants().OfType<ContentControl>().Any(c => c.Name == "PART_ToggleIconPresenter" && c.Bounds.Width > 0));
-    var tick = wrap.GetVisualDescendants().OfType<ContentControl>().Single(c => c.Name == "PART_ToggleIconPresenter");
-    var label = wrap.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Single(c => c.Name == "PART_HeaderPresenter");
-    Check(tick.IsVisible && tick.Bounds.X >= label.Bounds.Right, "wrap checkmark appears to the right of the label");
-    var popup = settings.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
+    Check(view.Items.Contains(wrap) && view.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Цвета длительности…")) &&
+        view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
+        "View contains wrap, duration colors and typography");
+    Check(menu.Items.Contains(settings) && Equals(settings.Header, "_Настройки…") && settings.Icon == null &&
+        settings.Items.Count == 0, "Settings is a text-only action with no submenu");
+    Check(file.Items.OfType<MenuItem>().Take(2).Select(item => item.Header).SequenceEqual([
+        "Загрузить HAR…", "Импорт из Proxyman…"]), "File groups imports together");
+    Check(view.Items.Concat(file.Items).OfType<MenuItem>().All(item =>
+        item.Icon is IconGlyph glyph && ToolbarIcons.Paths.ContainsKey(glyph.Kind)), "each View and File command has an icon");
+    Check(wrap.ToggleType == MenuItemToggleType.None && Equals(wrap.InputGesture, owner.WrapShortcut),
+        "wrap uses its configured gesture and no checkmark");
+    var original = wrap.Header;
+    var originalIcon = IconGlyph.GetMenuIcon(wrap);
+    wrap.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Check(!Equals(original, wrap.Header) && originalIcon != IconGlyph.GetMenuIcon(wrap), "wrap changes label and icon");
+    wrap.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    file.IsSubMenuOpen = true;
+    var popup = file.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().Single(p => p.Name == "PART_Popup");
     var background = (Border)popup.Child!;
     var app = (App)Application.Current!;
     foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
@@ -1801,10 +1829,7 @@ static void CheckAppearanceMenu(MainWindow owner)
         Wait(() => Equals(background.Background, app.Resources["SurfaceAlt"]));
         Check(Equals(background.BorderBrush, app.Resources["Line"]), $"open menu uses active palette ({theme})");
     }
-    wrap.IsChecked = false;
-    Check(!tick.IsVisible, "wrap checkmark disappears when unchecked");
-    wrap.IsChecked = original;
-    settings.IsSubMenuOpen = false;
+    file.IsSubMenuOpen = false;
     Call(owner, "EditAppearance", null, new RoutedEventArgs());
     var dialog = owner.OwnedWindows.Single(w => w.Title == "Шрифт и масштаб");
     var fonts = dialog.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Items.Contains("Системный")).ToArray();
@@ -1914,9 +1939,10 @@ static void CheckThemeMenu(MainWindow owner)
 
 static void CheckShortcutRecording(MainWindow owner)
 {
-    Call(owner, "EditShortcuts", null, new RoutedEventArgs());
-    var window = owner.OwnedWindows.Single(w => w.Title == "Горячие клавиши");
+    var window = SettingsChecks.Open(owner, "SettingsShortcuts");
     var recorder = window.GetVisualDescendants().OfType<ShortcutRecorder>().First();
+    window.Activate();
+    Wait(() => recorder.IsKeyboardFocusWithin);
     var original = recorder.Gesture;
     recorder.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     var modifiers = Avalonia.Input.RawInputModifiers.Control | Avalonia.Input.RawInputModifiers.Shift;
@@ -3744,7 +3770,7 @@ static void CheckPacketTreeWrap(MainWindow owner, PacketInspector inspector)
     Check(row.Bounds.Height + 1 >= row.TextLayout.Height && row.TextLayout.TextLines.All(line => !line.HasCollapsed)
         && root.IsExpanded && item.IsExpanded && ((TreeViewItem)item.Items[0]!).IsSelected,
         "wrapping shows the entire JSON value and keeps the expanded and selected nodes");
-    Check(menu.IsChecked && requestToggle.IsChecked == true,
+    Check(Equals(menu.Header, "Выключить перенос строк") && requestToggle.IsChecked == true,
         "the response tree turns on the shared wrap option for both inspectors");
 
     nested.IsExpanded = true;
@@ -3757,7 +3783,7 @@ static void CheckPacketTreeWrap(MainWindow owner, PacketInspector inspector)
     owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
     owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
     Wait(() => toggle.IsChecked == false && nestedRow.TextLayout.TextLines is [{ HasCollapsed: true }]);
-    Check(!menu.IsChecked && requestToggle.IsChecked == false && nested.IsExpanded
+    Check(Equals(menu.Header, "Включить перенос строк") && requestToggle.IsChecked == false && nested.IsExpanded
         && row.TextLayout.TextLines is [{ HasCollapsed: true }],
         "disabling wrapping restores single lines without collapsing the tree");
 
