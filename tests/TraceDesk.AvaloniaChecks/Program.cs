@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
@@ -115,6 +117,7 @@ try
     if (args is ["--verify-phone-help"])
     {
         CheckPhoneCertificateUi(owner);
+        CheckLivePhoneHelp(owner);
         return;
     }
     if (args is ["--verify-alias-rule-order"])
@@ -1499,17 +1502,107 @@ static void CheckPhoneCertificateUi(MainWindow owner)
     owner.KeyPress(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
     owner.KeyRelease(Key.F1, RawInputModifiers.None, PhysicalKey.F1, null);
     var help = owner.OwnedWindows.Single(w => w.Title == "Справка TraceDesk");
-    Check(help.GetVisualDescendants().OfType<Button>().Any(button =>
-            Equals(button.Content, "Подключить Android: инструкция с картинками")) && File.Exists(MainWindow.AndroidSetupGuidePath),
-        "application help offers the bundled illustrated Android setup guide");
-    var helpText = help.GetVisualDescendants().OfType<TextBlock>().Select(label => label.Text).ToArray();
-    int connectionHelp = Array.IndexOf(helpText, "Как подключить телефон");
-    int certificateHelp = Array.IndexOf(helpText, "Как установить сертификат на телефон");
-    Check(connectionHelp >= 0 && certificateHelp > connectionHelp &&
-        helpText.Skip(connectionHelp + 1).Take(certificateHelp - connectionHelp - 1)
-            .Any(text => text?.Contains(TraceSession.SampleUrl, StringComparison.Ordinal) == true),
-        "application help explains how to verify the phone proxy before installing a certificate");
+    Check(owner.IsEnabled && help.GetVisualDescendants().OfType<SelectableTextBlock>()
+        .Any(label => label.Text == TraceSession.SampleUrl),
+        "non-modal help opens the phone topic and shows the HTTP check");
+    var copyButtons = help.GetVisualDescendants().OfType<Button>()
+        .Where(button => AutomationProperties.GetName(button)?.StartsWith("Скопировать", StringComparison.Ordinal) == true).ToArray();
+    Check(copyButtons.Length == 3 && copyButtons.All(button => button.Content is IconGlyph { Kind: "Copy" }),
+        "host, port and test URL use labeled copy icons");
+    var android = help.GetVisualDescendants().OfType<Expander>().Single(expander => Equals(expander.Header, "Показать экран Android"));
+    android.IsExpanded = true;
+    Check(android.Content is Image { Source: global::Avalonia.Media.Imaging.CroppedBitmap } &&
+        File.Exists(MainWindow.AndroidSetupGuidePath), "the Android screenshot is included in the help bundle");
+    help.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "iPhone"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Check(!android.IsVisible && help.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+        label.IsEffectivelyVisible && label.Text?.Contains("Настройка прокси", StringComparison.Ordinal) == true),
+        "the platform switch shows the iPhone settings path");
     help.Close();
+}
+
+static void CheckLivePhoneHelp(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var include = session.IncludeInJournal;
+    Call(owner, "ShowFullHelp", null, new RoutedEventArgs());
+    var help = owner.OwnedWindows.Single(w => w.Title == "Справка TraceDesk");
+
+    Button Action(string text) => help.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, text));
+    void Press(string text) => Action(text).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    bool HasHelpText(string text) => help.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+        label.IsEffectivelyVisible && label.Text?.Contains(text, StringComparison.Ordinal) == true);
+    try
+    {
+        Press("Настройки подключения");
+        var general = help.OwnedWindows.Single(w => w.Title == "Настройки");
+        var network = general.GetVisualDescendants().OfType<ComboBox>().Single(box => box.Name == "NetworkProxyAddress");
+        if (network.ItemCount <= 1)
+        {
+            general.Close();
+            Console.WriteLine("SKIP live phone help: no external IPv4 address");
+            return;
+        }
+
+        using var freePort = new TcpListener(IPAddress.Loopback, 0);
+        freePort.Start();
+        int port = ((IPEndPoint)freePort.LocalEndpoint).Port;
+        freePort.Stop();
+        network.SelectedIndex = 1;
+        general.GetVisualDescendants().OfType<NumericUpDown>().First().Value = port;
+        general.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => !general.IsVisible && Action("Начать ручной захват").IsVisible);
+        Press("Начать ручной захват");
+        Wait(() => session.Running && HasHelpText("Ожидаем тестовый запрос"));
+        Check(help.GetVisualDescendants().OfType<SelectableTextBlock>().Any(text =>
+                text.Text == session.NetworkAddress?.ToString()) &&
+            help.GetVisualDescendants().OfType<SelectableTextBlock>().Any(text => text.Text == port.ToString()),
+            "help shows the address and port of the running network capture");
+
+        var local = session.SendAsync(new Packet { Url = TraceSession.SampleUrl });
+        Wait(() => local.IsCompleted);
+        local.GetAwaiter().GetResult();
+        Check(HasHelpText("Ожидаем тестовый запрос"), "a local test request does not complete the phone check");
+
+        const string peer = "192.0.2.42";
+        var process = typeof(TraceSession).GetMethod("Process", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        void RemoteRequest()
+        {
+            var received = (Task)process.Invoke(session,
+                [new Packet { Url = TraceSession.SampleUrl, DeviceId = peer }, null, CancellationToken.None])!;
+            Wait(() => received.IsCompleted);
+            received.GetAwaiter().GetResult();
+        }
+
+        session.IncludeInJournal = _ => false;
+        RemoteRequest();
+        Wait(() => HasHelpText(peer));
+        Check(HasHelpText("Проверьте правила записи") && !Action("Открыть в журнале").IsVisible,
+            "the remote check completes even when journal recording excludes the host");
+
+        const string previousSearch = "не совпадает с тестовым URL";
+        var search = owner.FindControl<TextBox>("UrlSearch")!;
+        search.Text = previousSearch;
+        var grid = owner.FindControl<DataGrid>("Journal")!;
+        Wait(() => grid.ItemsSource is System.Collections.ICollection { Count: 0 });
+        session.IncludeInJournal = include;
+        RemoteRequest();
+        Wait(() => Action("Открыть в журнале").IsVisible);
+        Press("Открыть в журнале");
+        Wait(() => !help.IsVisible && grid.SelectedItem is Exchange { DeviceId: peer });
+        Check(search.Text == TraceSession.SampleUrl, "the phone check opens a separate journal when filters hide the matching entry");
+        Call(owner, "ShowJournalWorkspace", null, new RoutedEventArgs());
+        Check(search.Text == previousSearch, "the previous journal keeps its filters");
+    }
+    finally
+    {
+        session.IncludeInJournal = include;
+        help.Close();
+        var stop = session.StopAsync();
+        Wait(() => stop.IsCompleted);
+        stop.GetAwaiter().GetResult();
+    }
 }
 
 static void CheckCertificatePrompt(MainWindow owner)

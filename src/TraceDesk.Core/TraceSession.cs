@@ -59,6 +59,9 @@ public sealed class TraceSession : IAsyncDisposable
     public Certificates Certificates { get; }
     public WindowsProxy SystemProxy { get; }
     public event Action<Exchange>? Recorded;
+    internal readonly record struct PhoneProbe(long Id, string ClientAddress, int Status, bool QueuedForJournal);
+    internal event Action<PhoneProbe>? PhoneProbeCompleted;
+    internal long LastExchangeId => Interlocked.Read(ref sequence);
 
     public TraceSession(string dataDir, IUserProxySettings? systemSettings = null, string? systemDirectory = null, bool backgroundIndex = false)
     {
@@ -249,10 +252,15 @@ public sealed class TraceSession : IAsyncDisposable
         var start = BeginExchange();
         var elapsed = Stopwatch.StartNew();
         var notes = new List<string>();
+        var phoneProbe = PhoneProbeCompleted;
+        string? probeAddress = null;
         Packet response;
         try
         {
             var url = new Uri(request.Url);
+            if (phoneProbe != null && request.Method == "GET" && IsSampleOrigin(url) && url.AbsolutePath == SamplePath &&
+                IPAddress.TryParse(request.DeviceId, out var peer) && !IPAddress.IsLoopback(peer))
+                probeAddress = request.DeviceId;
             bool capture = IncludeInJournal?.Invoke(url.Host) != false;
             var timing = timingSettings;
             if (capture && timing.Mode != TimingMode.Off) request.Clock = new(timing.Diagnostics);
@@ -283,7 +291,8 @@ public sealed class TraceSession : IAsyncDisposable
         response.Url = request.Url;
         if (request.AdmitCapture != null) await request.AdmitCapture(token).ConfigureAwait(false);
         var row = Capture(request, response, parent, start, elapsed.ElapsedMilliseconds, string.Join(" · ", notes), false, null);
-        if (IncludeInJournal?.Invoke(row.Host) != false)
+        bool queuedForJournal = IncludeInJournal?.Invoke(row.Host) != false;
+        if (queuedForJournal)
         {
             if (request.DeliverStream != null)
             {
@@ -293,10 +302,13 @@ public sealed class TraceSession : IAsyncDisposable
             }
             else row = StoreNow(row);
         }
+        if (probeAddress != null)
+            phoneProbe?.Invoke(new(row.Id, probeAddress, response.Status, queuedForJournal));
         return (response,row);
     }
 
-    public const string SampleUrl = "http://tracedesk.test/items";
+    private const string SamplePath = "/items";
+    public const string SampleUrl = "http://tracedesk.test" + SamplePath;
     public const string PhoneCertificateUrl = "http://tracedesk.test" + PhoneCertificatePage.Path;
 
     internal static bool IsSampleOrigin(Uri url) =>
@@ -309,7 +321,7 @@ public sealed class TraceSession : IAsyncDisposable
             return transport.ForwardAsync(request, token);
 
         // A reserved local origin keeps the connectivity check and subsequent replays independent of a fixture or DNS.
-        bool found = request.Method == "GET" && url.AbsolutePath == "/items";
+        bool found = request.Method == "GET" && url.AbsolutePath == SamplePath;
         return Task.FromResult(new Packet
         {
             Status = found ? 200 : 404,
@@ -421,7 +433,7 @@ public sealed class TraceSession : IAsyncDisposable
         }
     }
 
-    private async Task FlushJournalAsync()
+    internal async Task FlushJournalAsync()
     {
         if (dispatching == this) return;
         var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

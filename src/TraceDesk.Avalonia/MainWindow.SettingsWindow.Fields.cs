@@ -123,6 +123,9 @@ public sealed partial class MainWindow
                 Note("При следующем запуске захвата"), nextAddress
             }}, "Selection");
             preview.Bind(IsVisibleProperty, nextAddress.GetObservable(IsVisibleProperty));
+            var help = Button("Как подключить телефон", () => main.OpenHelp(HelpTopic.Phone));
+            help.IsVisible = showHelp;
+            help.HorizontalAlignment = HorizontalAlignment.Left;
             unavailable.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Error"));
             var pane = new StackPanel
             {
@@ -130,7 +133,7 @@ public sealed partial class MainWindow
                 {
                     live, SettingsDivider(),
                     SettingsPair(Field("Доступ по локальной сети", network), Field("Порт прослушивания", port), "*,158"),
-                    unavailable, preview, SettingsDivider(),
+                    unavailable, preview, help, SettingsDivider(),
                     Field("Тайминги новых запросов", timing), Note("Изменения применятся к новым запросам после сохранения.")
                 }
             };

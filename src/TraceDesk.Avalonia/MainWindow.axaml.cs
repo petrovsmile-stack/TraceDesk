@@ -267,6 +267,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         timer.Stop();
+        helpWindow?.Close();
         journalSizeTimer.Stop();
         filterWork?.Cancel();
         incrementalFilterWork?.Cancel();
@@ -326,12 +327,17 @@ public sealed partial class MainWindow : Window
     private async Task ChangeCapture(Func<Task> action)
     {
         CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = false;
+        helpWindow?.RefreshCapture(busy: true);
         try
         {
             Feedback.Text = "";
             await action();
         }
-        catch (Exception ex) { Feedback.Text = ex.Message; }
+        catch (Exception ex)
+        {
+            Feedback.Text = ex.Message;
+            helpWindow?.ShowCaptureError(ex.Message);
+        }
         finally
         {
             UpdateCaptureStatus();
@@ -419,6 +425,7 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(Listener, networkAddress == null ? "Скопировать адрес прокси" :
             $"Скопировать адрес для устройств в сети\nЛокальный прокси: {Address}");
         UpdateSystemProxyState();
+        helpWindow?.RefreshCapture();
     }
 
     private async void RefreshJournal()

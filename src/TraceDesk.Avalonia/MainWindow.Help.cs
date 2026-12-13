@@ -99,64 +99,71 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void ShowFullHelp(object? sender, RoutedEventArgs e)
+    private HelpWindow? helpWindow;
+
+    private void ShowFullHelp(object? sender, RoutedEventArgs e) => OpenHelp();
+
+    private void OpenHelp(HelpTopic? topic = null)
     {
-        var sections = new StackPanel { Width = 510, Spacing = 7, Margin = new Thickness(0, 0, 12, 0) };
-        var guideStatus = Note();
-        guideStatus.IsVisible = false;
-        var guideButton = Button("Подключить Android: инструкция с картинками", async () =>
+        if (closing) return;
+        if (helpWindow is { } open)
         {
-            guideStatus.IsVisible = false;
-            try
-            {
-                if (await StorageProvider.TryGetFileFromPathAsync(AndroidSetupGuidePath) is { } file &&
-                    await Launcher.LaunchFileAsync(file))
-                    return;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                AppDiagnostics.Error("Не удалось открыть инструкцию для Android", ex);
-            }
-            Message(guideStatus, "Не удалось открыть иллюстрированную инструкцию. Шаги подключения приведены ниже.", "Error");
-        });
-        sections.Children.Add(guideButton);
-        sections.Children.Add(guideStatus);
-        var phone = ("Как подключить телефон", $"""
-            1. Подключите телефон по Wi-Fi к той же локальной сети, что и компьютер. В TraceDesk откройте «Настройки → Общие…». В поле «Доступ по локальной сети» выберите IPv4 компьютера в этой сети и нажмите «Сохранить».
-
-            В Windows найти IPv4 можно через Win+I → «Сеть и Интернет» → «Ethernet» или «Wi-Fi» → свойства подключённой сети.
-
-            2. Если захват уже идёт, нажмите «Остановить захват». Затем выберите «Начать захват → Начать ручной захват». Внизу окна появится IP и порт для телефона. Если там 127.0.0.1, вернитесь к шагу 1.
-
-            3. На телефоне в настройках текущей сети Wi-Fi включите ручной прокси. На iPhone откройте ⓘ рядом с сетью → «Настройка прокси» → «Вручную». На Android откройте приложение «Настройки», перейдите в Wi-Fi и откройте подключённую сеть → «Изменить» → «Дополнительные параметры» → «Прокси» → «Вручную». Введите IP в поле «Сервер» или «Имя хоста», а число после двоеточия — в поле «Порт». Сохраните настройки.
-
-            4. Введите {TraceSession.SampleUrl} в адресную строку браузера телефона целиком, с http://. Браузер покажет JSON, а в журнале TraceDesk появится GET /items для tracedesk.test. Если JSON открылся, а записи нет, проверьте фильтры журнала.
-
-            Если страница не открывается, проверьте IP и порт, активный захват и входящие подключения к порту в брандмауэре. В гостевой Wi-Fi устройства могут быть изолированы. Если TraceDesk запущен в виртуальной машине с NAT, для доступа с телефона настройте сетевой мост или проброс порта через хост.
-
-            После работы выключите прокси в настройках Wi-Fi телефона.
-            """);
-        var phoneCertificate = ("Как установить сертификат на телефон", $"""
-            1. Сначала пройдите HTTP-проверку из раздела «Как подключить телефон». Для просмотра HTTPS откройте «Настройки → Сертификат HTTPS…». Если нужно, создайте или разблокируйте сертификат. Нажмите «Установить на телефон…» и, оставив захват включённым, откройте на телефоне {TraceSession.PhoneCertificateUrl} по QR-коду или вручную.
-
-            2. На iPhone откройте страницу в Safari и скачайте профиль .mobileconfig. В «Настройках» нажмите «Профиль загружен» → «Установить». Затем откройте «Основные → Об этом устройстве → Доверие сертификатам» и включите полное доверие к TraceDesk.
-            На Android скачайте .crt. Найдите в настройках телефона «Установить сертификат» и выберите тип «Сертификат CA» (сертификат центра сертификации), затем укажите скачанный файл.
-
-            3. В TraceDesk откройте «Настройки → Хосты для расшифровки HTTPS…», добавьте example.com и нажмите «Сохранить». Откройте https://example.com в браузере телефона. В журнале должна появиться строка GET для example.com с заголовками и телом ответа. Если браузер работает, а отдельное приложение выдаёт ошибку TLS, проверьте, поддерживает ли оно пользовательские сертификаты CA.
-            """);
-        var stop = ("Как остановить захват", "Нажмите «Остановить захват». Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы оставить ручной захват, отключите системный прокси через меню рядом с кнопкой.");
-        foreach (var (title, text) in CaptureGuide.Append(phone).Append(phoneCertificate).Append(stop).Concat(JournalGuide))
-        {
-            sections.Children.Add(Label(title));
-            var detail = Note(text);
-            detail.Margin = new Thickness(0, 0, 0, 6);
-            sections.Children.Add(detail);
+            if (topic is { } selected) open.SelectTopic(selected);
+            if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
+            open.Activate();
+            return;
         }
-        await Dialog("Справка TraceDesk", new ScrollViewer
+
+        var window = new HelpWindow(this, topic ?? HelpTopic.Phone);
+        helpWindow = window;
+        window.Closed += (_, _) => helpWindow = null;
+        WindowChrome.Show(window, this, "Help");
+    }
+
+    private Task ApplyHelpCaptureSettings(Window window) => RunCaptureAction(async () =>
+    {
+        var proxy = systemProxy;
+        var target = proxy?.ActiveTarget;
+        bool captureLocalhost = proxy?.CapturesLocalhost == true;
+        var restored = ProxyRestoreResult.None;
+        if (session.Running)
         {
-            Content = sections, MaxHeight = 510,
-            HorizontalScrollBarVisibility = global::Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
-        });
+            if (proxy?.OwnsRecovery == true) restored = await Task.Run(proxy.Restore);
+            await session.StopAsync();
+        }
+
+        if (!await StartCaptureWithHttps(window)) return;
+        if (proxy != null && target != null && restored == ProxyRestoreResult.Restored)
+            await EnableSystemCapture(proxy, target, captureLocalhost, stopOnFailure: true);
+    });
+
+    private async Task<bool> OpenPhoneCheckInJournal(HelpWindow source, long id)
+    {
+        await session.FlushJournalAsync();
+        await session.IndexReady;
+        if (closing || helpWindow != source || session.FindEntry(id) is not { } entry) return false;
+
+        ShowWorkspace(journalPane);
+        RefreshJournal();
+        if (entries.TryGetValue(id, out var visible) && visibleEntries.ContainsSorted(visible))
+        {
+            Journal.SelectedItem = visible;
+            Journal.ScrollIntoView(visible, null);
+        }
+        else
+        {
+            var state = ReadJournalState() with
+            {
+                Search = TraceSession.SampleUrl, HostSearch = "", Filter = new(0, 0, []), SetName = null,
+                Hosts = [], Paths = [], Apps = [], Devices = entry.DeviceId is { } device ? [device] : [],
+                Step = null, AutoScroll = false, Selection = [id], Anchor = id, Sort = []
+            };
+            var pane = new JournalPane(nextJournalNumber++, state) { Title = "Проверка телефона" };
+            AddWorkspace(pane, pane.Title, $"journal-{pane.Number}");
+        }
+        source.Close();
+        Activate();
+        return true;
     }
 
     private async void OpenTour(object? sender, RoutedEventArgs e)
