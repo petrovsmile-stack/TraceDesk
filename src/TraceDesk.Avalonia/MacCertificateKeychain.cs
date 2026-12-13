@@ -4,7 +4,7 @@ using System.Text;
 
 namespace TraceDesk.Avalonia;
 
-internal static class MacCertificateKeychain
+internal static partial class MacCertificateKeychain
 {
     private const string Security = "/System/Library/Frameworks/Security.framework/Security";
     private const string Foundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";

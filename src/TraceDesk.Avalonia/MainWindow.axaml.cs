@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
         profileDirectory = profile ?? directory;
         string storageDirectory = storage?.DirectoryPath ?? profileDirectory;
         certificateAccount = storage?.CertificateAccount ?? storageDirectory;
+        BrowserTrust = CreateBrowserTrust(storageDirectory);
         this.systemProxy = systemProxy;
         if (OperatingSystem.IsWindows())
         {

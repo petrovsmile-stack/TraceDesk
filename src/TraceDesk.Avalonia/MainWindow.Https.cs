@@ -32,9 +32,20 @@ public sealed partial class MainWindow
         error.IsVisible = false;
         editor.TextChanged += (_, _) => error.IsVisible = false;
         var status = ToolEditorUi.Note();
-        void Refresh() => status.Text = session.Certificates.IsReady ? "Сертификат доступен" :
-            session.Certificates.HasStoredAuthority ? "Сертификат заблокирован" : "Сертификат ещё не создан";
-        Refresh();
+        status.Name = "HttpsCertificateStatus";
+        int revision = 0;
+        async void Refresh()
+        {
+            int current = ++revision;
+            var certificates = session.Certificates;
+            status.Text = certificates.IsReady ? "Сертификат доступен" :
+                certificates.HasStoredAuthority ? "Сертификат заблокирован" : "Сертификат ещё не создан";
+            if (BrowserTrust == null || !certificates.IsReady) return;
+            status.Text = "Проверяем доверие…";
+            var result = await ReadBrowserTrust(BrowserTrust, certificates.Root.RawData);
+            if (revision == current) status.Text = result.Message;
+        }
+        status.AttachedToVisualTree += (_, _) => Refresh();
         var manage = ToolEditorUi.Button("Управление…", async () =>
         {
             await ShowCertificateSettings(dialog);
@@ -130,7 +141,10 @@ public sealed partial class MainWindow
         if (certificates.RequiresPassphrase) form.Children.Add(unlock);
         form.Children.Add(export);
         form.Children.Add(phone);
-        if (OperatingSystem.IsWindows())
+        Action? refreshTrust = null;
+        if (BrowserTrust != null)
+            refreshTrust = AddBrowserTrustControls(form, BrowserTrust);
+        else if (OperatingSystem.IsWindows())
         {
             var install = new Button { Content = "Установить доверие для текущего пользователя", Classes = { "tool" } };
             var remove = new Button { Content = "Удалить доверие к сертификату TraceDesk", Classes = { "tool" } };
@@ -155,9 +169,11 @@ public sealed partial class MainWindow
             unlock.IsVisible = !ready;
             export.IsEnabled = ready;
             phone.IsEnabled = ready;
-            status.Text = ready
+            status.Text = ready && BrowserTrust != null ? "Сертификат доступен для расшифровки HTTPS." : ready
                 ? "Для просмотра HTTPS доверьте открытый сертификат TraceDesk в тестовом клиенте."
-                : "Разблокируйте сертификат для просмотра HTTPS. Ключ хранится в зашифрованном виде.";
+                : certificates.HasStoredAuthority ? "Разблокируйте сертификат для просмотра HTTPS. Ключ хранится в зашифрованном виде."
+                : "Создайте сертификат для просмотра HTTPS. Ключ будет храниться в зашифрованном виде.";
+            refreshTrust?.Invoke();
         }
 
         void SetTrust(Action change, string confirmation)

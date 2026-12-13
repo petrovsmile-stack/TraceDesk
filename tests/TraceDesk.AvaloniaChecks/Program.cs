@@ -18,6 +18,8 @@ using Avalonia.VisualTree;
 using TraceDesk.Avalonia;
 using TraceDesk.Core;
 
+if (args is ["--verify-nss"]) { NssTrustChecks.Run(); return; }
+
 if (args is ["--inspect-proxyman", var profileDirectory])
 {
     var profile = ProxymanProfile.Read(profileDirectory);
@@ -44,6 +46,30 @@ if (args.Length == 0 || args is ["--verify-updates"])
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .SetupWithoutStarting();
 AvaloniaSynchronizationContext.InstallIfNeeded();
+
+if (args.Length == 0 || args is ["--verify-browser-trust"] or ["--verify-browser-trust", _])
+{
+    MacTrustChecks.Run();
+    foreach (var kind in Enum.GetValues<BrowserTrustStore>())
+    {
+        var profile = Directory.CreateTempSubdirectory("tracedesk-browser-trust-");
+        var store = new BrowserTrustChecks.Store(kind);
+        var window = new MainWindow(profile.FullName, null) { BrowserTrust = store };
+        try
+        {
+            window.Show();
+            BrowserTrustChecks.Run(window, Field<TraceSession>(window, "session"), store, Wait,
+                args.Length == 2 ? Path.Combine(args[1], kind.ToString()) : null);
+        }
+        finally
+        {
+            window.Close();
+            Wait(() => !window.IsVisible);
+            profile.Delete(true);
+        }
+    }
+    if (args.Length != 0) return;
+}
 
 if (OperatingSystem.IsWindows() && (args.Length == 0 || args is ["--verify-caption-menu"]))
 {
