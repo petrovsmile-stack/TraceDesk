@@ -188,7 +188,7 @@ public sealed partial class MainWindow
                     Button("Подключить телефон", () => SelectTopic(HelpTopic.Phone))),
                 HelpTopic.Phone => phonePage,
                 HelpTopic.Https => Page(topic, Heading("Компьютер"), Text(owner.CaptureGuide[1].Text),
-                    Heading("Телефон"), Text("Сначала проверьте подключение телефона. В «Настройки… → HTTPS → Управление…» нажмите «Установить на телефон…» и откройте показанный адрес через прокси TraceDesk."),
+                    Heading("Телефон"), Text("Сначала проверьте подключение телефона. В «Настройки → HTTPS → Управление…» нажмите «Установить на телефон…» и откройте показанный адрес через прокси TraceDesk."),
                     Text("На Android скачайте .crt и установите как сертификат CA. На iPhone откройте ссылку в Safari, установите загруженный профиль, затем включите полное доверие к TraceDesk в «Основные → Об этом устройстве → Доверие сертификатам»."),
                     Button("Открыть настройки сертификата", async () => await owner.ShowCertificateSettings(this))),
                 HelpTopic.Journal => Page(topic, Text(JournalGuide[0].Text), Text(JournalGuide[1].Text), Text(JournalGuide[2].Text),
@@ -202,8 +202,8 @@ public sealed partial class MainWindow
                     })),
                 _ => Page(topic, Heading("Нужен IPv4 компьютера"),
                     Text(OperatingSystem.IsWindows()
-                        ? "Откройте «Параметры Windows → Сеть и Интернет → Ethernet» или «Wi-Fi → свойства подключённой сети». Выберите этот IPv4 в «Настройки… → Подключение»."
-                        : "Найдите IPv4 подключённого сетевого интерфейса в системных настройках сети. Выберите этот адрес в «Настройки… → Подключение»."),
+                        ? "Откройте «Параметры Windows → Сеть и Интернет → Ethernet» или «Wi-Fi → свойства подключённой сети». Выберите этот IPv4 в «Настройки → Подключение»."
+                        : "Найдите IPv4 подключённого сетевого интерфейса в системных настройках сети. Выберите этот адрес в «Настройки → Подключение»."),
                     Heading("В журнале нет запроса"),
                     Text("Если на телефоне появился JSON, проверьте фильтры журнала и правила записи для tracedesk.test. Если страница не открывается, сверьте настройки телефона с фактическим адресом и портом TraceDesk."),
                     Button("К подключению телефона", () => SelectTopic(HelpTopic.Phone)))

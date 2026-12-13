@@ -218,10 +218,7 @@
           <MenuItem Header="Заданные алиасы" local:IconGlyph.MenuIcon="Folder" Click="ShowSavedAliases" />
           <MenuItem Header="Правила алиасов…" local:IconGlyph.MenuIcon="Edit" Click="EditAliasRules" />
         </MenuItem>
-        <MenuItem x:Name="SettingsMenu" Header="_Настройки…" Click="OpenSettings"
-                  VerticalAlignment="Center" Margin="3,0" Padding="10,3"
-                  Background="{DynamicResource Surface}" BorderBrush="{DynamicResource InputLine}"
-                  BorderThickness="1" CornerRadius="5" />
+        <MenuItem x:Name="SettingsMenu" Header="_Настройки" Click="OpenSettings" />
         <MenuItem Header="_Справка">
           <MenuItem Header="Справка TraceDesk" local:IconGlyph.MenuIcon="Help" Click="ShowFullHelp" InputGesture="F1" />
           <MenuItem Header="Знакомство с TraceDesk…" local:IconGlyph.MenuIcon="Help" Click="OpenTour" />

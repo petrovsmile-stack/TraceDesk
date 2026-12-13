@@ -1774,7 +1774,7 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     var view = groups.Single(item => item.Header == "Вид").Menu!;
     var file = groups.Single(item => item.Header == "Файл").Menu!;
     var settings = owner.CreateNativeSettingsItem();
-    Check(settings.Header == "Настройки…" && settings.Menu == null && settings.Gesture?.Key == Key.OemComma &&
+    Check(settings.Header == "Настройки" && settings.Menu == null && settings.Gesture?.Key == Key.OemComma &&
           settings.Gesture.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control),
         "the app menu opens Settings directly with the platform shortcut");
     NativeMenuItem Find(NativeMenu menu, string header) => menu.Items.OfType<NativeMenuItem>().Single(item => item.Header == header);
@@ -1906,8 +1906,10 @@ static void CheckAppearanceMenu(MainWindow owner)
     Check(view.Items.Contains(wrap) && view.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Цвета длительности…")) &&
         view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
         "View contains wrap, duration colors and typography");
-    Check(menu.Items.Contains(settings) && Equals(settings.Header, "_Настройки…") && settings.Icon == null &&
+    Check(menu.Items.Contains(settings) && Equals(settings.Header, "_Настройки") && settings.Icon == null &&
         settings.Items.Count == 0, "Settings is a text-only action with no submenu");
+    Check(settings.BorderThickness == view.BorderThickness && settings.Margin == view.Margin && settings.Padding == view.Padding,
+        "Settings uses the same border and spacing as View");
     Check(file.Items.OfType<MenuItem>().Take(2).Select(item => item.Header).SequenceEqual([
         "Загрузить HAR…", "Импорт из Proxyman…"]), "File groups imports together");
     Check(view.Items.Concat(file.Items).OfType<MenuItem>().All(item =>

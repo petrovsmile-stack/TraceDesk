@@ -45,7 +45,7 @@ internal sealed class ProxymanProfile
             {
                 if (int.TryParse(port.ToString(), out int number) && number is >= 1 and <= 65535) result.Port = number;
                 else result.Warnings.Add(new(Outcome.Skipped, "Порт локального прокси", port.ToString(),
-                    "Допустим порт от 1 до 65535. Сохранится текущий порт TraceDesk.", "При необходимости задайте порт в «Настройки… → Подключение»."));
+                    "Допустим порт от 1 до 65535. Сохранится текущий порт TraceDesk.", "При необходимости задайте порт в «Настройки → Подключение»."));
             }
             result.Wrap = Flag(c, "APP_CONFIG_KEY_WORD_WRAP_IN_MONACO_EDITOR");
             result.BreakpointsEnabled = Flag(c, "APP_CONFIG_KEY_BREAK_POINT_TOOL_IS_ENABLED");
@@ -81,7 +81,7 @@ internal sealed class ProxymanProfile
             {
                 result.Warnings.Add(new(Outcome.Skipped, "Расшифровка HTTPS", "Весь список хостов",
                     "TraceDesk не может сохранить все исключения этого списка по точным именам хостов.",
-                    "Проверьте исключения перед добавлением отдельных хостов в «Настройки… → HTTPS → Хосты для расшифровки HTTPS»."));
+                    "Проверьте исключения перед добавлением отдельных хостов в «Настройки → HTTPS → Хосты для расшифровки HTTPS»."));
                 return;
             }
             var blocked = exceptions.Select(x => Host(Str(x, "name"))).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -187,8 +187,8 @@ internal sealed class ProxymanProfile
             label switch
             {
                 "Закреплённые" => "При необходимости закрепите конкретный хост в журнале.",
-                "HTTPS" => "При необходимости добавьте конкретный хост в «Настройки… → HTTPS → Хосты для расшифровки HTTPS».",
-                _ => "Если условие должно действовать на весь хост, добавьте его точное имя в «Настройки… → Журнал → Хосты для записи»."
+                "HTTPS" => "При необходимости добавьте конкретный хост в «Настройки → HTTPS → Хосты для расшифровки HTTPS».",
+                _ => "Если условие должно действовать на весь хост, добавьте его точное имя в «Настройки → Журнал → Хосты для записи»."
             }, set == Included ? HostList.Include : set == Excluded ? HostList.Exclude : set == Pinned ? HostList.Pinned : null,
             ExtractHost(text)));
     }

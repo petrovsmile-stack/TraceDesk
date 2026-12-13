@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 
     internal NativeMenuItem CreateNativeSettingsItem()
     {
-        var item = new NativeMenuItem("Настройки…");
+        var item = new NativeMenuItem("Настройки");
         item.Bind(NativeMenuItem.GestureProperty, SettingsMenu.GetObservable(MenuItem.InputGestureProperty));
         item.Click += (_, _) =>
         {
