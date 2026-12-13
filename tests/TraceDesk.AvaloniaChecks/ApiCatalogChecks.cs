@@ -356,16 +356,18 @@ internal static class ApiCatalogChecks
         void CheckPause(string stage, Packet message, string field, string description, string value)
         {
             var pause = new PendingPause(stage, "Проверка API", message, request);
-            var editor = new BreakpointPauseEditor(pause, hints);
-            WindowChrome.Show(editor, owner, "Pause");
+            var queue = new PauseQueueWindow(hints, () => { });
+            queue.Refresh([pause]);
+            WindowChrome.Show(queue, owner, "Pause");
             try
             {
-                Require(!editor.IsDialog && (editor.Content is WindowChrome) == OperatingSystem.IsWindows(),
-                    "the paused exchange editor uses the shared Windows caption and remains modeless");
+                var editor = queue.GetVisualDescendants().OfType<BreakpointPauseEditor>().Single();
+                Require(!queue.IsDialog && queue.OwnedWindows.Count == 0 && TopLevel.GetTopLevel(editor) == queue,
+                    "the paused exchange editor is embedded in the modeless queue");
                 CheckEditorField(editor, field, description, value, editDraft: stage == "Response");
                 Require(!pause.Completion.IsCompleted, "using API hints leaves the live message paused");
             }
-            finally { editor.Close(); }
+            finally { queue.Close(); }
         }
 
         static ToggleButton? EditorToggle(Control editor) => editor.GetVisualDescendants().OfType<ToggleButton>()

@@ -1,7 +1,5 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Avalonia.Layout;
 using Avalonia.Threading;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -10,21 +8,12 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private sealed record PauseRow(PendingPause Pause)
-    {
-        public override string ToString() =>
-            $"{(Pause.Stage == "Response" ? "Ответ" : "Запрос")}   {Pause.RequestMethod}   {Pause.RequestUrl}";
-    }
-
     private readonly Dictionary<RuleTool, Button> ruleIndicators = [];
     private readonly DispatcherTimer pauseBlink = new() { Interval = TimeSpan.FromMilliseconds(175) };
-    private readonly Dictionary<Guid, Window> pauseEditors = [];
     private readonly HashSet<Guid> knownPauses = [];
     private int blinkTicks;
     private Button pauseIndicator = null!;
-    private ListBox? pauseList;
-    private Window? pauseQueue;
-    private Button? resumeAllPauses;
+    private PauseQueueWindow? pauseQueue;
     private bool ruleToolsStopped;
 
     private void StartRuleTools()
@@ -32,7 +21,6 @@ public sealed partial class MainWindow
         pauseIndicator = Button("", () => OpenPauseQueue(null, new RoutedEventArgs()));
         pauseIndicator.Classes.Add("pauseIndicator");
         ToolTip.SetTip(pauseIndicator, "Открыть очередь пауз");
-        ToolIndicators.Children.Add(pauseIndicator);
         foreach (var (kind, label) in new[]
         {
             (RuleTool.Breakpoints, "Брейкпоинты"), (RuleTool.Maps, "Подмены"), (RuleTool.Delays, "Задержка"), (RuleTool.Scripts, "Скрипты")
@@ -44,6 +32,7 @@ public sealed partial class MainWindow
             ToolIndicators.Children.Add(button);
             ruleIndicators.Add(kind, button);
         }
+        ToolIndicators.Children.Add(pauseIndicator);
         pauseBlink.Tick += (_, _) =>
         {
             if (--blinkTicks <= 0) StopPauseBlink();
@@ -61,7 +50,6 @@ public sealed partial class MainWindow
         session.Rules.RulesChanged -= RuleConfigurationChanged;
         session.Rules.PendingChanged -= PendingPausesChanged;
         StopPauseBlink();
-        foreach (var editor in pauseEditors.Values.ToArray()) editor.Close();
         pauseQueue?.Close();
     }
 
@@ -335,14 +323,7 @@ public sealed partial class MainWindow
             pauseBlink.Start();
         }
 
-        if (pauseList == null) return;
-        var selected = (pauseList.SelectedItem as PauseRow)?.Pause.Id;
-        var rows = pending.Select(pause => new PauseRow(pause)).ToArray();
-        pauseList.ItemsSource = rows;
-        pauseList.SelectedItem = rows.FirstOrDefault(row => row.Pause.Id == selected) ?? rows.FirstOrDefault();
-        resumeAllPauses!.IsEnabled = rows.Length > 0;
-        foreach (var (id, editor) in pauseEditors.ToArray())
-            if (!ids.Contains(id)) editor.Close();
+        pauseQueue?.Refresh(pending);
     }
 
     private void StopPauseBlink()
@@ -355,44 +336,17 @@ public sealed partial class MainWindow
     {
         if (pauseQueue != null)
         {
-            pauseQueue.WindowState = WindowState.Normal;
+            if (pauseQueue.WindowState == WindowState.Minimized) pauseQueue.WindowState = WindowState.Normal;
             pauseQueue.Activate();
             return;
         }
-        var queue = new Window
-        {
-            Title = "Очередь приостановленных обменов", Width = 760, Height = 380, MinWidth = 635, MinHeight = 245,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        pauseQueue = queue;
-        var list = new ListBox();
-        pauseList = list;
-        void Open()
-        {
-            if (list.SelectedItem is not PauseRow row) return;
-            if (pauseEditors.TryGetValue(row.Pause.Id, out var open)) { open.Activate(); return; }
-            var editor = new BreakpointPauseEditor(row.Pause, ApiHintsForEditor());
-            pauseEditors.Add(row.Pause.Id, editor);
-            editor.Closed += (_, _) => pauseEditors.Remove(row.Pause.Id);
-            WindowChrome.Show(editor, queue, "Pause");
-        }
-        var resume = Button("Продолжить", () => (list.SelectedItem as PauseRow)?.Pause.Continue(), primary: true);
-        var all = Button("Продолжить все", () => { foreach (var pause in session.Rules.Pending) pause.Continue(); });
-        resumeAllPauses = all;
-        var openExchange = Button("Открыть выбранный обмен", Open);
-        resume.IsEnabled = openExchange.IsEnabled = false;
-        list.SelectionChanged += (_, _) => resume.IsEnabled = openExchange.IsEnabled = list.SelectedItem is PauseRow;
-        list.DoubleTapped += (_, _) => Open();
-        var root = new Grid { Margin = new Thickness(12), RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 6 };
-        Add(root, list, 0);
-        Add(root, Row(resume, all, openExchange, Button("Правила брейкпоинтов", () =>
+        var queue = new PauseQueueWindow(ApiHintsForEditor(), () =>
         {
             OpenRuleList(RuleTool.Breakpoints);
-            queue.WindowState = WindowState.Minimized;
             Activate();
-        })), 1);
-        queue.Content = root;
-        queue.Closed += (_, _) => { pauseList = null; pauseQueue = null; resumeAllPauses = null; };
+        });
+        pauseQueue = queue;
+        queue.Closed += (_, _) => pauseQueue = null;
         RefreshPauses();
         WindowChrome.Show(queue, this, "Pause");
     }

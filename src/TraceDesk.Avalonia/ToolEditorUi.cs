@@ -235,6 +235,7 @@ internal sealed class ToolTextEditor : TextEditor
     {
         foldTimer.Stop();
         folding?.Clear();
+        ShowLineNumbers = json;
         if (jsonColors != null) jsonColors.Enabled = json;
         Text = value;
         Select(0, 0);

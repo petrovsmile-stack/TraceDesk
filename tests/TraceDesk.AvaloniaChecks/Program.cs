@@ -86,6 +86,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args.Length == 0 || args is ["--verify-pause-queue"] or ["--verify-pause-queue", _])
+    {
+        PauseQueueChecks.Run(owner, Field<TraceSession>(owner, "session").Rules, Wait, args.Length == 2 ? args[1] : null);
+        if (args.Length != 0) return;
+    }
     if (args is ["--verify-phone-help"])
     {
         CheckPhoneCertificateUi(owner);
@@ -3902,9 +3907,17 @@ static void CheckTransformControls(MainWindow owner)
 static void CheckPauseQueueWindow(MainWindow owner)
 {
     Call(owner, "OpenPauseQueue", null, new RoutedEventArgs());
-    var window = owner.OwnedWindows.Single(w => w.Title == "Очередь приостановленных обменов");
-    Check(!window.IsDialog && (window.Content is WindowChrome) == OperatingSystem.IsWindows(),
+    var window = owner.OwnedWindows.Single(w => w.Title == "Очередь пауз");
+    Check(!window.IsDialog && (window.Content is WindowChrome) == OperatingSystem.IsWindows() &&
+        !owner.GetVisualDescendants().OfType<ModalScrim>().Any(),
         "the pause queue uses the shared Windows caption and remains modeless");
+    if (window.Content is WindowChrome chrome)
+    {
+        CheckWindowCorners(window);
+        Check(chrome.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("captionAction"))
+            .Select(AutomationProperties.GetName).SequenceEqual(["Свернуть окно", "Развернуть окно", "Закрыть окно"]),
+            "the modeless window keeps all three caption actions");
+    }
     window.Close();
 }
 
