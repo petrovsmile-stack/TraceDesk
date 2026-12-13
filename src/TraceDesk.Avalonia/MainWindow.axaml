@@ -671,6 +671,5 @@
         </Grid>
       </StackPanel>
     </Border>
-    <Border Grid.RowSpan="5" x:Name="FilterScrim" IsVisible="False" IsHitTestVisible="False" Background="#9905080E" />
   </Grid>
 </Window>

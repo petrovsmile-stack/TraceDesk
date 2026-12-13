@@ -114,7 +114,7 @@ public sealed partial class App : Application
         };
         choose.Click += async (_, _) =>
         {
-            var folders = await dialog.StorageProvider.OpenFolderPickerAsync(new() { Title = "Папка отдельного профиля" });
+            var folders = await dialog.OpenFolderPickerAsync(new() { Title = "Папка отдельного профиля" });
             if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
             try
             {
@@ -203,6 +203,7 @@ public sealed partial class App : Application
         Resources["JournalToolbarSurface"] = Resources[signal ? "Side" : studio ? "Canvas" : "Surface"];
         Resources["JournalHeaderSurface"] = signal ? Brush.Parse("#141B2C") : Resources["SurfaceAlt"];
         Resources["WindowCaptionDivider"] = new SolidColorBrush(palette["Muted"], 0.7);
+        Resources["ModalScrimBrush"] = Brush.Parse(theme.Dark ? "#9905080E" : "#80263044");
         Resources["PacketTreeHover"] = new SolidColorBrush(palette["Hover"], 0.6);
         Resources["PacketTreeSelection"] = new SolidColorBrush(palette["Selection"], 0.6);
         Resources["FilterGroupSurface"] = signal ? Resources["Canvas"] : Resources["Surface"];

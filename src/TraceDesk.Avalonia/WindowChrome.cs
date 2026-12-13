@@ -10,9 +10,10 @@ using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
 
-internal sealed class WindowChrome : Grid
+internal sealed class WindowChrome : Border
 {
     private const double CaptionHeight = 32;
+    private const double WindowRadius = 9;
     internal LayoutTransformControl Body { get; }
 
     internal static void Show(Window window, Window owner, string icon = "Wave")
@@ -26,29 +27,59 @@ internal sealed class WindowChrome : Grid
 
     internal static Task<TResult> ShowDialog<TResult>(Window window, Window owner, string icon = "Wave")
     {
-        Attach(window, icon);
-        return window.ShowDialog<TResult>(owner);
+        Attach(window, icon, modal: true);
+        return ModalScrim.ShowAsync(owner, () => window.ShowDialog<TResult>(owner));
     }
 
-    internal static void Attach(Window window, string icon)
+    internal static void Attach(Window window, string icon = "Wave", bool modal = false)
     {
-        if (!OperatingSystem.IsWindows() || window.Content is not Control content || content is WindowChrome) return;
+        if ((!modal && !OperatingSystem.IsWindows()) || window.Content is not Control content || content is WindowChrome) return;
+        if (modal)
+        {
+            window.CanMinimize = window.CanMaximize = false;
+            // Windows keeps its native resize edges when the client area extends over the frame.
+            if (!OperatingSystem.IsWindows()) window.SystemDecorations = SystemDecorations.None;
+        }
+        window.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
+        window.Background = Brushes.Transparent;
+        window.Bind(TopLevel.TransparencyBackgroundFallbackProperty, new DynamicResourceExtension("Canvas"));
         window.Content = null;
-        window.Content = new WindowChrome(window, content, icon);
+        window.Content = new WindowChrome(window, content, icon, modal);
         window.ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
-        window.ExtendClientAreaTitleBarHeightHint = CaptionHeight;
+        if (window is not MainWindow) window.ExtendClientAreaTitleBarHeightHint = CaptionHeight;
         window.ExtendClientAreaToDecorationsHint = true;
     }
 
-    private WindowChrome(Window window, Control content, string icon)
+    private WindowChrome(Window window, Control content, string icon, bool modal)
     {
-        RowDefinitions = new("Auto,*");
+        ClipToBounds = true;
+        this.Bind(BackgroundProperty, new DynamicResourceExtension("Canvas"));
+        bool outline = !modal && window is not MainWindow;
+        if (outline) this.Bind(BorderBrushProperty, new DynamicResourceExtension("InputLine"));
+        void UpdateCorners()
+        {
+            bool normal = window.WindowState == WindowState.Normal;
+            CornerRadius = normal ? new(WindowRadius) : default;
+            BorderThickness = normal && outline ? new Thickness(1) : default;
+        }
+        UpdateCorners();
+        window.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == Window.WindowStateProperty) UpdateCorners();
+        };
         Body = new LayoutTransformControl { Child = content };
-        Add(this, CreateCaption(window, icon), 0);
-        Add(this, Body, 1);
+        if (window is MainWindow)
+        {
+            Child = Body; // The main caption includes the application menu and scales with it.
+            return;
+        }
+        var layout = new Grid { RowDefinitions = new("Auto,*") };
+        Add(layout, CreateCaption(window, icon, modal), 0);
+        Add(layout, Body, 1);
+        Child = layout;
     }
 
-    private static Border CreateCaption(Window window, string icon)
+    private static Border CreateCaption(Window window, string icon, bool modal)
     {
         var glyph = new IconGlyph { Kind = icon };
         glyph.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("Muted"));
@@ -67,46 +98,54 @@ internal sealed class WindowChrome : Grid
         Add(heading, title, 0, 1);
         var dragArea = new Border { Background = Brushes.Transparent, Child = heading };
 
+        dragArea.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(window).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;
+            if (e.ClickCount == 2 && !modal) ToggleSize();
+            else window.BeginMoveDrag(e);
+            e.Handled = true;
+        };
+
+        var actions = Row();
+        actions.Spacing = 0;
+        if (!modal) AddSizeActions();
+        var close = CaptionAction("Close", "Закрыть окно", () => window.Close());
+        close.Classes.Add("captionClose");
+        actions.Children.Add(close);
+        var row = new Grid { ColumnDefinitions = new("*,Auto") };
+        Add(row, dragArea, 0);
+        Add(row, actions, 0, 1);
+        var caption = new Border { Name = "WindowCaption", Height = CaptionHeight, Classes = { "windowCaption" }, Child = row };
+        if (!modal) caption.Bind(IsVisibleProperty, window.GetObservable(Window.IsExtendedIntoWindowDecorationsProperty));
+        return caption;
+
         bool IsMaximized() => window.WindowState == WindowState.Maximized;
         bool CanToggleSize() => IsMaximized() || (window.CanResize && window.CanMaximize);
         void ToggleSize()
         {
             if (CanToggleSize()) window.WindowState = IsMaximized() ? WindowState.Normal : WindowState.Maximized;
         }
-        dragArea.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(window).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;
-            if (e.ClickCount == 2) ToggleSize();
-            else window.BeginMoveDrag(e);
-            e.Handled = true;
-        };
 
-        var minimize = CaptionAction("Minimize", "Свернуть окно", () => window.WindowState = WindowState.Minimized);
-        minimize.Bind(IsEnabledProperty, window.GetObservable(Window.CanMinimizeProperty));
-        var maximize = CaptionAction("Maximize", "Развернуть окно", ToggleSize);
-        var close = CaptionAction("Close", "Закрыть окно", () => window.Close());
-        close.Classes.Add("captionClose");
-        void UpdateMaximize()
+        void AddSizeActions()
         {
-            ((IconGlyph)maximize.Content!).Kind = IsMaximized() ? "RestoreSize" : "Maximize";
-            maximize.IsEnabled = CanToggleSize();
-            SetActionLabel(maximize, IsMaximized() ? "Восстановить размер окна" : "Развернуть окно");
+            var minimize = CaptionAction("Minimize", "Свернуть окно", () => window.WindowState = WindowState.Minimized);
+            minimize.Bind(IsEnabledProperty, window.GetObservable(Window.CanMinimizeProperty));
+            var maximize = CaptionAction("Maximize", "Развернуть окно", ToggleSize);
+            actions.Children.Add(minimize);
+            actions.Children.Add(maximize);
+            void UpdateMaximize()
+            {
+                ((IconGlyph)maximize.Content!).Kind = IsMaximized() ? "RestoreSize" : "Maximize";
+                maximize.IsEnabled = CanToggleSize();
+                SetActionLabel(maximize, IsMaximized() ? "Восстановить размер окна" : "Развернуть окно");
+            }
+            window.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == Window.WindowStateProperty || e.Property == Window.CanResizeProperty || e.Property == Window.CanMaximizeProperty)
+                    UpdateMaximize();
+            };
+            UpdateMaximize();
         }
-        window.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == Window.WindowStateProperty || e.Property == Window.CanResizeProperty || e.Property == Window.CanMaximizeProperty)
-                UpdateMaximize();
-        };
-        UpdateMaximize();
-
-        var row = new Grid { ColumnDefinitions = new("*,Auto") };
-        var actions = Row(minimize, maximize, close);
-        actions.Spacing = 0;
-        Add(row, dragArea, 0);
-        Add(row, actions, 0, 1);
-        var caption = new Border { Name = "WindowCaption", Height = CaptionHeight, Classes = { "windowCaption" }, Child = row };
-        caption.Bind(IsVisibleProperty, window.GetObservable(Window.IsExtendedIntoWindowDecorationsProperty));
-        return caption;
     }
 
     private static Button CaptionAction(string icon, string label, Action click)

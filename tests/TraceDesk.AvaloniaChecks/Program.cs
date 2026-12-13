@@ -544,11 +544,11 @@ static void CheckRenderedCaptionBoundary(Window window, Border caption)
 
 static void CheckJournalFilterEditor(MainWindow owner)
 {
-    var scrim = owner.FindControl<Border>("FilterScrim")!;
+    bool Dimmed() => owner.GetVisualDescendants().OfType<ModalScrim>().Any();
     Window Open()
     {
         const string title = "Фильтры журнала";
-        Wait(() => !scrim.IsVisible);
+        Wait(() => !Dimmed());
         owner.FindControl<Button>("FilterButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var dialog = owner.OwnedWindows.Single(w => w.Title == title && w.IsVisible);
         Wait(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(b => AutomationProperties.GetName(b) == "Значение условия"));
@@ -572,13 +572,13 @@ static void CheckJournalFilterEditor(MainWindow owner)
         new Packet { Status = s.Item3 }, DateTimeOffset.Now, 1)).ToArray());
     Call(owner, "RefreshJournal");
     var dialog = Open();
-    var windowCaption = dialog.GetVisualDescendants().OfType<Border>().SingleOrDefault(border => border.Name == "WindowCaption");
+    var windowCaption = dialog.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "WindowCaption");
     var filterButton = owner.FindControl<Button>("FilterButton")!;
     var journal = owner.FindControl<DataGrid>("Journal")!;
     var journalCount = journal.ItemsSource.Cast<Exchange>().Count();
-    Check((windowCaption?.IsEffectivelyVisible == true) == dialog.IsExtendedIntoWindowDecorations &&
-        dialog.GetVisualDescendants().OfType<TextBlock>().Count(label => label.IsEffectivelyVisible && label.Text == dialog.Title) ==
-            (dialog.IsExtendedIntoWindowDecorations ? 1 : 0), "the filter dialog shows one title in the available window decoration");
+    Check(Dimmed() && windowCaption.IsEffectivelyVisible &&
+        dialog.GetVisualDescendants().OfType<TextBlock>().Count(label => label.IsEffectivelyVisible && label.Text == dialog.Title) == 1,
+        "the filter dialog dims the journal and shows one title");
     var lastRemove = dialog.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Удалить условие");
     lastRemove.Focus(NavigationMethod.Tab);
     dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
@@ -588,30 +588,14 @@ static void CheckJournalFilterEditor(MainWindow owner)
     dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
     Wait(() => Values(dialog).Length == 1 && Values(dialog)[0].IsFocused);
     Values(dialog)[0].Text = "/discard";
-    if (windowCaption != null)
-    {
-        // Headless Windows may use the native fallback. Show the custom caption to exercise its actions too.
-        windowCaption.SetCurrentValue(Visual.IsVisibleProperty, true);
-        dialog.UpdateLayout();
-        var captionActions = windowCaption.GetVisualDescendants().OfType<Button>().ToArray();
-        Check(windowCaption.Bounds.Height == 32 && dialog.ExtendClientAreaTitleBarHeightHint == 32 &&
-            captionActions.All(b => b.Bounds.Size == new Size(44, 31) && b.Content is IconGlyph icon &&
-                icon.Bounds.Size == new Size(13, 13)) && captionActions.Select(AutomationProperties.GetName)
-            .SequenceEqual(["Свернуть окно", "Развернуть окно", "Закрыть окно"]),
-            "the 32-DIP filter caption provides three 44 × 31 window actions above its divider");
-        CheckRenderedCaptionBoundary(dialog, windowCaption);
-        Press(dialog, "Развернуть окно");
-        Wait(() => dialog.WindowState == WindowState.Maximized);
-        Press(dialog, "Восстановить размер окна");
-        Check(dialog.WindowState == WindowState.Normal, "the filter caption can maximize and restore the window");
-        Press(dialog, "Закрыть окно");
-    }
-    else
-    {
-        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-        dialog.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
-    }
-    Wait(() => !scrim.IsVisible && filterButton.IsFocused);
+    var action = windowCaption.GetVisualDescendants().OfType<Button>().Single();
+    Check(windowCaption.Bounds.Height == 32 && action.Bounds.Size == new Size(44, 31) &&
+        action.Content is IconGlyph icon && icon.Bounds.Size == new Size(13, 13) &&
+        AutomationProperties.GetName(action) == "Закрыть окно" && !dialog.CanMinimize && !dialog.CanMaximize,
+        "the 32-DIP modal caption provides only a 44 × 31 close button");
+    CheckRenderedCaptionBoundary(dialog, windowCaption);
+    Press(dialog, "Закрыть окно");
+    Wait(() => !Dimmed() && filterButton.IsFocused);
     dialog = Open();
     Check(Values(dialog).Single().Text != "/discard" && journal.ItemsSource.Cast<Exchange>().Count() == journalCount,
         "closing filter settings discards the draft and returns focus to the journal filter button");
@@ -1394,9 +1378,9 @@ static void CheckJournalFilterEditor(MainWindow owner)
     enabledDuration.IsChecked = false;
     Wait(() => applyDuration.IsEnabled && !lower.Classes.Contains("invalid"));
     Press(dialog, "Применить к журналу");
-    Wait(() => !scrim.IsVisible && RowCount() == 8);
+    Wait(() => !Dimmed() && RowCount() == 8);
     FilterAction("Возобновить «> -1»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    Wait(() => scrim.IsVisible);
+    Wait(Dimmed);
     dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала" && w.IsVisible);
     lower = Values(dialog).Single();
     comparison = DurationFields("Сравнение")[0];
@@ -1610,6 +1594,7 @@ static void CheckProxymanImport(MainWindow owner, string directory)
 
 static void CheckCompactMainCaption(MainWindow owner)
 {
+    CheckWindowCorners(owner);
     var app = (App)Application.Current!;
     var menu = owner.FindControl<Menu>("CaptionMenu")!;
     var brand = owner.FindControl<StackPanel>("CaptionBrand")!;
@@ -2613,7 +2598,7 @@ static void CheckReproductionSteps(MainWindow owner)
     var finish = owner.FindControl<Button>("FinishReproductionStepButton")!;
     var cancel = owner.FindControl<Button>("CancelReproductionStepButton")!;
     var filterButton = owner.FindControl<Button>("FilterButton")!;
-    var scrim = owner.FindControl<Border>("FilterScrim")!;
+    bool Dimmed() => owner.GetVisualDescendants().OfType<ModalScrim>().Any();
     var nativeMenu = NativeMenu.GetMenu(owner) ?? owner.CreateNativeCaptionMenu();
     NativeMenuItem NativeItem(string group, string title) => nativeMenu.Items.OfType<NativeMenuItem>()
         .Single(item => item.Header == group).Menu!.Items.OfType<NativeMenuItem>().Single(item => item.Header == title);
@@ -2673,7 +2658,7 @@ static void CheckReproductionSteps(MainWindow owner)
         owner.FindControl<TextBlock>("EmptyJournal")!.Text == "За этот шаг запросов не найдено",
         "an empty step disables the scoped HAR command in the File and native menus");
     PressFilterShortcut();
-    Check(!filterButton.IsEnabled && !scrim.IsVisible &&
+    Check(!filterButton.IsEnabled && !Dimmed() &&
         owner.OwnedWindows.All(window => window.Title != filterDialogTitle),
         "the filter button and shortcut are blocked while a step is open");
 
@@ -2704,7 +2689,7 @@ static void CheckReproductionSteps(MainWindow owner)
         "leaving a step restores the full export and the ordinary filters");
     PressFilterShortcut();
     OpenDialog(filterDialogTitle).Close();
-    Wait(() => !scrim.IsVisible);
+    Wait(() => !Dimmed());
 
     ChooseCommand("Начать шаг", selectedHost);
     Click(cancel);
@@ -3921,6 +3906,19 @@ static void CheckPauseQueueWindow(MainWindow owner)
     Check(!window.IsDialog && (window.Content is WindowChrome) == OperatingSystem.IsWindows(),
         "the pause queue uses the shared Windows caption and remains modeless");
     window.Close();
+}
+
+static void CheckWindowCorners(Window window)
+{
+    var chrome = (WindowChrome)window.Content!;
+    var radius = chrome.CornerRadius;
+    Check(chrome.ClipToBounds && radius.TopLeft > 0 && radius == new CornerRadius(radius.TopLeft) &&
+        window.TransparencyLevelHint.Contains(WindowTransparencyLevel.Transparent),
+        $"the normal {window.Title} window has four rounded corners");
+    window.WindowState = WindowState.Maximized;
+    Check(chrome.CornerRadius == default, $"maximized {window.Title} fills the screen corners");
+    window.WindowState = WindowState.Normal;
+    Check(chrome.CornerRadius == radius, $"restoring {window.Title} restores the rounded outline");
 }
 
 static void CheckJournalInspector(MainWindow owner)

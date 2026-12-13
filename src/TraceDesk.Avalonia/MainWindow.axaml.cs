@@ -6,7 +6,6 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
@@ -69,9 +68,8 @@ public sealed partial class MainWindow : Window
         this.systemProxy = systemProxy;
         if (OperatingSystem.IsWindows())
         {
-            ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
+            WindowChrome.Attach(this);
             UpdateCaptionHeightHint(1);
-            ExtendClientAreaToDecorationsHint = true;
             Opened += (_, _) =>
             {
                 CaptionDragArea.IsVisible = CaptionButtons.IsVisible = IsExtendedIntoWindowDecorations;
@@ -948,7 +946,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            var files = await this.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = "Загрузить HAR", FileTypeFilter = [HarFile], AllowMultiple = false
             });
@@ -968,7 +966,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            var file = await this.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Экспорт HAR", SuggestedFileName = "tracedesk.har", DefaultExtension = "har", FileTypeChoices = [HarFile]
             });

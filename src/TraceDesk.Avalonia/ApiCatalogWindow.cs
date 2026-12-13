@@ -231,7 +231,7 @@ internal sealed partial class ApiCatalogWindow : Window
 
     private async Task Import()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new()
+        var files = await this.OpenFilePickerAsync(new()
         {
             Title = "Импорт описаний API", AllowMultiple = false, FileTypeFilter =
             [new FilePickerFileType("OpenAPI JSON/YAML или TraceDesk (.tracedesk.json)") { Patterns = ["*.yaml", "*.yml", "*.json"] }]
@@ -262,7 +262,7 @@ internal sealed partial class ApiCatalogWindow : Window
         if (!await Confirm("Экспорт описаний API", options, "Выбрать файл…", true)) return;
         var document = groups[groupPicker.SelectedIndex];
         var (format, title, extension) = Formats[formats.SelectedIndex];
-        var file = await StorageProvider.SaveFilePickerAsync(new()
+        var file = await this.SaveFilePickerAsync(new()
         {
             Title = "Экспорт описаний API", SuggestedFileName = $"api.{extension}", DefaultExtension = extension,
             FileTypeChoices = [new FilePickerFileType(title) { Patterns = [$"*.{extension}"] }]

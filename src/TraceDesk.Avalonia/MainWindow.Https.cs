@@ -176,7 +176,7 @@ public sealed partial class MainWindow
             if (TopLevel.GetTopLevel(form) is not Window owner) return;
             try
             {
-                var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                var file = await owner.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = "Экспорт сертификата HTTPS",
                     SuggestedFileName = "TraceDesk-HTTPS.crt",

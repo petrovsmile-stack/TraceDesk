@@ -22,7 +22,7 @@ public sealed partial class MainWindow
             if (closing) return;
             if (profile == null)
             {
-                var selected = await PickProxymanFolder(StorageProvider, roaming);
+                var selected = await PickProxymanFolder(this, roaming);
                 if (selected == null || closing) return;
                 path = selected;
                 profile = await Task.Run(() => ProxymanProfile.Read(path));
@@ -36,12 +36,12 @@ public sealed partial class MainWindow
         }
     }
 
-    private static async Task<string?> PickProxymanFolder(IStorageProvider provider, string start)
+    private static async Task<string?> PickProxymanFolder(TopLevel owner, string start)
     {
-        var folders = await provider.OpenFolderPickerAsync(new()
+        var folders = await owner.OpenFolderPickerAsync(new()
         {
             Title = "Выберите папку профиля Proxyman",
-            SuggestedStartLocation = Directory.Exists(start) ? await provider.TryGetFolderFromPathAsync(start) : null
+            SuggestedStartLocation = Directory.Exists(start) ? await owner.StorageProvider.TryGetFolderFromPathAsync(start) : null
         });
         return folders.FirstOrDefault()?.TryGetLocalPath();
     }
@@ -72,7 +72,7 @@ public sealed partial class MainWindow
             change.IsEnabled = host.IsEnabled = false;
             try
             {
-                string? selected = choose ? await PickProxymanFolder(dialog.StorageProvider, path) : path;
+                string? selected = choose ? await PickProxymanFolder(dialog, path) : path;
                 if (selected == null || finished) return;
                 var loaded = await Task.Run(() => ProxymanProfile.Read(selected));
                 if (finished) return;

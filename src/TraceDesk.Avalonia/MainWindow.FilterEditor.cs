@@ -107,7 +107,7 @@ public sealed partial class MainWindow
 
     private async void OpenFilterEditor(JournalFilterSet initial)
     {
-        if (viewedReproductionStep != null || FilterScrim.IsVisible) return;
+        if (viewedReproductionStep != null || OwnedWindows.Any(w => w.IsVisible && w.IsDialog)) return;
         var window = new Window
         {
             Title = "Фильтры журнала", Width = Math.Clamp(ClientSize.Width - 36, 640, 920),
@@ -498,7 +498,6 @@ public sealed partial class MainWindow
         content.SizeChanged += (_, e) => ArrangeEditor(e.NewSize.Width);
         ArrangeEditor(window.Width);
         Load(initial);
-        FilterScrim.IsVisible = true;
         try
         {
             if (await WindowChrome.ShowDialog<bool>(window, this, "Filter"))
@@ -512,7 +511,6 @@ public sealed partial class MainWindow
         }
         finally
         {
-            FilterScrim.IsVisible = false;
             FilterButton.Focus(NavigationMethod.Tab);
         }
     }

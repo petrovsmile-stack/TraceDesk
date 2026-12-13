@@ -57,7 +57,7 @@ internal partial class BugReportWindow : Window
         IsEnabled = false;
         try
         {
-            var file = await StorageProvider.SaveFilePickerAsync(new()
+            var file = await this.SaveFilePickerAsync(new()
             {
                 Title = "Сохранить отчёт об ошибке", SuggestedFileName = "tracedesk-report.md", DefaultExtension = "md",
                 FileTypeChoices = [new FilePickerFileType("Markdown") { Patterns = ["*.md"] }]

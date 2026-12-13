@@ -47,7 +47,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         {
             try
             {
-                var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                var files = await owner.OpenFilePickerAsync(new FilePickerOpenOptions
                 {
                     Title = "Открыть JavaScript", FileTypeFilter = [new FilePickerFileType("JavaScript") { Patterns = ["*.js"] }]
                 });
