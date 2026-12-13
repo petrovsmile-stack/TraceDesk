@@ -68,8 +68,66 @@
         <local:RepeatIntervalBadge Grid.Column="1" ColumnName="URL" LabelTemplate="{StaticResource RepeatIntervalBadgeLabel}" />
       </Grid>
     </DataTemplate>
+    <DataTemplate x:Key="FeedRow" x:DataType="core:Exchange">
+      <Grid Classes="exchangeRow" RowDefinitions="*,*" Margin="{DynamicResource FeedInsets}" RowSpacing="1">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="7">
+          <Border Classes="journalBadge" MinWidth="43" Background="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
+            <TextBlock Classes="mono" FontWeight="SemiBold" HorizontalAlignment="Center" Text="{Binding Request.Method}"
+                       Foreground="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+          </Border>
+          <local:IconGlyph Grid.Column="1" Kind="Pin" Foreground="{DynamicResource Accent}" Width="13" Height="13"
+                           IsVisible="{Binding Pinned}" />
+          <TextBlock Grid.Column="2" Classes="presentationEndpoint" FontWeight="SemiBold" Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Endpoint}"
+                     ToolTip.Tip="{Binding JournalAddress}" TextTrimming="CharacterEllipsis" />
+          <local:RepeatIntervalBadge Grid.Column="3" ColumnName="Обзор" LabelTemplate="{StaticResource RepeatIntervalBadgeLabel}" />
+          <Border Grid.Column="4" Classes="journalBadge" Background="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBackground}">
+            <TextBlock Classes="mono" Text="{Binding ShortJournalStatus}" ToolTip.Tip="{Binding JournalStatus}"
+                       Foreground="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBrush}" />
+          </Border>
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+          <TextBlock Classes="metadata" Text="{Binding Host}" />
+          <TextBlock Grid.Column="1" Classes="mono metadata feedTime" Text="{Binding Started, Converter={StaticResource JournalFormat}, ConverterParameter=Time}" />
+          <TextBlock Grid.Column="2" Classes="mono" Text="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}"
+                     ToolTip.Tip="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=ExactDuration}" />
+        </Grid>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="TimelineRow" x:DataType="core:Exchange">
+      <Grid Classes="exchangeRow" ColumnDefinitions="3*,2*">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="6" Margin="8,0">
+          <TextBlock Grid.Column="0" Classes="mono metadata timelineMetadata"
+                     Text="{Binding Started, Converter={StaticResource JournalFormat}, ConverterParameter=Time}" />
+          <TextBlock Grid.Column="1" Classes="mono timelineDetail" MinWidth="43" Text="{Binding Request.Method}" FontWeight="SemiBold"
+                     Foreground="{Binding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+          <Border Grid.Column="2" Classes="journalBadge" Background="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBackground}">
+            <TextBlock Classes="mono" Text="{Binding ShortJournalStatus}" ToolTip.Tip="{Binding JournalStatus}"
+                       Foreground="{Binding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBrush}" />
+          </Border>
+          <TextBlock Grid.Column="3" Classes="metadata timelineMetadata" Width="108" Text="{Binding Host}" />
+          <local:IconGlyph Grid.Column="4" Kind="Pin" Foreground="{DynamicResource Accent}" Width="12" Height="12"
+                           HorizontalAlignment="Left"
+                           IsVisible="{Binding Pinned}" />
+          <TextBlock Grid.Column="5" Classes="presentationEndpoint" Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Endpoint}"
+                     ToolTip.Tip="{Binding JournalAddress}" TextTrimming="CharacterEllipsis" />
+          <local:RepeatIntervalBadge Grid.Column="6" ColumnName="Обзор" LabelTemplate="{StaticResource RepeatIntervalBadgeLabel}" />
+          <TextBlock Grid.Column="7" Classes="mono timelineDetail" Text="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}"
+                     ToolTip.Tip="{Binding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=ExactDuration}" />
+        </Grid>
+        <local:TimelineBar Grid.Column="1" Accent="{DynamicResource Accent}" Error="{DynamicResource Error}" Divider="{DynamicResource Line}" />
+      </Grid>
+    </DataTemplate>
   </Window.Resources>
   <Window.Styles>
+    <Style Selector="TextBlock.presentationEndpoint" x:DataType="core:Exchange">
+      <Setter Property="Background" Value="{Binding (local:JournalColorPaint.CellBackground), RelativeSource={RelativeSource Self}}" />
+      <Setter Property="Foreground">
+        <MultiBinding Converter="{StaticResource JournalEndpointText}">
+          <CompiledBinding Path="(local:JournalColorPaint.CellText)" RelativeSource="{RelativeSource Self}" />
+          <Binding Converter="{StaticResource JournalFormat}" ConverterParameter="DefaultTextBrush" />
+        </MultiBinding>
+      </Setter>
+    </Style>
     <Style Selector="Border.repeatIntervalBadge">
       <Setter Property="BorderBrush" Value="{DynamicResource InputLine}" />
       <Setter Property="Background" Value="Transparent" />
@@ -135,6 +193,11 @@
           <Separator />
           <MenuItem x:Name="HostPanelMenu" Header="Скрыть панель хостов" local:IconGlyph.MenuIcon="SidebarOpen" Click="ToggleSidebar" />
           <MenuItem x:Name="HostCountsMenu" Click="ToggleHostCounts" />
+          <MenuItem Header="Представление журнала" local:IconGlyph.MenuIcon="Columns">
+            <MenuItem x:Name="TableModeMenu" Header="Таблица" local:IconGlyph.MenuIcon="Columns" Click="ChooseJournalMode" />
+            <MenuItem x:Name="FeedModeMenu" Header="Лента запросов" local:IconGlyph.MenuIcon="Feed" Click="ChooseJournalMode" />
+            <MenuItem x:Name="TimelineModeMenu" Header="Шкала времени" local:IconGlyph.MenuIcon="Timeline" Click="ChooseJournalMode" />
+          </MenuItem>
           <MenuItem x:Name="LayoutMenu" Click="ToggleLayout" />
         </MenuItem>
         <MenuItem Header="_Инструменты">
@@ -319,6 +382,9 @@
           <Button x:Name="LayoutButton" Classes="tool command" Click="ToggleLayout">
             <local:IconGlyph x:Name="LayoutIcon" Kind="LayoutRight" />
           </Button>
+          <Button x:Name="JournalModeButton" Classes="tool command" Click="OpenJournalModes">
+            <local:IconGlyph x:Name="JournalModeIcon" Kind="Columns" />
+          </Button>
         </StackPanel>
       </Grid>
     </Border>
@@ -414,8 +480,18 @@
           </Grid>
         </Border>
         <Grid Grid.Row="1" x:Name="Workspace" RowDefinitions="55*,4,45*" ColumnDefinitions="52*,4,48*">
-          <Grid x:Name="JournalRegion">
-            <DataGrid x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
+          <Grid x:Name="JournalRegion" RowDefinitions="Auto,*">
+            <Grid x:Name="TimelineHeading" IsVisible="False" Background="{DynamicResource JournalHeaderSurface}"
+                  ColumnDefinitions="3*,2*" MinHeight="{DynamicResource JournalHeaderHeight}" Margin="5,0" ClipToBounds="True">
+              <TextBlock Classes="muted" Text="Шкала времени · видимые запросы" TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center" Margin="8,0" FontSize="{DynamicResource SecondaryFontSize}" />
+              <Grid Grid.Column="1" ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center" Margin="0,0,6,0">
+                <TextBlock x:Name="TimelineStart" Classes="muted mono" FontSize="{DynamicResource SecondaryFontSize}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="TimelineMiddle" Grid.Column="1" Classes="muted mono" TextAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="TimelineEnd" Grid.Column="2" Classes="muted mono" TextAlignment="Right" FontSize="{DynamicResource SecondaryFontSize}" TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </Grid>
+            <DataGrid Grid.Row="1" x:Name="Journal" Classes="compactJournal" AutoGenerateColumns="False" IsReadOnly="True"
                       Margin="5,0"
                       HorizontalScrollBarVisibility="Auto"
                       SelectionChanged="JournalSelectionChanged" SelectionMode="Extended"
@@ -568,7 +644,7 @@
                 </DataGridTemplateColumn>
               </DataGrid.Columns>
             </DataGrid>
-            <StackPanel x:Name="EmptyJournalState" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <StackPanel Grid.Row="1" x:Name="EmptyJournalState" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center"
                         Margin="12" IsVisible="False">
               <local:IconGlyph x:Name="EmptyJournalIcon" Kind="Wave" Width="40" Height="40" Foreground="{DynamicResource Muted}" />
               <TextBlock x:Name="EmptyJournal" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
@@ -583,7 +659,7 @@
                         Click="ClearJournalSourceSelection" />
               </WrapPanel>
             </StackPanel>
-            <Border x:Name="JournalSelectionBar" Classes="journalSelectionBar" IsVisible="False"
+            <Border Grid.Row="1" x:Name="JournalSelectionBar" Classes="journalSelectionBar" IsVisible="False"
                     HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="8,8,8,15">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <TextBlock x:Name="JournalSelectionCount" Classes="mono" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" />
@@ -599,14 +675,23 @@
 
           <Grid x:Name="Inspector" RowDefinitions="Auto,*" Background="{DynamicResource Surface}">
             <Border Classes="exchangeHeader" BorderBrush="{DynamicResource JournalDivider}" BorderThickness="0,1">
-              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="7">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="7">
                 <TextBlock x:Name="ExchangeTitle" Classes="mono" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <Border Grid.Column="1" Classes="journalBadge" DataContext="{Binding #Journal.SelectedItem}"
-                        Background="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBackground}">
-                  <TextBlock Text="{ReflectionBinding Request.Method}" FontSize="{DynamicResource SecondaryFontSize}"
-                             Foreground="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
-                </Border>
-                <Border Grid.Column="2" Classes.exchangeAddress="{Binding #ConnectionAddress.IsVisible}"
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" DataContext="{Binding #Journal.SelectedItem}">
+                  <Border Classes="journalBadge">
+                    <TextBlock Text="{ReflectionBinding Request.Method}" FontSize="{DynamicResource SecondaryFontSize}"
+                               Foreground="{ReflectionBinding Request.Method, Converter={StaticResource JournalFormat}, ConverterParameter=MethodBrush}" />
+                  </Border>
+                  <StackPanel x:Name="ExchangeStats" Orientation="Horizontal" Spacing="8" IsVisible="False">
+                    <Border Classes="journalBadge">
+                      <TextBlock Classes="mono" Text="{ReflectionBinding ShortJournalStatus}" FontSize="{DynamicResource SecondaryFontSize}"
+                                 Foreground="{ReflectionBinding Response.Status, Converter={StaticResource JournalFormat}, ConverterParameter=StatusBrush}" />
+                    </Border>
+                    <TextBlock Text="{ReflectionBinding DurationMs, Converter={StaticResource JournalFormat}, ConverterParameter=Duration}"
+                               VerticalAlignment="Center" FontSize="{DynamicResource SecondaryFontSize}" />
+                  </StackPanel>
+                </StackPanel>
+                <Border x:Name="ExchangeAddressBar" Grid.Column="2" Classes.exchangeAddress="{Binding #ConnectionAddress.IsVisible}"
                         CornerRadius="5" Padding="5,2" VerticalAlignment="Center">
                   <Panel>
                     <local:UrlPreview x:Name="ExchangeUrl" Classes="exchangeUrl" Foreground="{DynamicResource JournalText}" />

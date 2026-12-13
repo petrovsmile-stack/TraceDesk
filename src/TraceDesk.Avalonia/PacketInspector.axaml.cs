@@ -4,6 +4,7 @@ using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using System.Net;
 using System.Text;
@@ -107,7 +108,9 @@ public sealed partial class PacketInspector : UserControl
     {
         response = isResponse;
         journalLayout = journal;
-        Caption.IsVisible = journal;
+        CaptionGroup.IsVisible = Caption.IsVisible = journal;
+        PacketDirection.Kind = response ? "Response" : "Request";
+        PacketDirection.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension(response ? "Live" : "Accent"));
         if (journal)
         {
             Tabs.Classes.Add("packetTabs");
@@ -311,6 +314,10 @@ public sealed partial class PacketInspector : UserControl
         bool canTransform = jsonBody.HasValue || bodyPending && jsonContentType;
         if (journalLayout)
         {
+            bool compact = Bounds.Width is > 0 and < 300;
+            Tabs.Classes.Set("compactCaption", compact);
+            Caption.IsVisible = !compact;
+            AutomationProperties.SetName(Tabs, Caption.Text);
             TransformButton.IsVisible = canTransform;
             return;
         }

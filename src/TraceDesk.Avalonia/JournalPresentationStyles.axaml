@@ -1,0 +1,56 @@
+<Styles xmlns="https://github.com/avaloniaui">
+  <Style Selector="CheckBox.scrollSwitch">
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <StackPanel Orientation="Horizontal" Spacing="6" Background="Transparent" VerticalAlignment="Center">
+          <Border Name="Track" Width="22" Height="12" CornerRadius="6" BorderThickness="1"
+                  BorderBrush="{TemplateBinding Foreground}" Padding="1" VerticalAlignment="Center">
+            <Ellipse Name="Thumb" Width="8" Height="8" HorizontalAlignment="Left" Fill="{TemplateBinding Foreground}" />
+          </Border>
+          <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                            Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" />
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CheckBox.scrollSwitch:checked">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  </Style>
+  <Style Selector="CheckBox.scrollSwitch:checked /template/ Border#Track">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="CheckBox.scrollSwitch:checked /template/ Ellipse#Thumb">
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="Fill" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="CheckBox.scrollSwitch:pointerover /template/ Border#Track">
+    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+  </Style>
+  <Style Selector="TextBlock.sourceCount">
+    <Setter Property="Foreground" Value="{DynamicResource SideMuted}" />
+    <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
+    <Setter Property="Margin" Value="6,0,0,0" />
+  </Style>
+  <Style Selector="DataGrid.feed">
+    <Setter Property="RowHeight" Value="{DynamicResource FeedRowHeight}" />
+  </Style>
+  <Style Selector="Grid.exchangeRow TextBlock">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="Grid.exchangeRow Border.journalBadge">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="5,1" />
+  </Style>
+  <Style Selector="Grid.exchangeRow TextBlock.metadata">
+    <Setter Property="FontSize" Value="{DynamicResource SecondaryFontSize}" />
+    <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="DataGrid.timeline:not(.wideTimeline) TextBlock.timelineMetadata,
+                   DataGrid.compactFeed TextBlock.feedTime,
+                   DataGrid.compactTimeline TextBlock.timelineDetail">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+</Styles>

@@ -98,7 +98,11 @@
         <ScrollViewer><StackPanel x:Name="TimingRows" Margin="10,8" Spacing="5" /></ScrollViewer>
       </TabItem>
     </TabControl>
-    <TextBlock x:Name="Caption" Classes="packetCaption" Foreground="{DynamicResource JournalText}" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
+    <StackPanel x:Name="CaptionGroup" Orientation="Horizontal" Spacing="5" Margin="8,2,0,0" MinHeight="24"
+                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" IsVisible="False">
+      <local:IconGlyph x:Name="PacketDirection" Width="14" Height="14" Foreground="{DynamicResource Accent}" />
+      <TextBlock x:Name="Caption" Classes="packetCaption" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" />
+    </StackPanel>
     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,7,0" IsVisible="{Binding #Tabs.IsVisible}"
                 HorizontalAlignment="Right" VerticalAlignment="Top">
       <ToggleButton x:Name="TreeWrap" Classes="inspectorAction" IsVisible="{Binding #TreeTab.IsSelected}"

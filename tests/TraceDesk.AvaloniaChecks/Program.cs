@@ -91,6 +91,12 @@ try
         PauseQueueChecks.Run(owner, Field<TraceSession>(owner, "session").Rules, Wait, args.Length == 2 ? args[1] : null);
         if (args.Length != 0) return;
     }
+    if (args is ["--verify-presentation"] or ["--verify-presentation", _])
+    {
+        JournalPresentationChecks.Run(owner, Field<TraceSession>(owner, "session"), Wait, directory.FullName,
+            args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-phone-help"])
     {
         CheckPhoneCertificateUi(owner);
@@ -3544,7 +3550,8 @@ static void CheckInspectorTabs(MainWindow owner)
 
     static Border TabHighlight(TabItem tab) =>
         tab.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "PacketTabHighlight");
-    static Border TabBackground(TabItem tab) => (Border)TabHighlight(tab).GetVisualParent()!;
+    bool Underlined(TabItem tab) => TabHighlight(tab) is { } mark &&
+        mark.BorderThickness == new Thickness(0, 0, 0, 2) && Equals(mark.BorderBrush, app.Resources["Accent"]);
 
     void Select(string path) => journal.SelectedItem = rows.Single(row => row.Path == path);
     ContextMenu OpenTabMenu(TabItem source)
@@ -3574,13 +3581,12 @@ static void CheckInspectorTabs(MainWindow owner)
     var requestRaw = request.FindControl<TabItem>("RawTab")!;
     var responseRaw = response.FindControl<TabItem>("RawTab")!;
     var requestTree = request.FindControl<TabItem>("TreeTab")!;
-    var rightCorners = new CornerRadius(0, 5, 5, 0);
+    request.FindControl<TabControl>("Tabs")!.SelectedItem = requestTree;
     Toggle(requestHeaders, "Raw", true);
     Check(!requestRaw.IsVisible && responseRaw.IsVisible, "request and response tabs have independent visibility");
-    Check(TabBackground(requestTree).CornerRadius == rightCorners, "rounding moves to the last visible tab");
+    Check(Underlined(requestTree), "the selected tab stays underlined when the last tab is hidden");
     Toggle(requestHeaders, "Raw", false);
-    Check(TabBackground(requestRaw).CornerRadius == rightCorners && TabBackground(requestTree).CornerRadius == default,
-        "restoring the last tab moves the rounding back");
+    Check(Underlined(requestTree) && !Underlined(requestRaw), "restoring a tab preserves the active underline");
 
     responseTabs.SelectedItem = body;
     Select("/cached.png");
@@ -3607,14 +3613,8 @@ static void CheckInspectorTabs(MainWindow owner)
     foreach (string theme in new[] { "Meadow", "Signal" })
     {
         app.ApplyTheme(theme);
-        var highlight = TabHighlight(image);
-        Check(Equals(highlight.Background, app.Resources["Selection"]) && highlight.CornerRadius == new CornerRadius(5) &&
-            Equals(TabBackground(image).Background, app.Resources["SurfaceAlt"]) && TabBackground(image).CornerRadius == default,
-            $"inspector tabs keep a continuous background between tabs and a rounded selection in {theme}");
-        Check(!responseHeaders.IsSelected && !timing.IsSelected &&
-            TabBackground(responseHeaders).CornerRadius == new CornerRadius(5, 0, 0, 5) &&
-            TabBackground(timing).CornerRadius == rightCorners,
-            $"inactive outer tabs use the same corner radius as the selection in {theme}");
+        Check(Underlined(image) && !Underlined(responseHeaders) && !Underlined(timing),
+            $"only the selected inspector tab uses the accent underline in {theme}");
     }
     Select("/json");
     Check(body.IsVisible && tree.IsVisible && !image.IsVisible, "JSON responses keep body and tree tabs");

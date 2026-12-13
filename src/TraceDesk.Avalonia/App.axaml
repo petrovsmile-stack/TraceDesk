@@ -159,5 +159,6 @@
     <StyleInclude Source="avares://TraceDesk/JournalChromeStyles.axaml" />
     <StyleInclude Source="avares://TraceDesk/DesktopStyles.axaml" />
     <StyleInclude Source="avares://TraceDesk/JournalFilterStyles.axaml" />
+    <StyleInclude Source="avares://TraceDesk/JournalPresentationStyles.axaml" />
   </Application.Styles>
 </Application>

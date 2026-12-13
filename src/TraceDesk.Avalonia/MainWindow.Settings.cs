@@ -33,6 +33,9 @@ public sealed partial class MainWindow
         public Dictionary<string, string> DeviceNames { get; init; } = [];
         public string[] PinnedHosts { get; init; } = [];
         public bool ShowHostCounts { get; init; } = true;
+        public JournalPresentation Presentation { get; init; }
+        public bool FeedInspectorOnRight { get; init; } = true;
+        public bool TimelineInspectorOnRight { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool ShowRepeatIntervals { get; init; }
         public int RepeatDepthMinutes { get; init; } = DefaultRepeatDepthMinutes;
@@ -99,8 +102,15 @@ public sealed partial class MainWindow
         ApplyFilterSet(journalConfig.Filter, journalConfig.AppliedFilterSetName);
         SetJournalHostPolicy();
         ApplyColumns();
+        Journal.SizeChanged += (_, _) => FitPresentation();
+        Journal.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == FontSizeProperty) FitPresentation();
+        };
+        SetJournalMode(journalConfig.Presentation, save: false);
         Journal.ColumnReordered += (_, _) =>
         {
+            if (presentationColumn != null) return;
             journalConfig = journalConfig with { Columns = Journal.Columns.OrderBy(column => column.DisplayIndex)
                 .Select(column => new JournalColumn(column.Header?.ToString() ?? "", column.IsVisible,
                     column.Width.IsStar ? 0 : column.Width.Value)).ToArray() };
@@ -231,10 +241,10 @@ public sealed partial class MainWindow
         };
         Action? orderChanged = null;
         var attachHandle = EnableJournalColumnDrag(rows, scroll, () => orderChanged?.Invoke());
-        foreach (var column in Journal.Columns.OrderBy(column => column.DisplayIndex))
+        foreach (var column in Journal.Columns.Where(column => column != presentationColumn).OrderBy(column => column.DisplayIndex))
         {
             string title = Equals(column.Header, "◷") ? "Длительность" : column.Header?.ToString() ?? "";
-            var enabled = new CheckBox { Content = title, IsChecked = column.IsVisible, VerticalAlignment = VerticalAlignment.Center };
+            var enabled = new CheckBox { Content = title, IsChecked = column.IsVisible || visibleTableColumns.Contains(column), VerticalAlignment = VerticalAlignment.Center };
             var width = Input(column.Width.IsStar ? "" : column.Width.Value.ToString("0.##", CultureInfo.CurrentCulture), $"Ширина столбца «{title}» в пикселях");
             width.Watermark = "Авто";
             width.Classes.Add("columnWidth");
@@ -289,6 +299,7 @@ public sealed partial class MainWindow
                 var draft = (JournalColumnDraft)row.Tag!;
                 return new { draft.Column.Header, draft.Visible.IsChecked, Width = draft.Width.Text?.Trim() ?? "" };
             })), watch: refresh => orderChanged = refresh)) return;
+        if (presentationColumn != null) SetJournalMode(JournalPresentation.Table);
         journalConfig = journalConfig with { Columns = columns.ToArray() };
         ApplyColumns();
         SaveJournalConfiguration();

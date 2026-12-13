@@ -67,14 +67,8 @@ public sealed partial class PacketInspector
         else if (Tabs.SelectedItem is not TabItem selected || !visible.Contains(selected))
             Tabs.SelectedItem = visible.Contains(ImageTab) ? ImageTab :
                 visible.Contains(BodyTab) ? BodyTab : tabs.First(visible.Contains);
-        var first = tabs.First(visible.Contains);
-        var last = tabs.Last(visible.Contains);
         foreach (var tab in tabs)
-        {
             if (!visible.Contains(tab)) tab.IsVisible = false;
-            tab.Classes.Set("firstPacketTab", tab == first);
-            tab.Classes.Set("lastPacketTab", tab == last);
-        }
         UpdateHeading();
     }
 }

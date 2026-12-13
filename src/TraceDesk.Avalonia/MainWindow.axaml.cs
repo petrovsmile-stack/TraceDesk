@@ -129,6 +129,7 @@ public sealed partial class MainWindow : Window
 
         RequestInspector.Configure(false, journal: true);
         ResponseInspector.Configure(true, journal: true);
+        Inspector.SizeChanged += (_, _) => UpdateExchangeHeader();
         ResponseInspector.TlsCertificateSettings.Click += OpenHttpsCertificates;
         RequestInspector.TreeWrapClicked += ToggleWrap;
         ResponseInspector.TreeWrapClicked += ToggleWrap;
@@ -846,6 +847,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateJournalSelection()
     {
+        ScheduleTimeline();
         int selectedCount = Journal.SelectedItems.Count;
         JournalSelectionBar.IsVisible = selectedCount > 1;
         JournalSelectionCount.Text = $"Выбрано: {selectedCount:N0}";
@@ -881,16 +883,40 @@ public sealed partial class MainWindow : Window
 
     private void ToggleLayout(object? sender, RoutedEventArgs e)
     {
-        settings = settings with { InspectorOnRight = !settings.InspectorOnRight };
+        if (journalConfig.Presentation == JournalPresentation.Table)
+        {
+            settings = settings with { InspectorOnRight = !settings.InspectorOnRight };
+            SavePreferences();
+        }
+        else
+        {
+            journalConfig = journalConfig.Presentation == JournalPresentation.Feed
+                ? journalConfig with { FeedInspectorOnRight = !journalConfig.FeedInspectorOnRight }
+                : journalConfig with { TimelineInspectorOnRight = !journalConfig.TimelineInspectorOnRight };
+            SaveJournalConfiguration();
+        }
         ArrangeInspector();
-        SavePreferences();
+    }
+
+    private void UpdateExchangeHeader()
+    {
+        bool twoLines = Inspector.Bounds.Width < 550;
+        Grid.SetRow(ExchangeAddressBar, twoLines ? 1 : 0);
+        Grid.SetColumn(ExchangeAddressBar, twoLines ? 0 : 2);
+        Grid.SetColumnSpan(ExchangeAddressBar, twoLines ? 6 : 1);
+        ExchangeStats.IsVisible = Inspector.Bounds.Width > 26 * FontSize;
     }
 
     private void ArrangeInspector()
     {
         bool show = Journal.SelectedItem != null;
         SelectedMapButton.IsVisible = Journal.SelectedItem is Exchange entry && CanSeedRule(entry);
-        bool right = settings.InspectorOnRight;
+        bool right = journalConfig.Presentation switch
+        {
+            JournalPresentation.Feed => journalConfig.FeedInspectorOnRight,
+            JournalPresentation.Timeline => journalConfig.TimelineInspectorOnRight,
+            _ => settings.InspectorOnRight
+        };
         string label = right ? "Показать запрос и ответ снизу" : "Показать запрос и ответ справа";
         LayoutMenu.Header = label;
         LayoutIcon.Kind = right ? "LayoutBottom" : "LayoutRight";

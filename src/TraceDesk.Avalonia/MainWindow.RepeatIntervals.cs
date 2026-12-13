@@ -61,7 +61,9 @@ public sealed partial class MainWindow
     {
         DataGridTemplateColumn? target = null;
         string? template = null;
-        if (journalConfig.ShowRepeatIntervals)
+        if (journalConfig.ShowRepeatIntervals && presentationColumn != null)
+            target = presentationColumn;
+        else if (journalConfig.ShowRepeatIntervals)
         {
             foreach (var (header, resource) in RepeatColumnPriority)
             {
@@ -76,8 +78,9 @@ public sealed partial class MainWindow
 
         var old = repeatColumn;
         repeatColumn = target == null ? null : (target, target.CellTemplate);
-        if (old is { } prior) SetRepeatTemplate(prior.Column, prior.OriginalTemplate);
-        if (target != null) SetRepeatTemplate(target, (IDataTemplate)Resources[template!]!);
+        if (old is { } prior && prior.Column != presentationColumn && Journal.Columns.Contains(prior.Column))
+            SetRepeatTemplate(prior.Column, prior.OriginalTemplate);
+        if (target != null && template != null) SetRepeatTemplate(target, (IDataTemplate)Resources[template]!);
     }
 
     private void SetRepeatTemplate(DataGridTemplateColumn column, IDataTemplate? template)

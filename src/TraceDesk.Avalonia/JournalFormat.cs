@@ -44,6 +44,8 @@ public sealed class JournalFormat : IValueConverter
             "Подмена" => "Map", "Скрипт" => "Script", "Брейкпоинт" => "Pause", "Задержка" => "Clock", "Повтор" => "Restore", _ => "Tools"
         }).ToArray(),
         ("Alias", Exchange entry) => string.IsNullOrEmpty(entry.Alias) ? entry.Path : entry.Alias,
+        ("Endpoint", Exchange entry) => entry.IsTlsFailure ? entry.JournalAddress : !string.IsNullOrEmpty(entry.Alias)
+            ? entry.Alias : entry.Path + (entry.Query.Length > 0 ? "?" + entry.Query : ""),
         ("MethodBrush", "GET") => get,
         ("MethodBackground", "GET") => getBackground,
         ("MethodBackground", "POST") => redirectBackground,
