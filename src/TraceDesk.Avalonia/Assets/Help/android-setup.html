@@ -30,25 +30,31 @@
     .number { display: inline-grid; place-items: center; flex: none; min-width: 1.6em; min-height: 1.6em;
       border-radius: 50%; color: white; background: var(--accent); font-size: .88em; }
     .note { border-inline-start: 3px solid #1654a3; padding: 8px 12px; background: #edf4fe; }
-    .frames { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; margin: 1rem 0 .4rem; }
-    .frames > * { flex: 1 1 270px; min-width: 0; }
-    .frame-stack { display: grid; gap: 14px; }
+    .frames { display: grid; grid-template: "menu menu" auto "general general" auto "start address" auto / minmax(0, 1fr) minmax(0, 1fr);
+      align-items: start; gap: 14px; margin: 1rem 0 .4rem; }
+    .frame-menu { grid-area: menu; }
+    .frame-general { grid-area: general; }
+    .frame-start { grid-area: start; }
+    .frame-address { grid-area: address; }
     figure { margin: 1rem 0 .4rem; }
     .frames figure { margin: 0; }
     figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
     .shot { position: relative; width: fit-content; max-width: 100%; }
+    .frame-menu .shot { width: 680px; aspect-ratio: 680 / 78; overflow: hidden; border-radius: 8px; }
+    .frame-menu img { width: 200%; max-width: none; }
     .spot { position: absolute; box-sizing: border-box; pointer-events: none; border: 2px solid #68c5ff;
       border-radius: 5px; box-shadow: 0 0 0 1px #0e345c; }
     figcaption { margin-top: 6px; color: #41516a; font-size: .875rem; }
-    .diagram { border: 1px solid var(--border); border-radius: 8px; padding: 13px 15px; background: #f7f9fd; }
-    .diagram p { margin: 0 0 9px; font-weight: 650; }
-    .diagram dl { margin: 0; }
-    .diagram div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px;
-      padding: 8px 0; border-top: 1px solid var(--border); }
-    .diagram dd { margin: 0; }
-    .diagram mark { background: #dceaff; color: #133e77; border-radius: 4px; padding: .15em .35em; }
+    .android-steps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 350px);
+      align-items: start; gap: 0 22px; }
+    .android-steps figure { margin-top: 1rem; width: 100%; max-width: 350px; }
     .details summary { cursor: pointer; color: var(--accent); font-weight: 650; margin-top: 12px; }
     footer { margin-top: 24px; color: #41516a; font-size: .9rem; }
+    @media (max-width: 650px) {
+      .frames { grid-template: "menu" "general" "start" "address" / minmax(0, 1fr); }
+      .android-steps { grid-template-columns: minmax(0, 1fr); }
+      .android-steps figure { margin-top: 0; }
+    }
     @media (max-width: 520px) {
       main { padding: 24px 12px 40px; }
       section { padding: 16px 14px; margin-top: 15px; }
@@ -82,10 +88,10 @@
     </figure>
     <figure>
       <div class="shot">
-        <img src="android/windows-ipv4.png" alt="В свойствах Ethernet под скоростью линии находится строка IPv4-адрес. На иллюстрации это 192.168.1.23.">
-        <span class="spot" style="left: 5%; top: 54.5%; width: 37%; height: 9.5%" aria-hidden="true"></span>
+        <img src="android/windows-ipv4.png" alt="В свойствах Ethernet под скоростью линии находится строка IPv4-адрес. На иллюстрации это 192.168.222.130.">
+        <span class="spot" style="left: 5%; top: 54.5%; width: 39.5%; height: 9.5%" aria-hidden="true"></span>
       </div>
-      <figcaption>Прокрутите свойства Ethernet до строки «IPv4-адрес». На иллюстрации указан пример. Запишите адрес из своего окна.</figcaption>
+      <figcaption>Прокрутите свойства Ethernet до строки «IPv4-адрес». В примере это <code>192.168.222.130</code>. Запишите адрес из своего окна.</figcaption>
     </figure>
     <p>Если TraceDesk открыт в виртуальной машине, смотрите IPv4 в Windows внутри этой машины. Доступ с телефона зависит от сетевого режима виртуальной машины.</p>
   </section>
@@ -93,68 +99,66 @@
   <section>
     <h2><span class="number">2</span> TraceDesk · разрешите доступ из локальной сети</h2>
     <ol>
-      <li>В верхней строке TraceDesk нажмите <strong>Настройки → Общие…</strong>.</li>
+      <li>Нажмите <strong>Настройки…</strong> в верхней строке TraceDesk и выберите раздел <strong>Подключение</strong>. На macOS откройте <strong>TraceDesk → Настройки…</strong>.</li>
       <li>В поле <strong>Доступ по локальной сети</strong> выберите IPv4 из шага 1. Запомните <strong>Порт прослушивания</strong> и нажмите <strong>Сохранить</strong>.</li>
       <li>Если захват был включён, нажмите <strong>Остановить захват</strong>. Затем выберите <strong>Начать захват → Начать ручной захват</strong>. В узком окне кнопка «Начать захват» показывает значок ▶. Можно снова выбрать прежний режим, если нужен и захват на компьютере.</li>
     </ol>
     <div class="frames">
-      <div class="frame-stack">
-        <figure>
-          <div class="shot">
-            <img src="android/tracedesk-menu.png" alt="В верхнем меню TraceDesk открыты Настройки и отмечен пункт Общие">
-            <span class="spot" style="left: 17.8%; top: 1%; width: 24%; height: 35%" aria-hidden="true"></span>
-            <span class="spot" style="left: 20%; top: 43%; width: 28%; height: 35%" aria-hidden="true"></span>
-          </div>
-          <figcaption>Меню «Настройки» находится в верхней строке TraceDesk.</figcaption>
-        </figure>
-        <figure>
-          <div class="shot">
-            <img src="android/tracedesk-start.png" alt="Под кнопкой Начать захват открыто меню с действием Начать ручной захват">
-            <span class="spot" style="left: 1%; top: 10%; width: 13%; height: 44%" aria-hidden="true"></span>
-            <span class="spot" style="left: 10%; top: 63%; width: 51%; height: 35%" aria-hidden="true"></span>
-          </div>
-          <figcaption>После сохранения общих настроек запустите ручной захват.</figcaption>
-        </figure>
-        <figure>
-          <div class="shot">
-            <img src="android/tracedesk-address.png" alt="В нижней строке TraceDesk отмечен сетевой адрес прокси справа от состояния захвата">
-            <span class="spot" style="left: 45%; top: 25%; width: 32%; height: 64%" aria-hidden="true"></span>
-          </div>
-          <figcaption>IP и порт для Android появляются внизу окна сразу после запуска захвата.</figcaption>
-        </figure>
-      </div>
-      <figure>
+      <figure class="frame-menu">
         <div class="shot">
-          <img src="android/tracedesk-general.png" alt="Диалог Общие настройки с полями Порт прослушивания и Доступ по локальной сети и кнопкой Сохранить">
-          <span class="spot" style="left: 1.8%; top: 2%; width: 96%; height: 12%" aria-hidden="true"></span>
-          <span class="spot" style="left: 1.8%; top: 14.5%; width: 96%; height: 10.7%" aria-hidden="true"></span>
-          <span class="spot" style="left: 78%; top: 90.5%; width: 20%; height: 8%" aria-hidden="true"></span>
+          <img src="android/tracedesk-menu.png" alt="Кнопка «Настройки…» между «Инструменты» и «Справка»">
+          <span class="spot" style="left: 48.8%; top: 3%; width: 14.8%; height: 40%" aria-hidden="true"></span>
         </div>
-        <figcaption>«Общие настройки». На этом кадре адрес и порт тестового TraceDesk.</figcaption>
+        <figcaption>Кнопка «Настройки…» сразу открывает окно настроек.</figcaption>
+      </figure>
+      <figure class="frame-general">
+        <div class="shot">
+          <img src="android/tracedesk-general.png" alt="Раздел Подключение с полями Доступ по локальной сети и Порт прослушивания и кнопкой Сохранить">
+          <span class="spot" style="left: 26.3%; top: 19%; width: 50.3%; height: 10.9%" aria-hidden="true"></span>
+          <span class="spot" style="left: 77.3%; top: 19%; width: 20.4%; height: 10.9%" aria-hidden="true"></span>
+          <span class="spot" style="left: 86.4%; top: 92.4%; width: 12.4%; height: 6.5%" aria-hidden="true"></span>
+        </div>
+        <figcaption>В «Доступе по локальной сети» выбран IPv4 из шага 1, а в поле порта указано <code>8888</code>.</figcaption>
+      </figure>
+      <figure class="frame-start">
+        <div class="shot">
+          <img src="android/tracedesk-start.png" alt="Под кнопкой Начать захват открыто меню с действием Начать ручной захват">
+          <span class="spot" style="left: 1%; top: 10%; width: 13%; height: 44%" aria-hidden="true"></span>
+          <span class="spot" style="left: 10%; top: 63%; width: 51%; height: 35%" aria-hidden="true"></span>
+        </div>
+        <figcaption>После сохранения настроек подключения запустите ручной захват.</figcaption>
+      </figure>
+      <figure class="frame-address">
+        <div class="shot">
+          <img src="android/tracedesk-address.png" alt="В нижней строке TraceDesk отмечен сетевой адрес прокси справа от состояния захвата">
+          <span class="spot" style="left: 45%; top: 25%; width: 32%; height: 64%" aria-hidden="true"></span>
+        </div>
+        <figcaption>После запуска захвата внизу окна появятся выбранный IPv4 и порт. В примере это <code>192.168.222.130:8888</code>.</figcaption>
       </figure>
     </div>
-    <p class="note">Если внизу отображается <code>127.0.0.1</code>, проверьте выбор IPv4 в общих настройках и перезапустите захват.</p>
+    <p class="note">Если внизу отображается <code>127.0.0.1</code>, проверьте выбор IPv4 в разделе «Подключение» и перезапустите захват.</p>
   </section>
 
   <section>
     <h2><span class="number">3</span> Android · настройте прокси для текущей сети Wi‑Fi</h2>
-    <ol>
-      <li>Откройте приложение <strong>Настройки</strong>. На Pixel выберите <strong>Сеть и Интернет → Интернет</strong>. На других телефонах ищите <strong>Wi‑Fi</strong> или <strong>Подключения → Wi‑Fi</strong>.</li>
-      <li>Откройте параметры подключённой сети. Нажмите <strong>Изменить</strong> (значок карандаша) и раскройте <strong>Дополнительные параметры</strong>. Названия могут отличаться в зависимости от модели.</li>
-      <li>Выберите <strong>Прокси → Вручную</strong>. Перенесите из нижней строки TraceDesk IP в поле <strong>Имя хоста прокси</strong>, а число после двоеточия — в поле <strong>Порт прокси</strong>. Нажмите <strong>Сохранить</strong>.</li>
-    </ol>
-    <figure>
-      <div class="diagram">
-        <p>Редактирование сети Wi‑Fi › Дополнительные параметры</p>
-        <dl>
-          <div><dt>Прокси</dt><dd><mark>Вручную</mark></dd></div>
-          <div><dt>Имя хоста прокси</dt><dd><code>192.168.222.130</code></dd></div>
-          <div><dt>Порт прокси</dt><dd><code>8888</code></dd></div>
-          <div><dt>Исключения прокси</dt><dd>Оставьте пустым</dd></div>
-        </dl>
-      </div>
-      <figcaption>Схема формы Android. Подставьте адрес и порт из вашей нижней строки TraceDesk.</figcaption>
-    </figure>
+    <div class="android-steps">
+      <ol>
+        <li>Откройте приложение <strong>Настройки</strong>. На Pixel выберите <strong>Сеть и Интернет → Интернет</strong>. На других телефонах ищите <strong>Wi‑Fi</strong> или <strong>Подключения → Wi‑Fi</strong>.</li>
+        <li>Откройте параметры подключённой сети. При необходимости нажмите <strong>Изменить</strong> (значок карандаша). Найдите <strong>Дополнительные настройки</strong> или <strong>Дополнительные параметры</strong>.</li>
+        <li>Выберите <strong>Прокси-сервер → Вручную</strong>. Из нижней строки TraceDesk перенесите IP в поле <strong>Имя хоста прокси-сервера</strong>, а число после двоеточия — в поле <strong>Порт прокси-сервера</strong>. В примере это <code>192.168.222.130</code> и <code>8888</code>.</li>
+        <li>Поле <strong>Не использовать прокси-сервер для</strong> можно оставить пустым. Нажмите <strong>Сохранить</strong>.</li>
+      </ol>
+      <figure>
+        <div class="shot">
+          <img src="android/android-proxy-setup.png" alt="Ручной прокси в настройках Wi‑Fi Android. Имя хоста прокси-сервера — 192.168.222.130, порт — 8888. Кнопка Сохранить находится внизу справа.">
+          <span class="spot" style="left: 2.3%; top: 30.3%; width: 96.2%; height: 7.9%" aria-hidden="true"></span>
+          <span class="spot" style="left: 4%; top: 44.8%; width: 91.5%; height: 10.1%" aria-hidden="true"></span>
+          <span class="spot" style="left: 4%; top: 56.6%; width: 91.5%; height: 9.9%" aria-hidden="true"></span>
+          <span class="spot" style="left: 52.3%; top: 90.5%; width: 43.1%; height: 5.6%" aria-hidden="true"></span>
+        </div>
+        <figcaption>Экран настроек сети Wi‑Fi на Android. Название сети заменено, IP и порт взяты из примера TraceDesk.</figcaption>
+      </figure>
+    </div>
   </section>
 
   <section>
@@ -174,10 +178,10 @@
   <section>
     <h2>Если нужно просматривать HTTPS</h2>
     <ol>
-      <li>После успешной проверки оставьте захват включённым. В TraceDesk откройте <strong>Настройки → Сертификат HTTPS… → Установить на телефон…</strong>. При необходимости сначала создайте или разблокируйте сертификат.</li>
+      <li>После успешной проверки оставьте захват включённым. В TraceDesk откройте <strong>Настройки… → HTTPS → Управление… → Установить на телефон…</strong>. При необходимости сначала создайте или разблокируйте сертификат.</li>
       <li>На Android откройте <code>http://tracedesk.test/certificate</code> через уже настроенный прокси и скачайте файл <code>.crt</code>.</li>
       <li>В настройках Android найдите <strong>Установить сертификат</strong>. Выберите <strong>Сертификат CA</strong> (сертификат центра сертификации) и скачанный файл.</li>
-      <li>В TraceDesk откройте <strong>Настройки → Хосты для расшифровки HTTPS…</strong>, добавьте <code>example.com</code> и нажмите <strong>Сохранить</strong>. Откройте <code>https://example.com</code> на телефоне и проверьте заголовки и тело ответа в журнале.</li>
+      <li>В TraceDesk откройте <strong>Настройки… → HTTPS → Хосты для расшифровки HTTPS</strong>, добавьте <code>example.com</code> и нажмите <strong>Сохранить</strong>. Откройте <code>https://example.com</code> на телефоне и проверьте заголовки и тело ответа в журнале.</li>
     </ol>
     <p>После работы в настройках текущей сети Wi‑Fi на Android верните прежнее значение прокси.</p>
   </section>
