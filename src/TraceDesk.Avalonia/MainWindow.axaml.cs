@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
     private readonly string directory;
     private readonly string profileDirectory;
-    private readonly string certificateAccount;
+    private readonly CertificatePasswordStore? certificatePasswords;
     private readonly TraceSession session;
     private readonly SystemProxyConnection? systemProxy;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -64,7 +64,7 @@ public sealed partial class MainWindow : Window
         directory = dataDirectory;
         profileDirectory = profile ?? directory;
         string storageDirectory = storage?.DirectoryPath ?? profileDirectory;
-        certificateAccount = storage?.CertificateAccount ?? storageDirectory;
+        certificatePasswords = CertificatePasswordStore.Create(storageDirectory, storage?.CertificateAccount ?? storageDirectory);
         BrowserTrust = CreateBrowserTrust(storageDirectory);
         this.systemProxy = systemProxy;
         if (OperatingSystem.IsWindows())

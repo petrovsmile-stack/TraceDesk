@@ -47,6 +47,12 @@ AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOp
     .SetupWithoutStarting();
 AvaloniaSynchronizationContext.InstallIfNeeded();
 
+if (args.Length == 0 || args is ["--verify-keyring"] or ["--verify-keyring", _])
+{
+    CertificatePasswordChecks.Run(Wait, args.Length == 2 ? args[1] : null);
+    if (args.Length != 0) return;
+}
+
 if (args.Length == 0 || args is ["--verify-browser-trust"] or ["--verify-browser-trust", _])
 {
     MacTrustChecks.Run();

@@ -281,37 +281,8 @@ public sealed partial class MainWindow
     private async Task<bool> StartCaptureWithHttps(Window? owner = null)
     {
         if (session.Running) return true;
-        if (!session.Certificates.IsReady && session.InspectHosts.Count > 0)
-        {
-            string? hint = null;
-            if (OperatingSystem.IsMacOS() && session.Certificates.HasStoredAuthority)
-            {
-                try
-                {
-                    await Task.Run(() =>
-                    {
-                        if (MacCertificateKeychain.Read(certificateAccount) is { } saved)
-                            session.UnlockCertificates(saved);
-                    });
-                }
-                catch (Exception ex) when (ex is IOException or CryptographicException or UnauthorizedAccessException)
-                {
-                    hint = "Не удалось разблокировать сертификат сохранённым паролем. Введите пароль вручную.";
-                }
-            }
-            while (!closing && !session.Certificates.IsReady)
-            {
-                try
-                {
-                    if (!await UnlockHttpsCertificate(owner ?? this, true, hint)) return false;
-                    break;
-                }
-                catch (CryptographicException)
-                {
-                    hint = "Не удалось открыть ключ. Проверьте пароль сертификата.";
-                }
-            }
-        }
+        if (!session.Certificates.IsReady && session.InspectHosts.Count > 0 &&
+            !await UnlockHttpsCertificate(owner ?? this, startingCapture: true)) return false;
         if (closing) return false;
         IPAddress? networkAddress = settings.NetworkAddress is { } address ? IPAddress.Parse(address) : null;
         try { session.Start(settings.Port, networkAddress); }
@@ -324,9 +295,42 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private async Task<bool> UnlockHttpsCertificate(Window owner, bool startingCapture = false, string? hint = null)
+    private Task<bool> UnlockHttpsCertificate(Window owner, bool startingCapture = false) =>
+        RequestCertificateUnlock(owner, session.Certificates, password => session.UnlockCertificates(password),
+            certificatePasswords, startingCapture);
+
+    internal async Task<bool> RequestCertificateUnlock(Window owner, Certificates certificates, Action<string> unlock,
+        CertificatePasswordStore? store, bool startingCapture)
     {
-        bool create = !session.Certificates.HasStoredAuthority;
+        string? hint = null;
+        if (certificates.IsReady) return true;
+        if (store != null && certificates.HasStoredAuthority && (startingCapture || OperatingSystem.IsLinux()))
+        {
+            try
+            {
+                var saved = await Task.Run(store.Read);
+                if (closing) return false;
+                if (!string.IsNullOrEmpty(saved)) await Task.Run(() => unlock(saved));
+            }
+            catch (Exception ex) when (ex is IOException or CryptographicException or UnauthorizedAccessException)
+            {
+                hint = "Не удалось разблокировать сертификат сохранённым паролем. Введите пароль вручную.";
+            }
+        }
+        while (!closing && !certificates.IsReady)
+        {
+            try { return await PromptForCertificatePassword(owner, !certificates.HasStoredAuthority, unlock, store, startingCapture, hint); }
+            catch (CryptographicException) when (startingCapture)
+            {
+                hint = "Не удалось открыть ключ. Проверьте пароль сертификата.";
+            }
+        }
+        return !closing;
+    }
+
+    private async Task<bool> PromptForCertificatePassword(Window owner, bool create, Action<string> unlock,
+        CertificatePasswordStore? store, bool startingCapture, string? hint)
+    {
         var password = new TextBox { PasswordChar = '●', Watermark = "Пароль сертификата", Classes = { "input" } };
         var confirmation = new TextBox { PasswordChar = '●', Watermark = "Повторите пароль", Classes = { "input" } };
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
@@ -336,8 +340,8 @@ public sealed partial class MainWindow
             form.Children.Add(ToolEditorUi.Note("Для просмотра запросов к выбранным HTTPS-хостам нужен сертификат. Без расшифровки будут видны только соединения CONNECT."));
         form.Children.Add(password);
         if (create) form.Children.Add(confirmation);
-        var remember = new CheckBox { Content = "Запомнить в Связке ключей macOS" };
-        if (OperatingSystem.IsMacOS()) form.Children.Add(remember);
+        var remember = new CheckBox { Name = "RememberCertificatePassword", Content = store?.RememberLabel };
+        if (store != null) form.Children.Add(remember);
         form.Children.Add(error);
         bool skip = false;
         if (startingCapture)
@@ -364,13 +368,16 @@ public sealed partial class MainWindow
 
         string secret = password.Text!;
         password.Text = confirmation.Text = "";
-        await Task.Run(() => session.UnlockCertificates(secret));
-        if (OperatingSystem.IsMacOS() && remember.IsChecked == true)
+        await Task.Run(() => unlock(secret));
+        if (store != null && remember.IsChecked == true)
         {
-            try { await Task.Run(() => MacCertificateKeychain.Save(certificateAccount, secret)); }
-            catch (IOException ex)
+            try { await Task.Run(() => store.Save(secret)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
             {
-                await Dialog("Пароль не сохранён", ToolEditorUi.Note($"Сертификат разблокирован для этого сеанса. {ex.Message}"), owner: owner);
+                string message = ex is IOException ? ex.Message : "Проверьте доступ к системной связке ключей.";
+                var note = ToolEditorUi.Note($"Сертификат разблокирован для этого сеанса. {message}");
+                note.Width = 360;
+                if (!closing) await Dialog("Пароль не сохранён", note, owner: owner);
             }
         }
         return true;
