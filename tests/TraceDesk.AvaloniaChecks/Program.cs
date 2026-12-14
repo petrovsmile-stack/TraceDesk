@@ -4433,7 +4433,7 @@ static void CheckJournalInspector(MainWindow owner)
     socket.SelectedItem = receivedMatch;
     Check(socketEditor.TextArea.Focus(), "WebSocket frame content accepts focus");
     PressFind();
-    var frameSearch = Field<AvaloniaEdit.Search.SearchPanel>(socketEditor, "search");
+    var frameSearch = socketEditor.SearchPanel;
     Wait(() => !frameSearch.IsClosed && frameSearch.GetVisualDescendants().OfType<TextBox>()
         .Any(box => box.Name == "PART_searchTextBox" && box.IsFocused));
     owner.KeyTextInput("Сигнал");
@@ -4627,7 +4627,7 @@ static void CheckInspectorFind(MainWindow owner, PacketInspector inspector, stri
         Check(editor.IsReadOnly && editor.SelectionLength == needle.Length, $"{needle}: keyboard search selects a match in {name}");
         owner.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
         owner.KeyRelease(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
-        Wait(() => Field<AvaloniaEdit.Search.SearchPanel>(editor, "search").IsClosed);
+        Wait(() => editor.SearchPanel.IsClosed);
         if (name == "HeadersTab")
             inspector.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "К таблице заголовков"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -4675,7 +4675,7 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
     editor.Find();
     Wait(() => owner.GetVisualDescendants().OfType<TextBox>().Any(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible));
     var searchBox = owner.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "PART_searchTextBox" && b.IsEffectivelyVisible);
-    var searchPanel = Field<AvaloniaEdit.Search.SearchPanel>(editor, "search");
+    var searchPanel = editor.SearchPanel;
     var searchFrame = searchPanel.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_Border");
     double CenterY(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, searchPanel)!.Value.Y;
     searchBox.Clear();
@@ -4705,10 +4705,30 @@ static void CheckRawBackground(MainWindow owner, PacketInspector inspector, stri
         return;
     }
 
+    // The current result has a selection background. Other matches must use the theme's search brush.
+    editor.LoadInspectorText("""
+        {
+          "OperationTypeId": 0,
+          "TotalPLInstr": 1.6934,
+          "MarketValueInstr": 22.82,
+          "MarketValueByRiskInstr": 22.82
+        }
+        """, json: true);
+    searchBox.Text = "Instr";
+    Wait(() => editor.SelectedText == "Instr");
     foreach (var palette in App.Themes)
     {
         app.ApplyTheme(palette.Key);
+        owner.UpdateLayout();
+        using var snapshot = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(360, 135));
+        snapshot.Render(editor);
+        using var encoded = new MemoryStream();
+        snapshot.Save(encoded);
+        encoded.Position = 0;
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded);
         var marker = ((Avalonia.Media.ISolidColorBrush)editor.SearchResultsBrush).Color;
+        Check(bitmap.Pixels.Contains(new SkiaSharp.SKColor(marker.R, marker.G, marker.B)),
+            $"JSON search paints the match background in {palette.Key}");
         var foregrounds = new[] { "Ink", "SelectionInk", "JsonKey", "JsonString", "JsonNumber", "JsonLiteral", "JsonNull", "JsonPunctuation" };
         Check(Equals(editor.SearchResultsBrush, app.Resources["InspectorSearchMatch"]) &&
             foregrounds.All(key => Contrast(marker, ((Avalonia.Media.ISolidColorBrush)app.Resources[key]!).Color) >= 4.5),

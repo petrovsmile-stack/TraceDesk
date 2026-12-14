@@ -141,7 +141,6 @@ internal static class ToolEditorUi
 
 internal sealed class ToolTextEditor : TextEditor
 {
-    private readonly SearchPanel search;
     private readonly FoldingManager? folding;
     private readonly JsonColors? jsonColors;
     private readonly global::Avalonia.Threading.DispatcherTimer foldTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
@@ -163,12 +162,13 @@ internal sealed class ToolTextEditor : TextEditor
         Bind(LineNumbersForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Muted"));
         TextArea.Bind(TextArea.SelectionBrushProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Selection"));
         TextArea.Bind(TextArea.SelectionForegroundProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SelectionInk"));
-        search = SearchPanel.Install(this);
+        Bind(SearchResultsBrushProperty,
+            new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("InspectorSearchMatch"));
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.F || e.KeyModifiers != (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) return;
             e.Handled = true;
-            if (SelectionLength > 0 && !SelectedText.Contains('\n') && !SelectedText.Contains('\r'))
+            if (SearchPanel is { } search && SelectionLength > 0 && !SelectedText.Contains('\n') && !SelectedText.Contains('\r'))
                 search.SearchPattern = SelectedText;
             Find();
         }, RoutingStrategies.Tunnel);
@@ -201,6 +201,7 @@ internal sealed class ToolTextEditor : TextEditor
         {
             if (!IsEffectivelyVisible || TopLevel.GetTopLevel(this) is null) return;
             UpdateLayout();
+            if (SearchPanel is not { } search) return;
             search.Open();
             search.ApplyTemplate();
             global::Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -212,15 +213,26 @@ internal sealed class ToolTextEditor : TextEditor
 
     internal void CloseFind()
     {
-        if (!search.IsClosed) search.Close();
+        if (SearchPanel is { IsClosed: false } search) search.Close();
     }
 
     internal void UseInspectorSearch()
     {
+        // AvaloniaEdit creates the panel that tracks SearchResultsBrush when applying the editor template.
+        TemplateApplied += (_, _) => ConfigureInspectorSearch(SearchPanel);
+        if (SearchPanel is { } search) ConfigureInspectorSearch(search);
+        SizeChanged += (_, _) => UpdateSearchWidth();
+    }
+
+    private void UpdateSearchWidth()
+    {
+        if (SearchPanel is { } search) search.Width = Math.Clamp(Bounds.Width - 16, 0, 351);
+    }
+
+    private void ConfigureInspectorSearch(SearchPanel search)
+    {
         search.Classes.Add("inspectorSearch");
-        Bind(SearchResultsBrushProperty,
-            new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("InspectorSearchMatch"));
-        SizeChanged += (_, e) => search.Width = Math.Clamp(e.NewSize.Width - 16, 0, 351);
+        UpdateSearchWidth();
         search.SearchOptionsChanged += (_, _) =>
             global::Avalonia.Threading.Dispatcher.UIThread.Post(UpdateInspectorMatch, global::Avalonia.Threading.DispatcherPriority.Background);
         search.TemplateApplied += (_, e) =>
@@ -246,7 +258,7 @@ internal sealed class ToolTextEditor : TextEditor
 
     private void UpdateInspectorMatch()
     {
-        if (!search.IsClosed && !string.IsNullOrEmpty(search.SearchPattern))
+        if (SearchPanel is { IsClosed: false } search && !string.IsNullOrEmpty(search.SearchPattern))
             search.FindNext(SelectionLength == 0 ? 0 : SelectionStart);
     }
 
