@@ -7,7 +7,6 @@ namespace TraceDesk.Core;
 
 public sealed class TraceSession : IAsyncDisposable
 {
-    internal const int BodyLimit = 1024 * 1024;
     private readonly object gate = new();
     private readonly LinkedList<Exchange> rows = new();
     private readonly Dictionary<long,LinkedListNode<Exchange>> byId = [];
@@ -263,6 +262,10 @@ public sealed class TraceSession : IAsyncDisposable
                 IPAddress.TryParse(request.DeviceId, out var peer) && !IPAddress.IsLoopback(peer))
                 probeAddress = request.DeviceId;
             bool capture = IncludeInJournal?.Invoke(url.Host) != false;
+            // Snapshot once for both sides. Excluded proxy traffic bypasses journal admission,
+            // so it must not allocate larger previews when the user raises the capture limit.
+            request.JournalBodyLimit = !capture && request.DeliverStream != null
+                ? JournalLimits.Default.BodyLimitBytes : JournalLimits.BodyLimitBytes;
             var timing = timingSettings;
             if (capture && timing.Mode != TimingMode.Off) request.Clock = new(timing.Diagnostics);
             request.StreamAllowed = !capture;
@@ -337,23 +340,26 @@ public sealed class TraceSession : IAsyncDisposable
         return (Interlocked.Increment(ref sequence), DateTimeOffset.Now);
     }
 
-    private static Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
+    private Exchange Capture(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel, SocketHistory? socket,
         long? requestBytes = null, long? responseBytes = null, string? importedFileName = null,
         JournalResourceType? resourceType = null)
     {
         var timings = request.Clock?.Finish();
-        var saved = request.Copy(BodyLimit);
+        int bodyLimit = request.JournalBodyLimit ?? JournalLimits.BodyLimitBytes;
+        var saved = request.Copy(bodyLimit);
         var incoming = request.Incoming;
         if (incoming != null)
             incoming = incoming with { Body = ReferenceEquals(incoming.Body, request.Body) ||
-                incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).SequenceEqual(saved.Body) ? saved.Body :
-                incoming.Body.AsSpan(0, Math.Min(BodyLimit, incoming.Body.Length)).ToArray() };
+                incoming.Body.AsSpan(0, Math.Min(bodyLimit, incoming.Body.Length)).SequenceEqual(saved.Body) ? saved.Body :
+                incoming.Body.AsSpan(0, Math.Min(bodyLimit, incoming.Body.Length)).ToArray() };
+        // Streamed responses already contain only the journal copy, owned by this exchange.
+        var savedResponse = request.DeliverStream != null && response.DeliveredBytes.HasValue ? response : response.Copy(bodyLimit);
         return new Exchange { Id = start.Id, ParentId = parent, Started = start.Started,
             Timings = timings,
             ImportedFileName = importedFileName,
             StoredResourceType = resourceType,
             DeviceId = request.DeviceId, ClientApplication = request.ClientApplication, DurationMs = ms, RequestBytes = requestBytes ?? request.Body.LongLength, ResponseBytes = responseBytes ?? response.DeliveredBytes ?? response.Body.LongLength,
-            Request = saved, IncomingRequest = incoming, Response = response.Copy(BodyLimit), IsTunnel = tunnel, Note = note, Socket = socket };
+            Request = saved, IncomingRequest = incoming, Response = savedResponse, IsTunnel = tunnel, Note = note, Socket = socket };
     }
     private Exchange Store(Packet request, Packet response, long? parent, (long Id, DateTimeOffset Started) start, long ms, string note, bool tunnel=false, SocketHistory? socket=null)
     {
@@ -510,12 +516,13 @@ public sealed class TraceSession : IAsyncDisposable
         lock (mutation)
         {
             // New traffic may have arrived since the settings window estimated the impact.
-            if (!allowTrim && rows.Count > 0 &&
+            bool retentionChanged = !JournalLimits.SameRetention(limits);
+            if (retentionChanged && !allowTrim && rows.Count > 0 &&
                 (rows.Count > limits.Requests || journal.ReadStorage().UsedBytes > limits.Megabytes * 1_000_000L))
                 return false;
             var removed = journal.Configure(limits);
             lock (gate) Forget(removed);
-            journal.ReclaimDiskSpace();
+            if (retentionChanged) journal.ReclaimDiskSpace();
             return true;
         }
     }

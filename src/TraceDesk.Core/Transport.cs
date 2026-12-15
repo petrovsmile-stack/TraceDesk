@@ -30,7 +30,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private readonly TimeSpan responseTimeout;
     private readonly ConcurrentDictionary<long, Task> clients = new();
     // Independent pools keep long HTTP replies from preventing WebSocket frame delivery.
-    // A buffered HTTP exchange retains at most three 1 MiB journal bodies; frames retain 32 KiB.
+    // An HTTP exchange can retain separate incoming, forwarded and response bodies.
     private readonly JournalProducerBudget httpProducers = new(16);
     private readonly JournalProducerBudget socketProducers = new(32);
     internal event Action<Uri, ClientOrigin, DateTimeOffset, long, ClientTlsStage, string>? ClientTlsFailed;
@@ -323,7 +323,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             request.DeliverStream = async (reply, source, length, ct) =>
             {
                 committed = true;
-                await DeliverResponseBody(wire, source, reply, request.Method, length, keepAlive, ct);
+                await DeliverResponseBody(wire, source, reply, request.Method, length, keepAlive,
+                    request.JournalBodyLimit ?? JournalLimits.Default.BodyLimitBytes, ct);
                 completedStream = reply.TransferError == null;
             };
             var response = await handle(request, token);
@@ -511,7 +512,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     public static bool ResponseHasBody(string method, int status) => method != "HEAD" && status is not (204 or 205 or 304);
 
     private static async Task DeliverResponseBody(Stream destination, Stream content, Packet response, string method,
-        long? length, bool keepAlive, CancellationToken token)
+        long? length, bool keepAlive, int bodyLimit, CancellationToken token)
     {
         bool chunked = length == null && keepAlive && ResponseHasBody(method, response.Status);
         var head = ClientResponseHead(response, method, length, keepAlive);
@@ -533,7 +534,10 @@ public sealed partial class ProxyTransport : IAsyncDisposable
                     if (chunked) await destination.WriteAsync(Encoding.ASCII.GetBytes($"{count:X}\r\n"), token);
                     await destination.WriteAsync(buffer.AsMemory(0, count), token);
                     delivered += count;
-                    int retain = (int)Math.Min(count, TraceSession.BodyLimit - preview.Length);
+                    int retain = (int)Math.Min(count, bodyLimit - preview.Length);
+                    // Avoid doubling past the configured limit on the last buffer growth.
+                    if (preview.Length + retain > preview.Capacity && preview.Capacity > bodyLimit / 2)
+                        preview.Capacity = bodyLimit;
                     preview.Write(buffer, 0, retain);
                     if (chunked) await destination.WriteAsync("\r\n"u8.ToArray(), token);
                 }
@@ -547,7 +551,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             response.TransferError = ex.Message;
         }
         response.DeliveredBytes = delivered;
-        response.Body = preview.ToArray();
+        response.Body = preview.Length == preview.Capacity ? preview.GetBuffer() : preview.ToArray();
     }
 
     public static string ClientResponseHead(Packet response, string method, long? bodyLength, bool keepAlive = false)

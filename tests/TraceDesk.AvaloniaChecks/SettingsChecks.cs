@@ -99,6 +99,15 @@ internal static class SettingsChecks
         var save = ButtonByLabel(dialog, "Сохранить");
         Check(save.TranslatePoint(new Point(0, save.Bounds.Height), dialog)!.Value.Y <= dialog.ClientSize.Height,
             "The footer stays in the viewport at large scale");
+        var picker = Get<ComboBox>(dialog, "SettingsPagePicker");
+        picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(x => Equals(x.Content, "Хранение"));
+        var bodyLimit = Get<NumericUpDown>(dialog, "JournalLimitBodyMebibytes");
+        wait(() => bodyLimit.Bounds.Width > 0 && bodyLimit.Bounds.Width <= scroll.Viewport.Width);
+        Check(bodyLimit.Value == 1 && bodyLimit.Minimum == 1 && bodyLimit.Maximum == 64,
+            "The per-body limit defaults to 1 MiB and fits the compact storage page");
+        bodyLimit.Value = 64;
+        Check(save.IsEnabled, "Changing just the body limit enables Save");
+        picker.SelectedIndex = 0;
         Press(dialog, "Отмена");
         wait(() => !dialog.IsVisible && Scrim(owner) == null);
         app.ApplyAppearance(new());
@@ -183,13 +192,47 @@ internal static class SettingsChecks
         Press(dialog, "Отмена");
         wait(() => !dialog.IsVisible && Scrim(owner) == null);
 
+        dialog = Open(owner, "SettingsStorage");
+        bodyLimit = Get<NumericUpDown>(dialog, "JournalLimitBodyMebibytes");
+        wait(() => bodyLimit.GetVisualDescendants().OfType<TextBox>().Any(x => x.Bounds.Width > 0));
+        Check(bodyLimit.Value == 1 && !ButtonByLabel(dialog, "Сохранить").IsEnabled, "Cancel discarded the body limit");
+        if (shots != null)
+        {
+            foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+            {
+                app.ApplyTheme(theme);
+                using var frame = dialog.CaptureRenderedFrame()!;
+                frame.Save(Path.Combine(shots, $"storage-{theme}.png"));
+            }
+            app.ApplyTheme(originalTheme);
+        }
+        var bodyEditor = bodyLimit.GetVisualDescendants().OfType<TextBox>().Single();
+        dialog.Activate();
+        Check(bodyEditor.Focus(), "Body limit editor receives focus");
+        bodyEditor.SelectAll();
+        dialog.KeyTextInput("65");
+        Press(dialog, "Сохранить");
+        Check(dialog.IsVisible && session.JournalLimits.BodyMebibytes == 1 && dialog.GetVisualDescendants().OfType<TextBlock>()
+            .Any(x => x.IsEffectivelyVisible && x.Text?.Contains("от 1 до 64.") == true), "Invalid body limit cannot be saved");
+        bodyLimit.Value = 3;
+        Press(dialog, "Сохранить");
+        wait(() => !dialog.IsVisible);
+        var limitsFile = Path.Combine(profile, "journal-limits.json");
+        Check(session.JournalLimits.BodyMebibytes == 3 &&
+            System.Text.Json.JsonSerializer.Deserialize<JournalLimits>(File.ReadAllText(limitsFile)) == session.JournalLimits,
+            "Saving just the body limit updates the journal and the settings file");
         session.Import(Enumerable.Range(0, 3).Select(i => new JournalImport.Entry(
-            new Packet { Url = $"http://example.org/{i}" }, new Packet { Status = 200 }, DateTimeOffset.UtcNow, 1)));
+            new Packet { Url = $"http://example.org/{i}" },
+            new Packet { Status = 200, Body = i == 0 ? new byte[JournalLimits.MiB + 1] : [] }, DateTimeOffset.UtcNow, 1)));
+        var sample = ToolScriptPreview.Capture(session.Snapshot()[0]);
+        Check(sample.Response.Body.Length == JournalLimits.MiB + 1 && !sample.Description.Contains("частично"),
+            "Script preview uses the full saved body above 1 MiB");
         var previous = session.JournalLimits;
         var lower = previous with { Requests = 1 };
         Check(!session.TryConfigureJournal(lower, allowTrim: false) && session.JournalLimits == previous &&
             session.Recent(0).Count == 3, "The writer refuses an unconfirmed trim even if traffic arrives during save");
         dialog = Open(owner, "SettingsStorage");
+        Check(Get<NumericUpDown>(dialog, "JournalLimitBodyMebibytes").Value == 3, "The storage page reopens with the saved limit");
         Get<NumericUpDown>(dialog, "JournalLimitRequests").Value = 1;
         wait(() => Get<TextBlock>(dialog, "JournalLimitWarning").Text?.Contains("не менее 2") == true);
         Window Confirm()

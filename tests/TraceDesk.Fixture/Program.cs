@@ -70,11 +70,11 @@ var allowRemainingBody = new TaskCompletionSource(TaskCreationOptions.RunContinu
 if (verify)
     app.MapGet("/stream-check", async (HttpContext context) =>
     {
-        context.Response.ContentLength = TraceSession.BodyLimit * 2;
+        context.Response.ContentLength = 2 * JournalLimits.MiB;
         await context.Response.Body.WriteAsync("stream"u8.ToArray());
         await context.Response.Body.FlushAsync();
         await allowRemainingBody.Task.WaitAsync(TimeSpan.FromSeconds(10), context.RequestAborted);
-        await context.Response.Body.WriteAsync(new byte[TraceSession.BodyLimit * 2 - 6]);
+        await context.Response.Body.WriteAsync(new byte[2 * JournalLimits.MiB - 6]);
     });
 var interruptBody = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var delayResponseSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

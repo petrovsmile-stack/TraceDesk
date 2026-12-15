@@ -32,7 +32,7 @@ internal sealed partial class DiskJournal
 
     internal static byte[]? ReadRepeatBody(JournalDatabase reader, RepeatRequest request, ref int bytesRead)
     {
-        if (request.BodyBytes < 0 || request.BodyBytes > TraceSession.BodyLimit ||
+        if (request.BodyBytes < 0 || request.BodyBytes > TransportWire.BodyLimit ||
             request.SavedBytes is { } saved && saved != request.BodyBytes) return null;
         if (request.BodyBytes == 0) return [];
         if (request.SplitBodies)
@@ -45,7 +45,7 @@ internal sealed partial class DiskJournal
         }
 
         // Older profiles store packet data together. Decode only the request body.
-        using var legacy = reader.Query("SELECT data FROM payloads WHERE id=? AND length(data)<=?", request.Id, 5 * TraceSession.BodyLimit);
+        using var legacy = reader.Query("SELECT data FROM payloads WHERE id=? AND length(data)<=?", request.Id, 5 * JournalLimits.MiB);
         if (!legacy.Next()) return null;
         var payload = legacy.Bytes(0);
         bytesRead += payload.Length;

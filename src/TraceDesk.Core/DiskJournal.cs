@@ -3,11 +3,19 @@ using System.Text.Json.Serialization;
 
 namespace TraceDesk.Core;
 
-public sealed record JournalLimits(int Requests = 100_000, int Megabytes = 1000)
+public sealed record JournalLimits(int Requests = 100_000, int Megabytes = 1000, int BodyMebibytes = 1)
 {
+    internal const int MiB = 1024 * 1024;
+    internal const int MaxBodyMebibytes = TransportWire.BodyLimit / MiB;
+    internal static JournalLimits Default { get; } = new();
+    internal int BodyLimitBytes => BodyMebibytes * MiB;
+    internal bool SameRetention(JournalLimits other) => Requests == other.Requests && Megabytes == other.Megabytes;
+
     internal void Validate()
     {
-        if (Requests < 1 || Megabytes < 1) throw new ArgumentException("Оба лимита журнала должны быть положительными целыми числами.");
+        if (Requests < 1 || Megabytes < 1) throw new ArgumentException("Количество запросов и размер журнала должны быть положительными целыми числами.");
+        if (BodyMebibytes is < 1 or > MaxBodyMebibytes)
+            throw new ArgumentOutOfRangeException(nameof(BodyMebibytes), $"Размер тела должен быть от 1 до {MaxBodyMebibytes} МиБ.");
     }
 }
 
@@ -39,7 +47,8 @@ internal sealed partial class DiskJournal : IDisposable
     private readonly FileStream writerLease;
     private readonly JournalDatabase db;
     private readonly long pageSize;
-    internal JournalLimits Limits { get; private set; }
+    private volatile JournalLimits currentLimits;
+    internal JournalLimits Limits => currentLimits;
     internal long LastId { get; }
     internal string Path { get; }
 
@@ -80,8 +89,11 @@ internal sealed partial class DiskJournal : IDisposable
             db.Write(() =>
             {
                 db.Execute("CREATE TABLE IF NOT EXISTS settings (key INTEGER PRIMARY KEY, requests INTEGER, mb INTEGER, last_id INTEGER, rows INTEGER)");
-                var limits = new JournalLimits();
+                var limits = JournalLimits.Default;
                 db.Execute("INSERT OR IGNORE INTO settings VALUES (1, ?, ?, 0, 0)", limits.Requests, limits.Megabytes);
+                // Older versions insert into settings without naming columns. Keep that layout intact.
+                db.Execute("CREATE TABLE IF NOT EXISTS capture_limits (key INTEGER PRIMARY KEY, body_mib INTEGER NOT NULL)");
+                db.Execute("INSERT OR IGNORE INTO capture_limits VALUES (1, ?)", limits.BodyMebibytes);
                 db.Execute("CREATE TABLE IF NOT EXISTS entries (ordinal INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL, meta BLOB NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, annotation BLOB, total INTEGER DEFAULT 0, socket_bytes INTEGER DEFAULT 0)");
                 db.Execute("CREATE INDEX IF NOT EXISTS eviction ON entries(pinned,ordinal)");
                 db.Execute("CREATE TABLE IF NOT EXISTS payloads (id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, data BLOB NOT NULL)");
@@ -92,9 +104,10 @@ internal sealed partial class DiskJournal : IDisposable
                 db.Execute("CREATE TRIGGER IF NOT EXISTS removed AFTER DELETE ON entries BEGIN UPDATE settings SET rows=rows-1 WHERE key=1; END");
                 return true;
             });
-            using var settings = db.Query("SELECT requests,mb,last_id FROM settings WHERE key=1");
+            using var settings = db.Query("SELECT requests,mb,last_id,body_mib FROM settings JOIN capture_limits USING(key) WHERE key=1");
             settings.Next();
-            Limits = new((int)settings.Number(0), (int)settings.Number(1));
+            currentLimits = new((int)settings.Number(0), (int)settings.Number(1), (int)settings.Number(3));
+            currentLimits.Validate();
             LastId = settings.Number(2);
             pageSize = db.Number("PRAGMA page_size");
         }
@@ -383,9 +396,10 @@ internal sealed partial class DiskJournal : IDisposable
             var removed=db.Write(() =>
             {
                 db.Execute("UPDATE settings SET requests=?,mb=? WHERE key=1",limits.Requests,limits.Megabytes);
-                return Trim(limits);
+                db.Execute("UPDATE capture_limits SET body_mib=? WHERE key=1", limits.BodyMebibytes);
+                return Limits.SameRetention(limits) ? [] : Trim(limits);
             });
-            Limits=limits;
+            currentLimits = limits;
             return removed;
         }
     }

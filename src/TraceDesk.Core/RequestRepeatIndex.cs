@@ -13,7 +13,7 @@ internal sealed class RequestRepeatIndex : IDisposable
 {
     private const int PageSize = 64;
     internal const int MaxPendingChanges = 8192;
-    private const int BodyReadBudget = 2 * TraceSession.BodyLimit;
+    private const int BodyReadBudget = 2 * JournalLimits.MiB;
     private const long BodyBytesPerSecond = 4L * 1024 * 1024;
     private readonly JournalDatabase journal;
     private readonly JournalDatabase index;

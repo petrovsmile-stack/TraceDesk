@@ -282,7 +282,7 @@ public sealed partial class MainWindow
             {
                 target = SettingsPage.Storage;
                 bool confirmed = false;
-                if (LimitsChanged())
+                if (RetentionChanged())
                 {
                     await ReadStorageUsage();
                     if (limitWarning.IsVisible)

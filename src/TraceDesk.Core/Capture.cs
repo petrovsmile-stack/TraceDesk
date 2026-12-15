@@ -15,6 +15,7 @@ public sealed class Packet
     internal IncomingHttpRequest? Incoming { get; set; }
     internal Func<Packet, Stream, long?, CancellationToken, Task>? DeliverStream { get; set; }
     internal bool StreamAllowed { get; set; }
+    internal int? JournalBodyLimit { get; set; }
     internal Action<Uri>? ValidateDestination { get; set; }
     internal Func<CancellationToken, Task>? BeforeUpstreamResponse { get; set; }
     internal Func<CancellationToken, ValueTask>? AdmitCapture { get; set; }

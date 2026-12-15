@@ -13,6 +13,7 @@ internal static class DiskJournalChecks
                 new(new Packet { Url="https://example.test/"+path, Method="POST", Headers=[new("X-Example","one"),new("X-Example","two")] },
                     new Packet { Status=200, Body=body ?? [] }, now, 12, history);
             static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
+            await CheckBodyLimit(directory.FullName);
             await CheckOwnershipAndHar(directory.FullName);
             await CheckExportSnapshot(directory.FullName);
             await JournalProducerChecks.Run(directory.FullName);
@@ -91,6 +92,45 @@ internal static class DiskJournalChecks
             Console.WriteLine("PASS journal: byte quota, pin, settings, WebSocket, removal and clear across restarts");
         }
         finally { directory.Delete(true); }
+    }
+
+    private static async Task CheckBodyLimit(string root)
+    {
+        var path = Directory.CreateDirectory(Path.Combine(root, "body-limit")).FullName;
+        using (var db = new JournalDatabase(Path.Combine(path, "journal.sqlite")))
+        {
+            db.Execute("CREATE TABLE settings (key INTEGER PRIMARY KEY, requests INTEGER, mb INTEGER, last_id INTEGER, rows INTEGER)");
+            db.Execute("INSERT INTO settings VALUES (1, 23, 100, 17, 0)");
+        }
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<JournalLimits>("""{"Requests":23,"Megabytes":100}""")!;
+        var larger = legacy with { BodyMebibytes = 2 };
+        int size = 2 * JournalLimits.MiB;
+        var entry = new JournalImport.Entry(
+            new() { Method = "POST", Url = "https://example.test/limit", Body = new byte[size] },
+            new() { Status = 200, Body = new byte[size + 1] }, DateTimeOffset.UtcNow, 1);
+        await using (var session = new TraceSession(path))
+        {
+            if (session.JournalLimits != new JournalLimits(23, 100, 1) || session.JournalLimits != legacy)
+                throw new Exception("Existing journals and settings files must default to 1 MiB per body");
+            foreach (int value in new[] { 0, 65 })
+            {
+                try { session.ConfigureJournal(legacy with { BodyMebibytes = value }); throw new Exception("Invalid body limit accepted"); }
+                catch (ArgumentOutOfRangeException) { }
+            }
+            session.Import([entry]);
+            session.ConfigureJournal(larger);
+            session.Import([entry]);
+        }
+        await using var reopened = new TraceSession(path);
+        if (reopened.JournalLimits != larger || !reopened.TryConfigureJournal(legacy, allowTrim: false))
+            throw new Exception("The body limit must persist and changing it must not require trimming");
+        var rows = reopened.Snapshot();
+        if (rows.Length != 2 || rows[0].Id != 18 || rows[0].Request.Body.Length != JournalLimits.MiB ||
+            rows[0].Response.Body.Length != JournalLimits.MiB || !rows[0].RequestTruncated || !rows[0].ResponseTruncated ||
+            rows[1].Request.Body.Length != size || rows[1].RequestTruncated || rows[1].Response.Body.Length != size ||
+            rows[1].ResponseBytes != size + 1 || !rows[1].ResponseTruncated)
+            throw new Exception("Changing the body limit altered previous captures or applied the wrong boundary");
+        Console.WriteLine("PASS journal body limit: legacy settings, validation, import, independent limits and restart");
     }
 
     private sealed class EvictDuringExport(Action evict) : MemoryStream

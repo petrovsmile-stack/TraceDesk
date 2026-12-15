@@ -175,7 +175,7 @@ internal static class SessionChecks
         using (var streamed = await http.GetAsync(origin + "/stream-check", HttpCompletionOption.ResponseHeadersRead))
         {
             Require(headersTimer.ElapsedMilliseconds >= 180 && streamed.StatusCode == HttpStatusCode.OK &&
-                streamed.Content.Headers.ContentLength == TraceSession.BodyLimit * 2, "response headers reach the client after the delay");
+                streamed.Content.Headers.ContentLength == 2 * JournalLimits.MiB, "response headers reach the client after the delay");
             using var stream = await streamed.Content.ReadAsStreamAsync();
             var firstBytes = new byte[6];
             try
@@ -183,12 +183,18 @@ internal static class SessionChecks
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 await stream.ReadExactlyAsync(firstBytes, deadline.Token);
                 Require(firstBytes.SequenceEqual("stream"u8.ToArray()), "first bytes before upstream completes");
+                session.ConfigureJournal(session.JournalLimits with { BodyMebibytes = 2 });
             }
             finally { releaseBody.TrySetResult(); }
             using var rest = new MemoryStream();
             await stream.CopyToAsync(rest);
-            Require(rest.Length + 6 == TraceSession.BodyLimit * 2, "full response delivered");
+            Require(rest.Length + 6 == 2 * JournalLimits.MiB, "full response delivered");
         }
+        string largeText = new string('a', JournalLimits.MiB) + "tail";
+        using var content = new StringContent(largeText, Encoding.UTF8, "text/plain");
+        using var echoed = await http.PostAsync(origin + "/echo?large", content);
+        string largeEcho = await echoed.Content.ReadAsStringAsync();
+        Require(largeEcho.Contains(largeText), "large request and response reach their destinations");
         using (var partial = await http.GetAsync(origin + "/partial-stream", HttpCompletionOption.ResponseHeadersRead))
         {
             using var stream = await partial.Content.ReadAsStreamAsync();
@@ -214,8 +220,13 @@ internal static class SessionChecks
         var captured = session.Snapshot().Single(row => row.Path == "/stream-check");
         Require(captured.AppliedTools.Contains("Задержка") && captured.Timings!.Phases.Single(p => p.Stage == TimingStage.Delay).Microseconds >= 180000,
             "response delay is recorded separately while preserving streaming");
-        Require(captured.ResponseBytes == TraceSession.BodyLimit * 2 && captured.Response.Body.Length == TraceSession.BodyLimit &&
-            captured.ResponseTruncated, "streaming capture preserves original length and bounded preview after stop");
+        Require(captured.ResponseBytes == 2 * JournalLimits.MiB && captured.Response.Body.Length == JournalLimits.MiB &&
+            captured.ResponseTruncated, "streaming capture keeps the original limit when settings change during delivery");
+        var large = session.Snapshot().Single(row => row.Request.Url == origin + "/echo?large");
+        Require(!large.RequestTruncated && !large.ResponseTruncated && large.Request.Text == largeText &&
+            large.IncomingRequest!.Body.AsSpan().SequenceEqual(large.Request.Body) && large.Response.Text == largeEcho,
+            "new limit applies independently to both sides of the next exchange without restarting capture");
+        session.ConfigureJournal(session.JournalLimits with { BodyMebibytes = 1 });
         Require(captured.Note.Contains("Скрипт (Request): native request") && interrupted.Note.Contains("Скрипт (Request): Proxyman request"),
             "both request handlers ran before proxying the streamed responses");
         Console.WriteLine("PASS  Native and Proxyman request-only scripts stream responses, response handlers still edit them");

@@ -3215,11 +3215,12 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Capture("accounts-reordered");
     owner.Width = 830;
     owner.Height = 480;
-    Wait(() => Field<Button>(builder,"quickAdd").IsEffectivelyVisible);
+    Wait(() => builder.Bounds.Width < 830 && Field<Button>(builder,"quickAdd").IsEffectivelyVisible);
     Capture("accounts-small");
     Call(owner, "CloseWorkspace", editor);
     owner.Width = 1360;
     owner.Height = 820;
+    Wait(() => owner.ClientSize.Width > 830 && owner.ClientSize.Height > 480);
     ((App)Application.Current!).ApplyTheme("Paper");
     string longValue = new string('A', 240) + "\nВторая строка";
     accounts.Request.Url = "https://api.example.com/v1/accounts/list?mode=1";

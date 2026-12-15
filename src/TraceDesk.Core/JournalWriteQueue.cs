@@ -5,7 +5,7 @@ namespace TraceDesk.Core;
 internal sealed class JournalWriteQueue
 {
     internal const int PendingRowLimit = 128;
-    internal const long PendingBodyLimit = 16L * TraceSession.BodyLimit;
+    internal const long PendingBodyLimit = 16L * JournalLimits.MiB;
 
     internal readonly record struct SocketEvent(long Id, SocketMessage Message);
     internal readonly record struct Write(Exchange? Row, long BodyBytes, TaskCompletionSource? Barrier = null, SocketEvent? Event = null);

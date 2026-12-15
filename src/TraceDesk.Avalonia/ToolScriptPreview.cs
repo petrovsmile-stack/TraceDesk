@@ -86,8 +86,8 @@ internal sealed class ToolScriptPreview
         var lease = source.RetainDetails();
         try
         {
-            var request = source.Request.Copy(TraceSession.BodyLimit);
-            var response = source.Response.Copy(TraceSession.BodyLimit);
+            var request = source.Request.Clone();
+            var response = source.Response.Clone();
             string description = $"Запись №{source.Id} · {request.Url}";
             if (source.RequestTruncated || source.ResponseTruncated ||
                 request.Body.LongLength < source.RequestBytes || response.Body.LongLength < source.ResponseBytes)

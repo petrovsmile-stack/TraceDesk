@@ -57,6 +57,15 @@ internal static class RequestRepeatChecks
             await Apply();
             Check(1, RequestRepeatState.Pending);
             Check(12, RequestRepeatState.First);
+            string large = new string('x', JournalLimits.MiB) + "tail";
+            session.ConfigureJournal(session.JournalLimits with { BodyMebibytes = 2 });
+            session.Import([Entry(21, body: large), Entry(22, body: large)]);
+            session.ConfigureJournal(session.JournalLimits with { BodyMebibytes = 1 });
+            session.Import([Entry(23, body: large)]);
+            await Apply();
+            Check(13, RequestRepeatState.First);
+            Check(14, RequestRepeatState.Repeated, 13, 1);
+            Check(15, RequestRepeatState.Incomplete);
             Console.WriteLine("PASS repeat intervals: full URL and body, history, late rows, deletion, tie breaking, and reset.");
 
             async Task Apply()

@@ -66,6 +66,8 @@ public sealed partial class MainWindow
         private readonly TextBlock unavailable = Note("Этот интерфейс недоступен. Выберите другой адрес для подключения по сети.");
         private readonly NumericUpDown requests = SettingsNumber("JournalLimitRequests");
         private readonly NumericUpDown megabytes = SettingsNumber("JournalLimitMegabytes");
+        private const string BodyLimitLabel = "Размер одного тела, МиБ";
+        private readonly NumericUpDown bodyMebibytes = SettingsNumber("JournalLimitBodyMebibytes", JournalLimits.MaxBodyMebibytes);
         private readonly TextBlock usage = Note("Проверяем заполнение журнала…");
         private readonly TextBlock limitWarning = Note();
         private readonly TextBlock newFolder = Note();
@@ -171,6 +173,7 @@ public sealed partial class MainWindow
         {
             requests.Value = main.session.JournalLimits.Requests;
             megabytes.Value = main.session.JournalLimits.Megabytes;
+            bodyMebibytes.Value = main.session.JournalLimits.BodyMebibytes;
             limitWarning.Name = "JournalLimitWarning";
             limitWarning.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Ink"));
             var triangle = new global::Avalonia.Controls.Shapes.Path
@@ -220,7 +223,10 @@ public sealed partial class MainWindow
             {
                 SettingsHeading("Лимиты журнала"), usage,
                 SettingsPair(Field("Количество запросов", requests), Field("Размер журнала, МБ", megabytes)),
-                warningPanel, SettingsDivider(), SettingsHeading("Папка настроек и правил"),
+                warningPanel,
+                SettingsPair(Field(BodyLimitLabel, bodyMebibytes),
+                    Note($"От 1 до {JournalLimits.MaxBodyMebibytes} МиБ. Для новых записей лимит действует отдельно на запрос и ответ.")),
+                SettingsDivider(), SettingsHeading("Папка настроек и правил"),
                 new SelectableTextBlock { Text = main.directory, TextWrapping = TextWrapping.Wrap },
                 newFolder, Note("Папка изменится после перезапуска TraceDesk. Журнал останется на месте."),
                 new WrapPanel { ItemSpacing = 8, LineSpacing = 6, IsVisible = main.productionProfile, Children = { browse, undo } }
@@ -229,6 +235,7 @@ public sealed partial class MainWindow
             {
                 ValidateSettingsNumber(requests, "Количество запросов");
                 ValidateSettingsNumber(megabytes, "Размер журнала, МБ");
+                ValidateSettingsNumber(bodyMebibytes, BodyLimitLabel);
                 if (pendingFolder != null) AvaloniaResourceLocation.ValidateTarget(main.profileDirectory, pendingFolder);
                 return true;
             }, () =>
@@ -237,8 +244,11 @@ public sealed partial class MainWindow
             }, requests);
         }
 
-        private bool LimitsChanged() => persistLimits || SettingsNumberChanged(requests, main.session.JournalLimits.Requests) ||
+        private bool RetentionChanged() => SettingsNumberChanged(requests, main.session.JournalLimits.Requests) ||
             SettingsNumberChanged(megabytes, main.session.JournalLimits.Megabytes);
+
+        private bool LimitsChanged() => persistLimits || RetentionChanged() ||
+            SettingsNumberChanged(bodyMebibytes, main.session.JournalLimits.BodyMebibytes);
 
         private async void RefreshStorageUsage()
         {
@@ -261,7 +271,7 @@ public sealed partial class MainWindow
         {
             var excess = requestCount - requests.Value;
             bool over = usedBytes > megabytes.Value * 1_000_000;
-            limitWarning.IsVisible = LimitsChanged() && requestCount > 0 && (excess > 0 || over);
+            limitWarning.IsVisible = RetentionChanged() && requestCount > 0 && (excess > 0 || over);
             if (!limitWarning.IsVisible) return;
             string amount = excess > 0 ? $"Будет удалено не менее {excess:N0} {(excess % 10 == 1 && excess % 100 != 11 ? "записи" : "записей")}." :
                 "При таком ограничении размера часть записей может быть удалена.";
@@ -292,7 +302,7 @@ public sealed partial class MainWindow
 
         private async Task ApplyJournalLimits(bool confirmed)
         {
-            var limits = new JournalLimits((int)requests.Value!.Value, (int)megabytes.Value!.Value);
+            var limits = new JournalLimits((int)requests.Value!.Value, (int)megabytes.Value!.Value, (int)bodyMebibytes.Value!.Value);
             var path = Path.Combine(main.directory, "journal-limits.json");
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             bool applied;
