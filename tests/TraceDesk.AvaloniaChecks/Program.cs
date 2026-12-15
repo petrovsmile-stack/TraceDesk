@@ -263,8 +263,9 @@ try
         CheckJournalSelectionActions(owner);
         return;
     }
-    if (args is ["--verify-comparison"])
+    if (args is ["--verify-comparison"] or ["--verify-comparison", _])
     {
+        CheckComparisonMatch(owner, args.Length == 2 ? args[1] : null);
         CheckComparisonFieldInspector(owner);
         CheckComparison(owner);
         CheckComparisonComments(owner);
@@ -390,6 +391,7 @@ try
     CheckInspectorTabs(owner);
     CheckDurationEditor(owner);
     CheckJournalSelectionActions(owner);
+    CheckComparisonMatch(owner);
     CheckComparison(owner);
     CheckComparisonComments(owner);
     CheckComparisonInlineChanges(owner);
@@ -4130,6 +4132,72 @@ static void CheckComparisonScroll(MainWindow owner)
         window.Close();
         compare.Stop();
         resources["ToolWordWrap"] = originalWrap;
+        owner.ComparisonOptions = originalOptions;
+    }
+}
+
+static void CheckComparisonMatch(MainWindow owner, string? screenshots = null)
+{
+    var app = (App)Application.Current!;
+    string originalTheme = app.CurrentThemeKey;
+    var originalOptions = owner.ComparisonOptions;
+    owner.ComparisonOptions = new(IgnoreJsonOrder: true);
+    var compare = new ExchangeComparison(owner);
+    var window = new Window { Width = 1100, Height = 315, Content = compare };
+    const string body = """{"Account":{"Name":"Demo","Currency":"RUB"},"Yield":2.85}""";
+    const string reordered = """{"Yield":2.85,"Account":{"Name":"Demo","Currency":"RUB"}}""";
+    static Exchange Entry(long id, string json, bool truncated = false) => new()
+    {
+        Id = id, Started = DateTimeOffset.Now, DurationMs = id == 50184 ? 48 : 89,
+        Request = new Packet { Url = "https://example.test/positions" },
+        Response = new Packet { Status = 200, Text = json },
+        ResponseBytes = System.Text.Encoding.UTF8.GetByteCount(json) + (truncated ? 1 : 0)
+    };
+    window.Show();
+    try
+    {
+        var badge = compare.FindControl<Border>("SummaryBadge")!;
+        var summary = compare.FindControl<TextBlock>("Summary")!;
+        var icon = compare.FindControl<IconGlyph>("MatchIcon")!;
+        var navigation = compare.FindControl<Border>("DifferenceNavigation")!;
+        compare.AddEntries([Entry(50184, body), Entry(50183, body)]);
+        Wait(() => summary.Text == "Различий нет");
+        foreach (string theme in new[] { "Studio", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            compare.UpdatePalette();
+            window.UpdateLayout();
+            using var frame = window.CaptureRenderedFrame()!;
+            if (screenshots != null)
+            {
+                Directory.CreateDirectory(screenshots);
+                frame.Save(Path.Combine(screenshots, $"comparison-match-{theme}.png"));
+            }
+            Check(icon.IsEffectivelyVisible && icon.Kind == "Check" && !navigation.IsVisible &&
+                badge.Background == app.Resources["SocketOutgoing"] && badge.Background is ISolidColorBrush fill &&
+                summary.Foreground is ISolidColorBrush ink && icon.Foreground == summary.Foreground &&
+                Contrast(fill.Color, ink.Color) >= 4.5 && summary.FontWeight == FontWeight.SemiBold,
+                $"{theme} highlights matching responses with a contrasting check and explicit result");
+        }
+        window.Width = 620;
+        compare.AddEntries([Entry(3, reordered)], selectRight: true);
+        Wait(() => summary.Text == "Совпадает без учёта порядка");
+        window.UpdateLayout();
+        Check(icon.IsEffectivelyVisible && badge.Background == app.Resources["SocketIncoming"] &&
+            badge.TranslatePoint(new Point(badge.Bounds.Width, 0), window)!.Value.X <= window.Bounds.Width,
+            "unordered match stays qualified and inside the wrapped toolbar");
+        compare.AddEntries([Entry(4, body, truncated: true)], selectRight: true);
+        Wait(() => summary.Text?.Contains("тело усечено") == true);
+        Check(!icon.IsEffectivelyVisible && badge.Background == null, "truncated captures keep the warning without a success badge");
+        compare.AddEntries([Entry(5, "[]")], selectRight: true);
+        Wait(() => navigation.IsVisible);
+        Check(!badge.IsVisible, "difference navigation replaces the match badge");
+    }
+    finally
+    {
+        compare.Stop();
+        window.Close();
+        app.ApplyTheme(originalTheme);
         owner.ComparisonOptions = originalOptions;
     }
 }

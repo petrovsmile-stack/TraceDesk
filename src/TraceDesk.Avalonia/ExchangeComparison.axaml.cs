@@ -36,6 +36,8 @@ internal sealed class ComparisonCandidate(Exchange entry) : INotifyPropertyChang
 
 public sealed partial class ExchangeComparison : UserControl
 {
+    private enum SummaryKind { Message, Match, Reordered, Error }
+
     private static readonly Geometry Expand = Geometry.Parse("M5,9 L12,16 19,9");
     private static readonly Geometry Collapse = Geometry.Parse("M5,16 L12,9 19,16");
     private readonly ObservableCollection<ComparisonCandidate> candidates = [];
@@ -49,7 +51,6 @@ public sealed partial class ExchangeComparison : UserControl
         FrozenDictionary<ComparedLine, InlineComparison.Change[]>.Empty;
     private GridLength candidateHeight;
     private bool? showCandidates;
-    private string summaryColor = "Muted";
     private IReadOnlyList<ComparedLine> Rows => comparison?.Rows ?? [];
     internal Exchange? Left { get; private set; }
     internal Exchange? Right { get; private set; }
@@ -133,7 +134,6 @@ public sealed partial class ExchangeComparison : UserControl
         RightEditor.UpdatePalette();
         InlineEditor.UpdatePalette();
         Overview.InvalidateVisual();
-        Summary.Foreground = DiffText.BrushFor(summaryColor);
     }
 
     private void ToggleCandidates(object? sender, RoutedEventArgs e)
@@ -354,34 +354,46 @@ public sealed partial class ExchangeComparison : UserControl
             rightSyntax = b;
             inlineChanges = changes;
             ArrayKeys.IsVisible = result.Arrays != null;
-            int changed = result.Rows.Count(row => row.Changed);
-            string status = changed != 0 ? ""
-                : result.Reordered ? "Совпадает без учёта порядка" : "Совпадает";
-            if (result.Truncated) status += " · тело усечено при захвате";
-            if (order && !result.IgnoreOrderApplied) status += " · для сравнения без порядка нужны два полных тела JSON";
-            if (result.KeyWarning != null) status += " · " + result.KeyWarning;
-            SetSummary(status, changed != 0 ? "Muted" : result.Reordered ? "SocketIncoming" : "SocketOutgoing");
+            ShowResultSummary(result, order);
             DisplayRows();
             ScheduleSearch();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (JournalEntryExpiredException) when (!token.IsCancellationRequested)
         {
-            SetSummary("Данные выбранного запроса уже удалены из журнала. Выберите другой запрос.", "Error");
+            SetSummary("Данные выбранного запроса уже удалены из журнала. Выберите другой запрос.", SummaryKind.Error);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
-            if (!token.IsCancellationRequested) SetSummary(ex.Message, "Error");
+            if (!token.IsCancellationRequested) SetSummary(ex.Message, SummaryKind.Error);
         }
         finally { if (pending == work) pending = null; }
     }
 
-    private void SetSummary(string value, string brush = "Muted")
+    private void ShowResultSummary(ExchangeDiff result, bool ignoreOrder)
     {
-        summaryColor = brush;
-        Summary.Foreground = DiffText.BrushFor(brush);
-        Summary.Text = value.TrimStart(' ', '·');
-        Summary.IsVisible = Summary.Text.Length > 0;
+        var messages = new List<string>();
+        if (result.Truncated) messages.Add("тело усечено при захвате");
+        if (ignoreOrder && !result.IgnoreOrderApplied) messages.Add("для сравнения без порядка нужны два полных тела JSON");
+        if (result.KeyWarning != null) messages.Add(result.KeyWarning);
+
+        var kind = SummaryKind.Message;
+        if (!result.Rows.Any(row => row.Changed))
+        {
+            if (messages.Count == 0) kind = result.Reordered ? SummaryKind.Reordered : SummaryKind.Match;
+            messages.Insert(0, result.Reordered ? "Совпадает без учёта порядка" : "Различий нет");
+        }
+        SetSummary(string.Join(" · ", messages), kind);
+    }
+
+    private void SetSummary(string value, SummaryKind kind = SummaryKind.Message)
+    {
+        Summary.Text = value;
+        SummaryBadge.IsVisible = value.Length > 0;
+        MatchIcon.IsVisible = kind is SummaryKind.Match or SummaryKind.Reordered;
+        SummaryBadge.Classes.Set("match", MatchIcon.IsVisible);
+        SummaryBadge.Classes.Set("reordered", kind == SummaryKind.Reordered);
+        Summary.Classes.Set("error", kind == SummaryKind.Error);
     }
 
     private void UpdateSettingsCaption(bool ignoreOrder)

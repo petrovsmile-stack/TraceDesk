@@ -9,6 +9,22 @@
     </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
+    <Style Selector="Border#SummaryBadge.match">
+      <Setter Property="Background" Value="{DynamicResource SocketOutgoing}" />
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="CornerRadius" Value="14" />
+    </Style>
+    <Style Selector="Border#SummaryBadge.reordered">
+      <Setter Property="Background" Value="{DynamicResource SocketIncoming}" />
+    </Style>
+    <Style Selector="Border#SummaryBadge.match TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Surface}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock#Summary.error">
+      <Setter Property="Foreground" Value="{DynamicResource Error}" />
+    </Style>
     <Style Selector="Button.diffAction">
       <Setter Property="Padding" Value="5,2" />
       <Setter Property="MinWidth" Value="24" />
@@ -173,7 +189,14 @@
               AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)" />
       </StackPanel>
       </Border>
-      <TextBlock x:Name="Summary" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+      <Border x:Name="SummaryBadge" VerticalAlignment="Center">
+        <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+          <local:IconGlyph x:Name="MatchIcon" Kind="Check" IsVisible="False" StrokeThickness="3"
+                           Foreground="{DynamicResource Surface}" />
+          <TextBlock x:Name="Summary" Grid.Column="1" Classes="muted" Margin="4,0"
+                     VerticalAlignment="Center" TextWrapping="Wrap" />
+        </Grid>
+      </Border>
     </WrapPanel>
     <Grid Grid.Row="1" ColumnDefinitions="*,1,*,8,18" Background="{DynamicResource SurfaceAlt}">
       <StackPanel x:Name="LeftPane">
