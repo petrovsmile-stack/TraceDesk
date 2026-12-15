@@ -24,7 +24,7 @@ internal sealed partial class ScriptBuilderEditor
     private readonly Button copyValue;
     private int copyRevision;
 
-    private async void CopyField(BuilderField field, string? text = null)
+    private async void CopyField(BuilderField field, string? text = null, string? bodyText = null)
     {
         int revision = ++copyRevision;
         try
@@ -32,7 +32,7 @@ internal sealed partial class ScriptBuilderEditor
             if (owner.Clipboard == null) throw new InvalidOperationException();
             if (text == null && field.Target == BuilderTarget.Json && field.ValueType is "Array" or "Object")
             {
-                var body = available.First(f => f.Target == BuilderTarget.Body).Value;
+                var body = bodyText ?? available.First(f => f.Target == BuilderTarget.Body).Value;
                 text = await Task.Run(() => ScriptBuilder.CopyJsonValue(body, field.Name));
             }
             if (disposed || revision != copyRevision) return;
@@ -47,13 +47,13 @@ internal sealed partial class ScriptBuilderEditor
         if (!disposed && revision == copyRevision) copyStatus.Text = "";
     }
 
-    private ContextMenu FieldMenu(SourceRow row, BuilderField field)
+    private ContextMenu FieldMenu(SourceRow row, BuilderField field, string? bodyText = null)
     {
         var menu = new ContextMenu();
         void Command(string title, string? text = null)
         {
             var item = new MenuItem { Header = title };
-            item.Click += (_, _) => CopyField(field, text);
+            item.Click += (_, _) => CopyField(field, text, bodyText);
             menu.Items.Add(item);
         }
         Command("Копировать значение");
@@ -257,7 +257,8 @@ internal sealed partial class ScriptBuilderEditor
             fieldCommands.Children.Add(Note(sample == null ? "Выберите образец или введите поле вручную." : "Выберите поле, чтобы изменить или скопировать значение."));
             return;
         }
-        var references = current.Steps.Select((s, i) => (s, i)).Where(x => Matches(f, x.s)).Select(x => x.i).ToArray();
+        var references = current.Steps.Select((s, i) => (s, i)).Where(x => Matches(f, x.s) ||
+            current.Related.GetValueOrDefault(Address.Of(f))?.Contains(x.i) == true).Select(x => x.i).ToArray();
         var condition = Button("В условие", () => AddCondition(f));
         condition.IsEnabled = current.Active != null && sample != null;
         if (current.NewStep != null)

@@ -45,6 +45,8 @@ internal sealed partial class ScriptBuilderEditor
         copyRevision++;
         copyStatus.Text = "";
         sample = null;
+        display = null;
+        collection = null;
         SampleChanged?.Invoke();
         selectedField = null;
         available = prepared = [];
@@ -62,6 +64,7 @@ internal sealed partial class ScriptBuilderEditor
             if (disposed || token.IsCancellationRequested) return;
             entry = source;
             sample = snapshot;
+            UpdateTabs();
             SampleChanged?.Invoke();
             UpdateSampleText();
             openSample.IsVisible = removeSample.IsVisible = true;

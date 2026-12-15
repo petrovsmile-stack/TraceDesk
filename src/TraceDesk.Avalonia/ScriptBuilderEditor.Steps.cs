@@ -12,7 +12,8 @@ internal sealed partial class ScriptBuilderEditor
 {
     internal const string FinishDraft = "Нажмите «Добавить изменение» или «Отмена».";
 
-    private void Begin(BuilderField? field, BuilderTarget target = BuilderTarget.Json, BuilderOperation operation = BuilderOperation.Set)
+    private void Begin(BuilderField? field, BuilderTarget target = BuilderTarget.Json, BuilderOperation operation = BuilderOperation.Set,
+        bool fromTable = false)
     {
         if (current.NewStep != null)
         {
@@ -25,10 +26,11 @@ internal sealed partial class ScriptBuilderEditor
             Operation = operation, ValueType = ReplacementType(field)
         };
         current.NewStep = step;
-        if (Member(step)?.Index != null && CanSimplify(step)) pendingScope.Add(step);
+        if (Member(step) is { Index: not null } member && CanSimplify(step) &&
+            !(fromTable && SuggestRecord(step, member))) pendingScope.Add(step);
         unsetValues.Add(step);
         selectedField = field;
-        LayoutColumns(narrow, false);
+        editing = true;
         Rebuild();
         formScroll.Offset = default;
     }
@@ -38,10 +40,10 @@ internal sealed partial class ScriptBuilderEditor
         if (current.NewStep is not { } step) return;
         unsetValues.Remove(step);
         pendingScope.Remove(step);
+        pinnedRecords.Remove(step);
         current.NewStep = null;
         Changed?.Invoke();
-        Rebuild();
-        tree.Focus();
+        Overview();
     }
 
     private void ConfirmStep()
@@ -50,8 +52,10 @@ internal sealed partial class ScriptBuilderEditor
         try { ValidateStep(step); }
         catch (ArgumentException ex) { Message(result, ErrorText(ex), "Error"); return; }
         current.NewStep = null;
+        RememberList(current);
         current.Steps.Add(step);
-        SelectStep(current.Steps.Count - 1, true);
+        collapsed = false;
+        SelectStep(current.Steps.Count - 1, true, open: false);
     }
 
     private void UndoStep()
@@ -59,12 +63,41 @@ internal sealed partial class ScriptBuilderEditor
         if (current.Active is not { } step || current.Original == null) return;
         unsetValues.Remove(step);
         pendingScope.Remove(step);
+        pinnedRecords.Remove(step);
         current.Steps[current.Index] = Copy(current.Original);
         selectedField = null;
         Rebuild(true);
     }
 
-    private void SelectStep(int index, bool changed = false)
+    private void RememberList(Stage stage)
+    {
+        int index = stage.Index;
+        var saved = Copy(stage.Steps);
+        var missing = stage.Steps.Select(unsetValues.Contains).ToArray();
+        var pending = stage.Steps.Select(pendingScope.Contains).ToArray();
+        var pins = stage.Steps.Select(s => pinnedRecords.GetValueOrDefault(s)).ToArray();
+        undoAction = () =>
+        {
+            foreach (var step in stage.Steps)
+            {
+                unsetValues.Remove(step);
+                pendingScope.Remove(step);
+                pinnedRecords.Remove(step);
+            }
+            stage.Steps.Clear();
+            stage.Steps.AddRange(saved);
+            for (int i = 0; i < saved.Count; i++)
+            {
+                if (missing[i]) unsetValues.Add(saved[i]);
+                if (pending[i]) pendingScope.Add(saved[i]);
+                if (pins[i] is { } pin) pinnedRecords[saved[i]] = pin;
+            }
+            current = stage;
+            SelectStep(index, true, open: false);
+        };
+    }
+
+    private void SelectStep(int index, bool changed = false, bool open = true)
     {
         if (current.NewStep != null)
         {
@@ -78,7 +111,7 @@ internal sealed partial class ScriptBuilderEditor
         }
         selectedField = null;
         RevealActive();
-        LayoutColumns(narrow, false);
+        editing = open;
         formScroll.Offset = default;
         Rebuild(changed);
     }
@@ -94,14 +127,14 @@ internal sealed partial class ScriptBuilderEditor
         }
     }
 
-    private async void StepMenu(int index)
+    private async void StepMenu(Stage stage, int index)
     {
         if (current.NewStep != null)
         {
             Message(result, FinishDraft, "Error");
             return;
         }
-        var steps = current.Steps;
+        var steps = stage.Steps;
         var step = steps[index];
         var panel = new StackPanel { Margin = new Thickness(12), Spacing = 6 };
         var dialog = new Window
@@ -124,6 +157,7 @@ internal sealed partial class ScriptBuilderEditor
         ActionButton("Отмена", "Close", "cancel");
         var selection = await WindowChrome.ShowDialog<string?>(dialog, owner, "Script");
         if (disposed || selection is null or "cancel") return;
+        RememberList(stage);
         switch (selection)
         {
             case "toggle": step.Enabled = !step.Enabled; break;
@@ -140,12 +174,14 @@ internal sealed partial class ScriptBuilderEditor
                 break;
             case "remove":
                 steps.RemoveAt(index);
+                pinnedRecords.Remove(step);
                 unsetValues.Remove(step);
                 pendingScope.Remove(step);
                 index = Math.Min(index, steps.Count - 1);
                 break;
         }
-        SelectStep(index, true);
+        current = stage;
+        SelectStep(index, true, open: selection == "duplicate");
     }
 
     private static string StepTitle(BuilderStep s)
@@ -207,76 +243,116 @@ internal sealed partial class ScriptBuilderEditor
 
     private IReadOnlyList<BuilderResult>? Results => IsResponse ? preview?.ResponseSteps : preview?.RequestSteps;
 
+    private static void TraceChanges(Stage stage, IReadOnlyList<BuilderResult> reports)
+    {
+        stage.Related.Clear();
+        stage.Overwritten.Clear();
+        for (int i = 0; i < stage.Steps.Count; i++)
+        {
+            var step = stage.Steps[i];
+            var report = reports[i];
+            if (report.Status is not ("Выполнено" or "Без изменений")) continue;
+            if (Member(step) is { Index: null } member)
+            {
+                foreach (int index in report.Positions) Register(member.PathAt(index), 0);
+            }
+            else if (Repeated(step.Target))
+            {
+                foreach (int occurrence in report.Positions) Register(step.Name, occurrence);
+            }
+            else Register(step.Name, 0);
+
+            void Register(string name, int occurrence)
+            {
+                var address = Address.Of(step.Target, name, occurrence);
+                if (!stage.Related.TryGetValue(address, out var previous)) stage.Related.Add(address, previous = []);
+                if (report.Status == "Выполнено" && step.Operation is BuilderOperation.Set or BuilderOperation.Upsert or BuilderOperation.Remove)
+                {
+                    foreach (var earlier in previous)
+                    {
+                        if (reports[earlier].Status != "Выполнено") continue;
+                        if (!stage.Overwritten.TryGetValue(earlier, out var overlaps))
+                            stage.Overwritten.Add(earlier, overlaps = []);
+                        overlaps.Add(i);
+                    }
+                }
+                previous.Add(i);
+            }
+        }
+    }
+
+    private static string Conflict(Stage stage, int index) =>
+        stage.Overwritten.TryGetValue(index, out var by) ? "Перезапись в № " + string.Join(", ", by.Select(n => n + 1)) : "";
+
     private void BuildCards()
     {
+        linkedRows.Clear();
         cards.Children.Clear();
-        if (current.Steps.Count == 0) cards.Children.Add(Note("Здесь появятся изменения и результаты проверки на образце."));
-        for (int i = 0; i < current.Steps.Count; i++)
+        int total = request.Steps.Count + response.Steps.Count;
+        counts.Text = $"Включено {request.Steps.Concat(response.Steps).Count(s => s.Enabled)} из {total}";
+        var groups = new List<string>();
+        foreach (var stage in new[] { request, response })
         {
-            int index = i;
-            var step = current.Steps[index];
-            var report = Results?.ElementAtOrDefault(index);
-            var activeStep = step == current.Active;
-            string title = $"{index + 1}. {StepTitle(step)}";
-            string field = DisplayPath(step);
-            string assignment = step.Operation == BuilderOperation.Remove ? field :
-                $"{field} ← {Expected(step.Value, Typed(step) ? step.ValueType : "String")}";
-            string formula = Formula(step);
-            var menu = IconButton("More", $"Меню изменения № {index + 1}", () => StepMenu(index));
-            var choose = Button(title, () => SelectStep(index));
-            choose.HorizontalAlignment = HorizontalAlignment.Stretch;
-            AutomationProperties.SetName(choose, title);
-            string status = report?.Status ?? (step.Enabled ? "Без проверки" : "Отключено");
-            string detail = report?.Reason ?? "";
-            if (unsetValues.Contains(step) && NeedsValue(step)) { status = "Ошибка"; detail = "Значение не задано"; }
-            if (activeStep && invalidDraft != null) { status = "Ошибка"; detail = invalidDraft; }
-            if (report is { Status: "Выполнено" })
-                detail = report.MatchedCount > 1 ? $"Изменено записей — {report.ChangedCount}" : $"{Short(report.Before, 32)} → {Short(report.After, 32)}";
-            string feedback = status + (detail.Length == 0 ? "" : " · " + detail);
-            Control content;
-            if (narrow)
+            if (stage.Steps.Count == 0) continue;
+            var reports = stage == request ? preview?.RequestSteps : preview?.ResponseSteps;
+            string side = stage == request ? "Запрос" : "Ответ";
+            foreach (var g in stage.Steps.GroupBy(s => (s.Target, Name: Member(s)?.PathAt(null) ?? s.Name)))
+                if (g.Count() > 1) groups.Add($"{Member(g.First())?.Field ?? DisplayPath(g.First())} × {g.Count()}");
+            var header = Columns("25,1.05*,1.2*,2*,1*,30", Line("№", "Muted"), Heading(side + " · поле"),
+                Line("Было → Стало", "Muted"), Line("При каких условиях", "Muted"), Line("На образце", "Muted"), Line(""));
+            header.Margin = new Thickness(34, 3, 5, 3);
+            cards.Children.Add(header);
+            for (int i = 0; i < stage.Steps.Count; i++)
             {
-                choose.HorizontalContentAlignment = HorizontalAlignment.Left;
-                choose.Content = Line(title, activeStep ? "SelectionInk" : "Ink");
-                ToolTip.SetTip(choose, title);
-                var condition = Note(formula);
-                condition.MaxLines = 2;
-                condition.TextTrimming = TextTrimming.CharacterEllipsis;
-                ToolTip.SetTip(condition, formula);
-                Control summary = condition;
-                if (formula.Length > 42 || formula.Contains('\n'))
+                int index = i;
+                var step = stage.Steps[i];
+                var report = reports?.ElementAtOrDefault(index);
+                string target = DisplayPath(step);
+                string title = $"{index + 1}. {StepTitle(step)}";
+                string formula = Formula(step).ReplaceLineEndings(" · ");
+                string status = report?.Status ?? (step.Enabled ? "Без проверки" : "Отключено");
+                string issue = preview == null ? "" : Conflict(stage, i);
+                string feedback = issue.Length != 0 ? issue : report is { Status: "Выполнено", MatchedCount: > 0 }
+                    ? $"Совпадений · {report.MatchedCount}" : status;
+                string assignment = step.Operation == BuilderOperation.Remove ? "Удалить" :
+                    Expected(step.Value, Typed(step) ? step.ValueType : "String");
+                if (report is { Before: not null, Status: "Выполнено" })
+                    assignment = report.MatchedCount > 1 ? $"→ {assignment}" : $"{Short(report.Before, 36)} → {Short(report.After, 64)}";
+                if (step.Operation != BuilderOperation.Set && step.Operation != BuilderOperation.Remove)
+                    target = OperationTitles[(int)step.Operation] + " · " + target;
+                if (Member(step) is { Index: not null } member)
+                    formula = (stage == current ? PositionWarning(step, member) : $"Позиция [{member.Index}] · порядок может измениться") +
+                        (step.Mode == BuilderMode.Always ? "" : " · " + formula);
+                var line = Columns("25,1.05*,1.2*,2*,1*", Line((i + 1).ToString(), "Muted"), Heading(target),
+                    Line(assignment, "Accent"), Line(formula, Member(step)?.Index != null ? "JsonNumber" : "Ink"),
+                    Line(feedback, issue.Length > 0 ? "JsonNumber" : Color(status)));
+                var choose = Flat(line, title, () =>
                 {
-                    Button expand = null!;
-                    expand = IconButton("ChevronDown", $"Показать условия изменения № {index + 1}", () =>
+                    if (stage != current)
                     {
-                        bool folded = condition.MaxLines != 0;
-                        condition.MaxLines = folded ? 0 : 2;
-                        AutomationProperties.SetName(expand, (folded ? "Свернуть" : "Показать") + $" условия изменения № {index + 1}");
-                    });
-                    summary = Columns("*,Auto", condition, expand);
-                }
-                var goal = Line(CanSimplify(step) ? "Новое значение · " + Expected(step.Value, step.ValueType) : assignment, "TreeKey");
-                ToolTip.SetTip(goal, assignment);
-                var note = Note();
-                Message(note, feedback, Color(status));
-                content = new StackPanel { Spacing = 3, Children =
-                    { Columns("*,Auto", choose, menu), goal, summary, note } };
+                        collection = null;
+                        available = prepared = [];
+                        current = stage;
+                    }
+                    SelectStep(index);
+                });
+                if (stage == current) TrackRow(choose, index);
+                ToolTip.SetTip(choose, $"{side} · {title}\n{assignment}\n{formula}\n{feedback} {report?.Reason}");
+                var enabled = new CheckBox { IsChecked = step.Enabled, VerticalAlignment = VerticalAlignment.Center };
+                AutomationProperties.SetName(enabled, $"{side} · включить подмену № {i + 1}");
+                enabled.IsCheckedChanged += (_, _) =>
+                {
+                    RememberList(stage);
+                    step.Enabled = enabled.IsChecked == true;
+                    if (stage.Index == index) stage.Original = Copy(step);
+                    Rebuild(true);
+                };
+                var menu = IconButton("More", $"{side} · меню подмены № {i + 1}", () => StepMenu(stage, index));
+                cards.Children.Add(Columns("Auto,*,Auto", enabled, choose, menu));
             }
-            else
-            {
-                string target = CanSimplify(step) ? $"{index + 1}. {field}" : title;
-                var name = Line(target, activeStep ? "SelectionInk" : "Ink");
-                var replacement = Line(CanSimplify(step) ? "→ " + Expected(step.Value, step.ValueType) : assignment, "TreeKey");
-                var state = Line(status, Color(status));
-                choose.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                choose.Content = Columns("1.1*,0.85*,1.85*,Auto", name, replacement, Line(formula.ReplaceLineEndings(" · ")), state);
-                ToolTip.SetTip(choose, $"{title}\n{assignment}\n{formula}\n{feedback}");
-                content = Columns("*,Auto", choose, menu);
-            }
-            var card = Panel(content, activeStep ? "Selection" : "SurfaceAlt");
-            card.Padding = narrow ? new Thickness(6, 5) : new Thickness(4, 3);
-            cards.Children.Add(card);
         }
+        repeats.Text = string.Join("   ·   ", groups);
+        ToolTip.SetTip(repeats, repeats.Text);
     }
 
     private void ShowResult()
@@ -331,6 +407,9 @@ internal sealed partial class ScriptBuilderEditor
                 (Member(step) is { Index: null } ? " · 1 запись" : "") + $" · {Short(report.Before)} → {Short(report.After)}";
         if (step.Target is BuilderTarget.Host or BuilderTarget.Path or BuilderTarget.Query && preview.Request != null)
             output += "\nИтоговый URL · " + preview.Request.Url;
+        if (Conflict(current, index) is { Length: > 0 } conflict) output += " · " + conflict;
+        if (current.Overwritten.Where(pair => pair.Value.Contains(index)).Select(pair => pair.Key + 1).ToArray() is { Length: > 0 } earlier)
+            output += " · Перезаписывает результат № " + string.Join(", ", earlier);
         Message(result, output, Color(report.Status));
         ToolTip.SetTip(result, output);
     }

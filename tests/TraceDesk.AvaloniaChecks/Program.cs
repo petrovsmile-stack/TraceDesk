@@ -2859,6 +2859,8 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     }
     Wait(() => Preview()?.BeforeRequest?.Url == url);
     Capture("request");
+    Click("Найти поле");
+    Wait(() => Preview()?.BeforeRequest?.Url == url);
     var tree = Find<ListBox>("Поля образца");
     Check(tree.Items.Cast<object>().Any(x => x.ToString()!.Contains("Host")) &&
         tree.Items.Cast<object>().Any(x => x.ToString()!.Contains("Path")), "host and path available in request tree");
@@ -2900,7 +2902,10 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     ((App)Application.Current!).ApplyTheme("Paper");
     Wait(() => builder.Bounds.Width < 830 && Field<Button>(builder,"quickAdd").IsEffectivelyVisible);
     Capture("narrow");
-    Click("Изменения (4)");
+    Click("Развернуть (6)");
+    owner.UpdateLayout();
+    Check(Find<Button>("2. Изменить data.account.balance").Bounds.Width > 0, "change list opens at full width on narrow screens");
+    Capture("narrow-list");
     Click("2. Изменить data.account.balance");
     Wait(() => Preview()?.BeforeResponse?.Text.Contains("960") == true);
     Capture("narrow-conditions");
@@ -2922,6 +2927,8 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Call(owner, "OpenScriptEditor", null, source);
     editor = Field<Control>(owner, "activeWorkspace");
     builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    Wait(() => Preview()?.BeforeRequest?.Url == url);
+    Click("Найти поле");
     Wait(() => Preview()?.BeforeRequest?.Url == url);
     tree = Find<ListBox>("Поля образца");
     tree.SelectedItem = tree.Items.Cast<object>().Single(x => x.ToString()!.Contains("orderId") &&
@@ -2960,6 +2967,9 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
         Wait(() => Preview()?.BeforeRequest != null);
         if (existing == null) Click("Ответ (0)");
         Wait(() => Preview()?.BeforeResponse != null);
+        Capture(existing == null ? "overview" : "overview-index");
+        Click("Найти поле");
+        Wait(() => Preview()?.BeforeResponse != null);
         tree = Find<ListBox>("Поля образца");
     }
     void SelectAccountField(string key)
@@ -2967,6 +2977,98 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
         tree.SelectedItem = tree.Items.Cast<object>().Single(x => x.ToString()!.Contains("[2]." + key) &&
             x.ToString()!.Contains("Number"));
     }
+    var portfolio = new Exchange
+    {
+        Id = 44815, Request = new() { Method = "POST", Url = "https://api.example.test/v1/portfolio?mode=all&mode=active",
+            Headers = [new("X-Client", "Desktop")], Text = """{"limit":50,"options":{"compact":true}}""" },
+        Response = new() { Status = 200, Headers = [new("Cache-Control", "private")], Text = """
+            [{"Ticker":"CNYM","AssetType":1,"MarketValue":282.12,"Quantity":30,"AccountId":9330553,"CustomName":null},
+             {"Ticker":"CNYM","AssetType":7,"MarketValue":461.3,"Quantity":5,"AccountId":1082743,"CustomName":null},
+             {"Ticker":"SBER","AssetType":1,"MarketValue":12450,"Quantity":50,"AccountId":9330553,"CustomName":null},
+             {"Ticker":"GAZP","AssetType":1,"MarketValue":3890.61,"Quantity":30,"AccountId":1082743,"CustomName":null}]
+            """ }
+    };
+    Call(owner, "OpenScriptEditor", null, portfolio);
+    editor = Field<Control>(owner, "activeWorkspace");
+    builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    Wait(() => Preview()?.BeforeRequest != null);
+    Click("Параметр URL");
+    Wait(() => Preview() != null);
+    Capture("add-param");
+    Find<TextBox>("Имя поля").Text = "page";
+    Find<TextBox>("На какое значение").Text = "2";
+    Click("Добавить изменение");
+    Wait(() => Preview()?.Request?.Url.EndsWith("&page=2") == true);
+    Capture("hybrid-query");
+    Find<CheckBox>("Запрос · включить подмену № 1").IsChecked = false;
+    Wait(() => Preview()?.Request?.Url == portfolio.Request.Url);
+    Click("Отменить");
+    Wait(() => Preview()?.Request?.Url.EndsWith("&page=2") == true);
+    Check(Preview()!.RequestSteps[0].Status == "Выполнено", "undo restores the enabled request change");
+    Click("Ответ (0)");
+    void Cell(string path)
+    {
+        Wait(() => editor.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible &&
+            AutomationProperties.GetName(b) == "Значение · " + path));
+        Click("Значение · " + path);
+        Wait(() => Preview() != null);
+    }
+    void Change(string path, string value, int count)
+    {
+        Cell(path);
+        Find<TextBox>("На какое значение").Text = value;
+        Wait(() => Preview()?.ResponseSteps.Count == count);
+        Click("Добавить изменение");
+        Wait(() => Preview()?.ResponseSteps.Count == count);
+    }
+    Change("[0].MarketValue", "555", 1);
+    Change("[1].MarketValue", "640", 2);
+    Change("[2].MarketValue", "1000", 3);
+    Change("[3].Quantity", "200", 4);
+    var applied = new ScriptRule { Format = ScriptRule.BuilderFormat };
+    builder.Apply(applied);
+    Check(applied.ResponseSteps[1] is { Name: "[*].MarketValue", Conditions: [
+        { Source: BuilderSource.Item, Name: "Ticker", Value: "CNYM" },
+        { Source: BuilderSource.Item, Name: "AssetType", Value: "7", ValueType: "Number" }] } &&
+        Preview()!.ResponseSteps[0].Before == "282.12" && Preview()!.ResponseSteps[1].Before == "461.3",
+        "each clicked cell has independent record criteria");
+    Capture("hybrid");
+    Cell("[1].MarketValue");
+    Check(Find<TextBox>("На какое значение").Text == "640", "click opens the matching change");
+    Capture("hybrid-edit");
+    Click("Выбрать по позиции…");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать по позиции"));
+    var positionDialog = owner.OwnedWindows.Single(w => w.Title == "Выбрать по позиции");
+    positionDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Оставить условия"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !owner.OwnedWindows.Contains(positionDialog));
+    Check(Preview()?.ResponseSteps[1].Checks.Count == 2, "canceling positional selection preserves item conditions");
+    Click("К образцу");
+    Wait(() => Preview()?.ResponseSteps.Count == 4);
+    Click("Заголовок");
+    Wait(() => Preview() != null);
+    Find<TextBox>("Имя поля").Text = "X-Demo";
+    Find<TextBox>("На какое значение").Text = "yes";
+    Click("Добавить изменение");
+    Wait(() => Preview()?.ResponseSteps.Count == 5);
+    Check(Preview()!.Response!.Headers.Any(h => h.Name == "X-Demo" && h.Value == "yes"), "add response header");
+    Click("1. Изменить MarketValue");
+    Wait(() => Preview() != null);
+    Click("Выбрать по позиции…");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать по позиции"));
+    positionDialog = owner.OwnedWindows.Single(w => w.Title == "Выбрать по позиции");
+    positionDialog.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 2;
+    positionDialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Выбрать позицию"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => Preview()?.ResponseSteps[0].Before == "12450");
+    Click("К образцу");
+    Wait(() => Preview()?.ResponseSteps[2].Before == "555");
+    owner.UpdateLayout();
+    Check(Find<Button>("Значение · [2].MarketValue").Flyout is MenuFlyout { Items.Count: 3 } &&
+        editor.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Text == "Перезапись в № 3"),
+        "concrete and wildcard changes expose both editors and name the override");
+    Capture("hybrid-conflict");
+    Call(owner, "CloseWorkspace", editor);
     OpenAccounts(null);
     Check(Preview()?.BeforeResponse?.Text.Contains("9330553") == true, "account example loaded");
     Capture("empty");
@@ -2982,9 +3084,12 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Click("Добавить изменение");
     Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.FirstItemIndex == 2);
     Capture("accounts");
+    Check(Find<Button>("1. Изменить FreeInstrumentAmount").IsEffectivelyVisible, "added change appears in list");
+    Click("1. Изменить FreeInstrumentAmount");
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.FirstItemIndex == 2);
     var labels = editor.GetVisualDescendants().OfType<TextBlock>().Where(c => c.IsEffectivelyVisible)
         .Select(c => c.Text ?? "").ToArray();
-    Check(new[] { "Что изменить", "На какое значение", "При каких условиях", "Список изменений" }.All(labels.Contains) &&
+    Check(new[] { "Что изменить", "На какое значение", "При каких условиях", "К образцу" }.All(labels.Contains) &&
         labels.All(s => !s.Contains("шаг", StringComparison.OrdinalIgnoreCase)), "builder describes changes in plain language");
     Click("Сохранить");
     var byId = engine.Read().Scripts.Single(x => x.Pattern == accounts.Request.Url);
@@ -3096,6 +3201,8 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Click("Добавить изменение");
     Wait(() => Preview()?.ResponseSteps[0].ChangedCount == 1);
     Capture("null-condition");
+    Click("1. Изменить Name");
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.ChangedCount == 1);
     T LastNamed<T>(string name) where T : Control => builder.GetVisualDescendants().OfType<T>()
         .Last(x => x.IsEffectivelyVisible && AutomationProperties.GetName(x) == name);
     var expected = LastNamed<TextBox>("Значение условия");

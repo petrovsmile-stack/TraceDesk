@@ -69,6 +69,12 @@ public static partial class ScriptBuilder
             (Field.StartsWith('[') ? "" : ".") + Field;
     }
 
+    internal static string JsonFieldName(string path)
+    {
+        var part = PathParts(path)[^1];
+        return part.Property ?? $"[{part.Index}]";
+    }
+
     // Reuse the JSON path parser so a key like ["field[2]"] never looks like an array index.
     internal static ArrayField? ArrayMember(string path)
     {
@@ -202,6 +208,7 @@ public static partial class ScriptBuilder
             if (!context.Matches(current, slot.Item)) continue;
             context.MatchedCount++;
             context.FirstItemIndex ??= slot.ItemIndex;
+            if (slot.ItemIndex is int index) context.RecordPosition(index);
             if (slot.Exists && step.Operation == BuilderOperation.Add)
                 throw new ArgumentException("Поле уже существует. Выберите «Добавить или изменить».");
             context.Found = true;

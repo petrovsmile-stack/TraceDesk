@@ -51,6 +51,9 @@ public sealed record BuilderResult(string Status, string Reason, string? Before,
     public int MatchedCount { get; init; }
     public int ChangedCount { get; init; }
     public int? FirstItemIndex { get; init; }
+    // Positions selected by this operation, before subsequent operations run.
+    // Empty outside the local preview. JSON indexes start at zero, pair occurrences at one.
+    internal IReadOnlyList<int> Positions { get; init; } = [];
 }
 public sealed record BuilderPreview(Packet? Request, Packet? Response, Packet? BeforeRequest, Packet? BeforeResponse,
     IReadOnlyList<BuilderResult> RequestSteps, IReadOnlyList<BuilderResult> ResponseSteps);

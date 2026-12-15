@@ -196,12 +196,17 @@ public static partial class ScriptBuilder
 
     private static string Short(string value) => value.Length > 1024 ? value[..1024] + "…" : value;
 
-    private sealed class StepContext(BuilderStep step, Message message, Message? request, CancellationToken token)
+    private sealed class StepContext(BuilderStep step, Message message, Message? request, CancellationToken token, bool preview)
     {
         public readonly BuilderStep Step = step;
         public bool Found, Changed;
         public int MatchedCount, ChangedCount;
         public int? FirstItemIndex;
+        private List<int>? positions;
+        public void RecordPosition(int position)
+        {
+            if (preview) (positions ??= []).Add(position);
+        }
         public string? Before, After;
         private BuilderCheck[]? shared;
         private BuilderCheck[] checks = [];
@@ -245,11 +250,12 @@ public static partial class ScriptBuilder
             if (Step.Mode != BuilderMode.Always && Step.Conditions.Any(c => c.Source == BuilderSource.Item) && matches == 0)
                 return new(status, "Нет подходящих записей", null, null, []);
             return new(status, reason, Before == null ? null : Short(Before), After == null ? null : Short(After), checks)
-                { MatchedCount = MatchedCount, ChangedCount = ChangedCount, FirstItemIndex = FirstItemIndex };
+                { MatchedCount = MatchedCount, ChangedCount = ChangedCount, FirstItemIndex = FirstItemIndex,
+                    Positions = positions ?? [] };
         }
     }
 
-    private static BuilderResult Execute(BuilderStep step, Message? msg, Message? request, bool response, CancellationToken token)
+    private static BuilderResult Execute(BuilderStep step, Message? msg, Message? request, bool response, CancellationToken token, bool preview)
     {
         BuilderResult NoResult(string status, string reason) => new(status, reason, null, null, []);
         try
@@ -267,7 +273,7 @@ public static partial class ScriptBuilder
                     if (source == null || source.Partial && c.Source != BuilderSource.Current && NeedsBody(c.Target))
                         return NoResult("Без проверки", "Нет полных данных для проверки условия");
                 }
-            var context = new StepContext(step, msg, request, token);
+            var context = new StepContext(step, msg, request, token, preview);
             switch (step.Target)
             {
                 case BuilderTarget.Json: EditJson(msg, context, token); break;
@@ -291,7 +297,7 @@ public static partial class ScriptBuilder
         {
             token.ThrowIfCancellationRequested();
             if (index == i) before = msg?.Snapshot();
-            var result = Execute(steps[i], msg, request, response, token);
+            var result = Execute(steps[i], msg, request, response, token, index.HasValue);
             if (index.HasValue) results.Add(result);
             log?.Invoke($"{(response ? "Ответ" : "Запрос")} · изменение № {i + 1} · {result.Status} {result.Reason}".TrimEnd());
         }

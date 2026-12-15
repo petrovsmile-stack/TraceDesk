@@ -14,6 +14,92 @@ internal sealed partial class ScriptBuilderEditor
     private readonly HashSet<BuilderStep> pendingScope = [];
     private StackPanel? scopeChoices;
 
+    private static int Priority(string key) => key.Split('.').Last().ToLowerInvariant() switch
+    {
+        "id" => 0,
+        "ticker" or "symbol" or "code" or "seccode" or "isin" => 1,
+        "assettype" or "classcode" or "boardid" => 2,
+        _ when key.EndsWith("Id", StringComparison.Ordinal) || key.EndsWith("ID", StringComparison.Ordinal)
+            || key.EndsWith("_id", StringComparison.OrdinalIgnoreCase) => 3,
+        _ => 4
+    };
+
+    private bool SuggestRecord(BuilderStep step, ArrayField member)
+    {
+        if (member.Index is not int index || display == null ||
+            !display.Tables.TryGetValue(member.Collection, out var table) ||
+            !table.Rows.TryGetValue(index, out var row)) return false;
+        // Never use the value being edited or an arbitrary changing measure as a key.
+        var candidates = table.Rows.Values.ToList();
+        var conditions = new List<BuilderCondition>();
+        foreach (var key in row.Keys.Where(k => k != member.Field && Priority(k) < 4).OrderBy(Priority))
+        {
+            var value = row[key].Final;
+            if (value == null || value.ValueType is not ("Number" or "String") || string.IsNullOrWhiteSpace(value.Value)) continue;
+            var keep = candidates.Where(r => r.GetValueOrDefault(key)?.Final is { } v &&
+                v.ValueType == value.ValueType && v.Value == value.Value).ToList();
+            if (Priority(key) == 2 && (conditions.Count == 0 || keep.Count == candidates.Count)) continue;
+            conditions.Add(new() { Source = BuilderSource.Item, Name = key, Value = value.Value, ValueType = value.ValueType });
+            candidates = keep;
+            if (keep.Count != 1) continue;
+            BindRecord(step, member);
+            step.Mode = BuilderMode.All;
+            step.Conditions = conditions;
+            return true;
+        }
+        return false;
+    }
+
+    private readonly Dictionary<BuilderStep, string> pinnedRecords = [];
+
+    private static string Identify(IEnumerable<KeyValuePair<string, string>> properties) =>
+        string.Join(" · ", properties.Where(p => Priority(p.Key) < 4).OrderBy(p => Priority(p.Key))
+            .ThenBy(p => p.Key, StringComparer.Ordinal).Take(3).Select(p => p.Key + " = " + Short(p.Value, 30)));
+
+    private string PositionWarning(BuilderStep step, ArrayField member)
+    {
+        string warning = $"Позиция [{member.Index}] · порядок записей может измениться";
+        if (member.Index is not int index || display == null ||
+            !display.Tables.TryGetValue(member.Collection, out var table)) return warning;
+        if (!table.Rows.TryGetValue(index, out var row)) return $"Позиция [{index}] · нет записи";
+        string id = Identify(row.Where(p => p.Value.Original != null)
+            .Select(p => KeyValuePair.Create(p.Key, p.Value.Original!.Value)));
+        if (id.Length == 0) return warning;
+        pinnedRecords.TryAdd(step, id);
+        return pinnedRecords[step] == id ? $"[{index}] · {id} · порядок может измениться"
+            : $"[{index}] · запись сменилась! Было {pinnedRecords[step]}, сейчас {id}";
+    }
+
+    private async void PickPosition(BuilderStep step, ArrayField member)
+    {
+        var choices = available.Where(f => f.Target == BuilderTarget.Json)
+            .Select(f => (Field: f, Part: ScriptBuilder.ArrayMember(f.Name)))
+            .Where(x => x.Part?.Collection == member.Collection && x.Part.Index != null)
+            .GroupBy(x => x.Part!.Index!.Value)
+            .Select(g => (Index: g.Key, Id: Identify(g.Select(x => KeyValuePair.Create(x.Part!.Field, x.Field.Value)))))
+            .ToArray();
+        if (choices.Length == 0) { Message(result, "Выберите образец с записями этого массива."); return; }
+        var options = Choices(choices.Select(x => $"[{x.Index}]  {x.Id}").ToArray(), "", "Позиция записи");
+        options.SelectedIndex = Math.Max(0, Array.FindIndex(choices, x => x.Index ==
+            Results?.ElementAtOrDefault(current.PreviewIndex)?.FirstItemIndex));
+        var panel = new StackPanel { Margin = new Thickness(14), Spacing = 10 };
+        var dialog = new Window { Title = "Выбрать по позиции", Width = 480, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
+        panel.Children.Add(Note("Условия по полям этой записи будут сняты. После перестановки элементов подмена может затронуть другую запись."));
+        panel.Children.Add(options);
+        panel.Children.Add(Row(Button("Оставить условия", () => dialog.Close(false)),
+            Button("Выбрать позицию", () => dialog.Close(true), primary: true)));
+        if (!await WindowChrome.ShowDialog<bool>(dialog, owner, "Script") || disposed ||
+            current.Active != step || options.SelectedIndex < 0) return;
+        var selected = choices[options.SelectedIndex];
+        step.Name = member.PathAt(selected.Index);
+        step.Conditions.RemoveAll(c => c.Source == BuilderSource.Item);
+        if (step.Conditions.Count == 0) step.Mode = BuilderMode.Always;
+        if (selected.Id.Length > 0) pinnedRecords[step] = selected.Id;
+        selectedField = null;
+        Rebuild(true);
+    }
+
     private static ArrayField? Member(BuilderStep step) =>
         step.Target == BuilderTarget.Json ? ScriptBuilder.ArrayMember(step.Name) : null;
 
@@ -116,6 +202,7 @@ internal sealed partial class ScriptBuilderEditor
 
     private void BindRecord(BuilderStep step, ArrayField member)
     {
+        pinnedRecords.Remove(step);
         step.Name = member.PathAt(null);
         pendingScope.Remove(step);
         selectedField = null;

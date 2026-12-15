@@ -113,13 +113,18 @@ internal sealed partial class ScriptBuilderEditor
             editCommands.Children.Add(confirmStep = Button("Добавить изменение", ConfirmStep, primary: true));
         }
         else
+        {
             editCommands.Children.Add(Button("Отменить изменения", UndoStep, icon: "Restore"));
+            editCommands.Children.Add(confirmStep = Button("Применить", Overview, primary: true));
+        }
 
         bool simple = CanSimplify(step) && advanced != step;
         if (simple) BuildSimpleChange(step);
         else BuildAdvanced(step);
         var commands = new WrapPanel { ItemSpacing = 6, LineSpacing = 5 };
         if (!pendingScope.Contains(step)) commands.Children.Add(BuildConditions(step, simple));
+        if (simple && Member(step) is { Index: null } member && sample != null)
+            commands.Children.Add(Button("Выбрать по позиции…", () => PickPosition(step, member)));
         if (CanSimplify(step))
             commands.Children.Add(Button(simple ? "Другие настройки…" : "Свернуть настройки", () =>
             {
@@ -148,7 +153,8 @@ internal sealed partial class ScriptBuilderEditor
             op => step.Target == BuilderTarget.Body && op == BuilderOperation.Remove ? "Очистить тело" : OperationTitles[(int)op],
             "Как изменить", op =>
             {
-                step.Operation = op;
+            step.Operation = op;
+            if (op == BuilderOperation.Add) step.Occurrence = 0;
                 if (!Typed(step)) step.ValueType = "String";
                 Rebuild(true);
             });
@@ -183,7 +189,7 @@ internal sealed partial class ScriptBuilderEditor
             var property = Field(label, Columns("*,Auto", name, browse));
             if (Typed(step) && step.ValueType is not ("Object" or "Array") && step.Filter == null)
                 form.Children.Add(pair = Columns("1*,1.12*", property));
-            else form.Children.Add(Repeated(step.Target)
+            else form.Children.Add(Repeated(step.Target) && step.Operation != BuilderOperation.Add
                     ? Columns("*,125", property, Field("Вхождение · 0 все", Occurrence(step.Occurrence, value => step.Occurrence = value)))
                     : property);
             if (step.Target == BuilderTarget.Json) ArrayTools(step, name);

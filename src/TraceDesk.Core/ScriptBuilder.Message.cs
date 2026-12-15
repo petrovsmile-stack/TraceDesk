@@ -162,6 +162,7 @@ public static partial class ScriptBuilder
         if (step.Operation == BuilderOperation.Add || indices.Length == 0 && step.Operation == BuilderOperation.Upsert)
         {
             if (!context.Matches(indices.Length == 0 ? null : new Scalar(pairs[indices[0]].Value))) return;
+            context.RecordPosition(Matching(pairs, target, step.Name, 0).Count() + 1);
             pairs.Add(new(step.Name, step.Value));
             context.Found = context.Changed = true;
             context.After = step.Value;
@@ -169,10 +170,12 @@ public static partial class ScriptBuilder
         else
         {
             if (indices.Length == 0) context.Matches(null);
-            foreach (int i in indices.Reverse())
+            for (int position = indices.Length - 1; position >= 0; position--)
             {
+                int i = indices[position];
                 var old = pairs[i];
                 if (!context.Matches(new(old.Value))) continue;
+                context.RecordPosition(step.Occurrence == 0 ? position + 1 : step.Occurrence);
                 context.Found = true;
                 if (step.Operation == BuilderOperation.Remove)
                 {
