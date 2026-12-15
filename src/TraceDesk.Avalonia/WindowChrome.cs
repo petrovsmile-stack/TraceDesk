@@ -54,13 +54,18 @@ internal sealed class WindowChrome : Border
     {
         ClipToBounds = true;
         this.Bind(BackgroundProperty, new DynamicResourceExtension("Canvas"));
-        bool outline = !modal && window is not MainWindow;
-        if (outline) this.Bind(BorderBrushProperty, new DynamicResourceExtension("InputLine"));
+        // Clip the caption and body to the inner edge so their fills cannot cover the rounded stroke.
+        var inner = !modal && window is not MainWindow ? new Border { ClipToBounds = true } : null;
+        if (inner != null) this.Bind(BorderBrushProperty, new DynamicResourceExtension("InputLine"));
         void UpdateCorners()
         {
             bool normal = window.WindowState == WindowState.Normal;
             CornerRadius = normal ? new(WindowRadius) : default;
-            BorderThickness = normal && outline ? new Thickness(1) : default;
+            if (inner != null)
+            {
+                BorderThickness = normal ? new Thickness(1) : default;
+                inner.CornerRadius = new CornerRadius(CornerRadius.TopLeft - BorderThickness.Left);
+            }
         }
         UpdateCorners();
         window.PropertyChanged += (_, e) =>
@@ -76,7 +81,12 @@ internal sealed class WindowChrome : Border
         var layout = new Grid { RowDefinitions = new("Auto,*") };
         Add(layout, CreateCaption(window, icon, modal), 0);
         Add(layout, Body, 1);
-        Child = layout;
+        if (inner == null) Child = layout;
+        else
+        {
+            inner.Child = layout;
+            Child = inner;
+        }
     }
 
     private static Border CreateCaption(Window window, string icon, bool modal)

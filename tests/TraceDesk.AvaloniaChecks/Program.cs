@@ -4774,6 +4774,21 @@ static void CheckPauseQueueWindow(MainWindow owner)
         Check(chrome.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("captionAction"))
             .Select(AutomationProperties.GetName).SequenceEqual(["Свернуть окно", "Развернуть окно", "Закрыть окно"]),
             "the modeless window keeps all three caption actions");
+        // Headless windows do not enable the extended caption. Highlight the stroke to isolate it from the fill.
+        chrome.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "WindowCaption")
+            .SetCurrentValue(Visual.IsVisibleProperty, true);
+        chrome.BorderBrush = Brushes.Lime;
+        window.UpdateLayout();
+        using var frame = window.CaptureRenderedFrame()!;
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        using var bitmap = SkiaSharp.SKBitmap.Decode(encoded.ToArray());
+        bool HasStroke(int x)
+        {
+            var pixel = bitmap.GetPixel(x, 2);
+            return pixel.Green > Math.Max(pixel.Red, pixel.Blue) + 60;
+        }
+        Check(HasStroke(3) && HasStroke(bitmap.Width - 4), "the caption leaves both rounded upper edges visible");
     }
     window.Close();
 }
