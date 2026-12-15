@@ -215,6 +215,11 @@ try
         CheckReproductionSteps(owner);
         return;
     }
+    if (args is ["--verify-json-table"] or ["--verify-json-table", _])
+    {
+        CheckJsonTable(owner, args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-inspector"] or ["--verify-inspector", _])
     {
         CheckInspectorTabs(owner);
@@ -4824,6 +4829,7 @@ static void CheckInspectorProportions(MainWindow owner, string? screenshots = nu
 
 static void CheckTransformControls(MainWindow owner)
 {
+    CheckJsonTable(owner);
     var source = $$$"""
         {"data":[{"value":"{{{new string('x', 350)}}}","class":{"code":"CNYM","name":"Currency"}}]}
         """;
@@ -4926,6 +4932,133 @@ static void CheckTransformControls(MainWindow owner)
     Check(result.Text.Contains("\"code\"") && !result.Text.Contains("\"class.name\"") && !result.Text.Contains("\"value\""),
         "a fully selected object appears once without duplicate child paths");
     dialog.Close();
+}
+
+static void CheckJsonTable(MainWindow owner, string? screenshots = null)
+{
+    var mixed = JsonResultTable.Parse("""
+        {"a.b":1,"a":{"b":2},"list":[1,2]}
+        {"other":null}
+        true
+        """, default);
+    Check(mixed.Rows.Count == 3 && mixed.Fields.Select(f => f.Header)
+        .SequenceEqual(["a.b", "a.b (2)", "list", "other", "Значение"]) &&
+        mixed.Fields[0].Read(mixed.Rows[0].Value).GetInt32() == 1 &&
+        mixed.Fields[1].Read(mixed.Rows[0].Value).GetInt32() == 2 &&
+        mixed.Fields[4].Read(mixed.Rows[2].Value).GetBoolean(), "jq streams retain distinct projected and nested keys");
+    Check(JsonResultTable.Parse("[]", default).Rows.Count == 0 &&
+        JsonResultTable.Parse("null", default).Rows.Count == 1 &&
+        JsonResultTable.Parse("Нет совпадений", default).Rows.Count == 0, "empty and scalar JSON results are distinct");
+
+    const string source = """
+        {"items":[
+          {"Instrument":{"Name":"ОФЗ 26238","Ticker":"SU26238"},"Amount":12,"MarketValue":952.65,"TotalPL":35.6,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26253","Ticker":"SU26253"},"Amount":1,"MarketValue":831.88,"TotalPL":-9.16,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26240","Ticker":"SU26240"},"Amount":6,"MarketValue":904.2,"TotalPL":null,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26241","Ticker":"SU26241"},"Amount":14,"MarketValue":978.13,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26242","Ticker":"SU26242"},"Amount":7,"MarketValue":911.32,"TotalPL":18.02,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26243","Ticker":"SU26243"},"Amount":3,"MarketValue":975.18,"TotalPL":7.8,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26244","Ticker":"SU26244"},"Amount":20,"MarketValue":984.75,"TotalPL":0,"Currency":"RUB"},
+          {"Instrument":{"Name":"ОФЗ 26245","Ticker":"SU26245"},"Amount":5,"MarketValue":930.12,"TotalPL":-1.6,"Currency":"RUB"}
+        ]}
+        """;
+    _ = JsonToolTransform.Show(owner, source, allowApply: false, caption: "Ответ  #128  ·  GET",
+        url: "https://api.example.com/portfolio/positions?currency=RUB");
+    Window Dialog() => owner.OwnedWindows.Single(w => w.Title == "Преобразование JSON · TraceDesk");
+    var dialog = Dialog();
+    var app = (App)Application.Current!;
+    string original = app.CurrentThemeKey;
+    T Find<T>() where T : Control => dialog.GetVisualDescendants().OfType<T>().Single();
+    void Mode(string label)
+    {
+        var radio = dialog.GetVisualDescendants().OfType<RadioButton>().Single(b => Equals(b.Content, label));
+        radio.Focus();
+        dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        dialog.UpdateLayout();
+    }
+    var editor = Find<ToolTextEditor>();
+    var table = Find<JsonResultTable>();
+    Wait(() => editor.Text.Contains("SU26238"));
+    string before = editor.Text;
+    Mode("Таблица");
+    Wait(() => table.Current?.Rows.Count == 8);
+    dialog.UpdateLayout();
+    Check(!editor.IsVisible && table.IsVisible && table.IsReadOnly && table.FrozenColumnCount == 1 &&
+        table.Columns.Select(c => c.Header).SequenceEqual(["№", "Instrument.Name", "Instrument.Ticker",
+            "Amount", "MarketValue", "TotalPL", "Currency"]), "table shows one row per item and nested field headers");
+    table.SelectedIndex = 2;
+    foreach (string theme in new[] { "Paper", "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        dialog.UpdateLayout();
+        using var frame = dialog.CaptureRenderedFrame()!;
+        if (screenshots != null)
+        {
+            Directory.CreateDirectory(screenshots);
+            frame.Save(Path.Combine(screenshots, $"json-table-{theme}.png"));
+        }
+        var cells = table.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToHashSet();
+        Check(cells.Contains("ОФЗ 26238") && cells.Contains("952.65") && cells.Contains("null") && cells.Contains("—"),
+            $"rendered table distinguishes null and missing fields in {theme}");
+    }
+    app.ApplyTheme(original);
+    table.Columns[1].Width = new DataGridLength(153);
+    Mode("JSON");
+    Check(editor.IsVisible && !table.IsVisible && editor.Text == before, "switching back preserves JSON");
+    dialog.Width = dialog.MinWidth;
+    dialog.UpdateLayout();
+    Mode("Таблица");
+    Wait(() => table.ItemsSource != null);
+    Check(table.SelectedIndex == 2 && table.Columns[1].Width.Value == 153, "table preserves row and column size across view changes");
+    app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+    dialog.UpdateLayout();
+    using (var frame = dialog.CaptureRenderedFrame()!)
+    {
+        if (screenshots != null) frame.Save(Path.Combine(screenshots, "json-table-narrow.png"));
+        Check(table.GetVisualDescendants().OfType<ScrollBar>().Any(b => b.Orientation == Avalonia.Layout.Orientation.Horizontal &&
+            b.IsEffectivelyVisible && b.Maximum > 0), "wide tables scroll horizontally with enlarged text");
+    }
+    app.ApplyAppearance(new());
+    var amount = Find<TreeView>().Items.OfType<TreeViewItem>().Select(i => (CheckBox)i.Header!).Single(b => b.Tag is "Amount");
+    amount.Focus();
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => table.ItemsSource != null && table.Columns.Count == 6);
+    Check(table.Columns.All(c => !Equals(c.Header, "Amount")) && !editor.Text.Contains("Amount"),
+        "changing projection refreshes the table at minimum window width");
+    var manual = dialog.GetVisualDescendants().OfType<CheckBox>().Single(b => Equals(b.Content, "Ручной ввод"));
+    var expression = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => AutomationProperties.GetName(t) == "Выражение JMESPath");
+    manual.Focus();
+    dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    expression.Text = "items[?Amount > `100`]";
+    Wait(() => table.Current?.Rows.Count == 0);
+    Check(table.Columns.Count == 0 && dialog.GetVisualDescendants().OfType<TextBlock>()
+        .Any(t => t.Text == "Массив пуст" && t.IsEffectivelyVisible), "empty result removes old columns and explains the empty table");
+    expression.Text = "items[";
+    Wait(() => editor.Text == "");
+    Check(table.Current == null && table.ItemsSource == null, "invalid expression clears the previous table");
+    expression.Text = "items[0].Amount";
+    Wait(() => table.Current?.Rows.Count == 1);
+    Check(table.Columns.Last().Header is "Значение", "a corrected manual query renders a scalar without switching views");
+    dialog.Close();
+
+    string large = "[{\"text\":\"" + new string('x', 121000) + "\"},{\"last\":5}]";
+    var applied = JsonToolTransform.Show(owner, large);
+    dialog = Dialog();
+    table = Find<JsonResultTable>();
+    Mode("Таблица");
+    Wait(() => table.ItemsSource != null);
+    Check(table.Columns.Last().Header is "last" && Find<ToolTextEditor>().Text.Length == 120_000,
+        "table includes fields beyond the text preview limit");
+    var actions = dialog.GetVisualDescendants().OfType<Button>().ToArray();
+    actions.Single(b => AutomationProperties.GetName(b) == "Копировать результат").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var copied = dialog.Clipboard!.TryGetTextAsync();
+    Wait(() => copied.IsCompleted);
+    actions.Single(b => Equals(b.Content, "Применить к телу")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => applied.IsCompleted);
+    Check(applied.Result == copied.Result && applied.Result!.Contains("\"last\""), "copy and apply keep the complete JSON in table mode");
 }
 
 static void CheckPauseQueueWindow(MainWindow owner)

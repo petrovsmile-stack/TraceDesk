@@ -44,6 +44,10 @@ internal static class JsonToolTransform
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var result = new ToolTextEditor("Результат преобразования", editable: false, wordWrap: true);
+        var table = new JsonResultTable();
+        var empty = Note();
+        empty.HorizontalAlignment = HorizontalAlignment.Center;
+        empty.IsVisible = false;
         var languages = Choices(["JMESPath", "jq"], "JMESPath", "Язык запроса");
         var manual = new CheckBox { Content = "Ручной ввод" };
         var wrap = new ToggleButton
@@ -60,7 +64,7 @@ internal static class JsonToolTransform
             dialog.Activated += (_, _) => ToolTip.SetTip(wrap, $"{wrapLabel} ({main.WrapShortcut})");
             dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
             {
-                if (!main.WrapShortcut.Matches(e) || (e.KeyModifiers == KeyModifiers.None &&
+                if (!wrap.IsVisible || !main.WrapShortcut.Matches(e) || (e.KeyModifiers == KeyModifiers.None &&
                     e.Source is TextBox or AvaloniaEdit.Editing.TextArea)) return;
                 wrap.IsChecked = wrap.IsChecked != true;
                 e.Handled = true;
@@ -72,6 +76,7 @@ internal static class JsonToolTransform
         expression.MinHeight = 75;
         expression.VerticalContentAlignment = VerticalAlignment.Top;
         var status = Note();
+        const int previewLimit = 120_000;
         string completeResult = "";
         var apply = Button("Применить к телу", () => dialog.Close(completeResult), primary: true);
         apply.IsVisible = allowApply;
@@ -104,6 +109,7 @@ internal static class JsonToolTransform
         int fieldVersion = 0;
         int previewVersion = 0;
         CancellationTokenSource? activeQuery = null;
+        CancellationTokenSource? tableWork = null;
         var timer = new global::Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         var addFilter = Button("Условие", AddFilter, icon: "Add");
         direction.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -148,16 +154,38 @@ internal static class JsonToolTransform
         Add(top, Row(manual, wrap), 0, 1);
         Grid.SetColumnSpan(expression, 2);
         Add(top, expression, 1);
-        var resultTitle = Label("Результат");
-        resultTitle.FontWeight = FontWeight.SemiBold;
-        var resultBar = Row(resultTitle, IconButton("Search", "Поиск в результате", result.Find),
+        var jsonMode = new RadioButton { Classes = { "view" }, Content = "JSON", IsChecked = true };
+        var tableMode = new RadioButton { Classes = { "view" }, Content = "Таблица" };
+        var modes = Row(jsonMode, tableMode);
+        modes.Spacing = 0;
+        AutomationProperties.SetName(modes, "Вид результата");
+        var switcher = Panel(modes, "Canvas");
+        switcher.Padding = new Thickness(2);
+        switcher.CornerRadius = new CornerRadius(6);
+        switcher.HorizontalAlignment = HorizontalAlignment.Left;
+        var textActions = Row(IconButton("Search", "Поиск в результате", result.Find),
             IconButton("FoldAll", "Свернуть всё", () => result.FoldAll(true), iconSize: 20),
-            IconButton("UnfoldAll", "Развернуть всё", () => result.FoldAll(false), iconSize: 20), copyResult);
+            IconButton("UnfoldAll", "Развернуть всё", () => result.FoldAll(false), iconSize: 20));
+        var resultBar = Row(textActions, copyResult);
         resultBar.Classes.Add("transformResultActions");
+        var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Add(toolbar, switcher, 0);
+        Add(toolbar, resultBar, 0, 1);
+        tableMode.IsCheckedChanged += async (_, _) =>
+        {
+            bool asTable = tableMode.IsChecked == true;
+            if (asTable) result.CloseFind();
+            result.IsVisible = textActions.IsVisible = wrap.IsVisible = !asTable;
+            table.IsVisible = asTable;
+            ToolTip.SetTip(copyResult, asTable ? "Копировать результат в JSON" : "Копировать результат");
+            await RefreshView();
+        };
         var right = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), RowSpacing = 8 };
         Add(right, Panel(top), 0);
-        Add(right, resultBar, 1);
+        Add(right, toolbar, 1);
         Add(right, result, 2);
+        Add(right, table, 2);
+        Add(right, empty, 2);
         Add(right, Footer(status, Button(allowApply ? "Отмена" : "Закрыть", () => dialog.Close(null)), apply), 3);
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("264,*"), ColumnSpacing = 12, Margin = new Thickness(12) };
         Add(root, new ScrollViewer
@@ -178,13 +206,58 @@ internal static class JsonToolTransform
         }
 
         timer.Tick += async (_, _) => { timer.Stop(); await Evaluate(); };
-        dialog.Closed += (_, _) => { closed = true; timer.Stop(); activeQuery?.Cancel(); };
+        dialog.Closed += (_, _) => { closed = true; timer.Stop(); activeQuery?.Cancel(); tableWork?.Cancel(); };
+        void InvalidateResult()
+        {
+            previewVersion++;
+            activeQuery?.Cancel();
+            tableWork?.Cancel();
+            apply.IsEnabled = copyResult.IsEnabled = false;
+            table.Reset();
+            empty.IsVisible = false;
+        }
+
+        async Task RefreshView()
+        {
+            tableWork?.Cancel();
+            empty.IsVisible = false;
+            if (!copyResult.IsEnabled) return;
+            if (!table.IsVisible)
+            {
+                Message(status, completeResult.Length > previewLimit
+                    ? $"Предпросмотр: {previewLimit:N0} из {completeResult.Length:N0} символов" : "");
+                return;
+            }
+            // Preserve column widths, selection and scroll position across view changes.
+            if (table.Current is not { } preview)
+            {
+                string output = completeResult;
+                using var work = new CancellationTokenSource();
+                tableWork = work;
+                Message(status, "Подготовка таблицы…");
+                try
+                {
+                    preview = await Task.Run(() => JsonResultTable.Parse(output, work.Token), work.Token);
+                    if (work.IsCancellationRequested) return;
+                    table.Show(preview);
+                }
+                catch (OperationCanceledException) when (work.IsCancellationRequested) { return; }
+                catch (System.Text.Json.JsonException)
+                {
+                    if (!work.IsCancellationRequested) Message(status, "Не удалось показать таблицу. Откройте JSON.", "Error");
+                    return;
+                }
+                finally { if (ReferenceEquals(tableWork, work)) tableWork = null; }
+            }
+            empty.Text = completeResult == "Нет совпадений" ? completeResult : "Массив пуст";
+            empty.IsVisible = preview.Rows.Count == 0;
+            Message(status, preview.Summary);
+        }
+
         void QueuePreview()
         {
             if (rebuilding) return;
-            previewVersion++;
-            activeQuery?.Cancel();
-            apply.IsEnabled = copyResult.IsEnabled = false;
+            InvalidateResult();
             timer.Stop();
             timer.Start();
         }
@@ -214,14 +287,11 @@ internal static class JsonToolTransform
                 string language = (string)languages.SelectedItem!;
                 string output = await JsonQueries.RunAsync(source, language, query, work.Token);
                 if (closed || current != previewVersion) return;
-                const int previewLimit = 120_000;
                 completeResult = output;
                 result.Text = output.Length > previewLimit ? output[..previewLimit] : output;
                 copyResult.IsEnabled = true;
                 apply.IsEnabled = output != "Нет совпадений";
-                Message(status, output.Length > previewLimit
-                    ? $"Предпросмотр: {previewLimit:N0} из {output.Length:N0} символов"
-                    : "");
+                await RefreshView();
             }
             catch (OperationCanceledException) when (work.IsCancellationRequested) { }
             catch (Exception ex) when (IsEditableError(ex) || ex is TimeoutException)
@@ -267,10 +337,8 @@ internal static class JsonToolTransform
         async Task LoadFields()
         {
             int current = ++fieldVersion;
-            previewVersion++;
-            activeQuery?.Cancel();
+            InvalidateResult();
             timer.Stop();
-            apply.IsEnabled = copyResult.IsEnabled = false;
             rebuilding = true;
             fields.Clear();
             fieldsPanel.Items.Clear();
