@@ -4824,7 +4824,10 @@ static void CheckInspectorProportions(MainWindow owner, string? screenshots = nu
 
 static void CheckTransformControls(MainWindow owner)
 {
-    _ = JsonToolTransform.Show(owner, "{\"data\":[{\"value\":\"" + new string('x', 350) + "\"}]}", allowApply: false);
+    var source = $$$"""
+        {"data":[{"value":"{{{new string('x', 350)}}}","class":{"code":"CNYM","name":"Currency"}}]}
+        """;
+    _ = JsonToolTransform.Show(owner, source, allowApply: false);
     var dialog = owner.OwnedWindows.Single(w => w.Title == "Преобразование JSON · TraceDesk");
     Check(!dialog.IsDialog && (dialog.Content is WindowChrome) == OperatingSystem.IsWindows(),
         "read-only JSON transformation uses the shared Windows caption and remains modeless");
@@ -4857,6 +4860,27 @@ static void CheckTransformControls(MainWindow owner)
     Check(folding.AllFoldings.All(section => section.IsFolded), "the collapse button folds the result");
     unfold.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Check(folding.AllFoldings.All(section => !section.IsFolded), "the expand button unfolds the result");
+    var tree = dialog.GetVisualDescendants().OfType<TreeView>().Single();
+    var all = dialog.GetVisualDescendants().OfType<CheckBox>().Single(box => Equals(box.Content, "Все поля"));
+    var branch = tree.Items.OfType<TreeViewItem>().Single(node => ((CheckBox)node.Header!).Tag is "class");
+    var parent = (CheckBox)branch.Header!;
+    var children = branch.Items.OfType<TreeViewItem>().Select(node => (CheckBox)node.Header!).ToArray();
+    var code = children.Single(box => box.Tag is "class.code");
+    void ToggleField(CheckBox box)
+    {
+        dialog.UpdateLayout();
+        box.Focus();
+        dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    }
+    branch.IsExpanded = true;
+    ToggleField(code);
+    Check(code.IsChecked == false && parent.IsChecked == null && all.IsChecked == null,
+        "clearing class.code marks class and all fields as partially selected");
+    Wait(() => result.Text.Contains("\"class.name\""));
+    Check(!result.Text.Contains("\"code\"") && !result.Text.Contains("\"class\""),
+        "a partial object projects only selected paths without the whole object");
+    branch.IsExpanded = false;
     var app = (App)Application.Current!;
     string themeBefore = app.CurrentThemeKey;
     SkiaSharp.SKColor WrapFill()
@@ -4878,8 +4902,29 @@ static void CheckTransformControls(MainWindow owner)
         var selectedFill = WrapFill();
         wrap.IsChecked = false;
         Check(WrapFill() != selectedFill, $"the rendered wrap button indicates its checked state in {theme}");
+        Check(parent.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "Mixed").IsEffectivelyVisible &&
+            !parent.GetVisualDescendants().OfType<IconGlyph>().Single(g => g.Name == "Tick").IsEffectivelyVisible,
+            $"collapsed class shows a dash without a checkmark in {theme}");
     }
     app.ApplyTheme(themeBefore);
+    ToggleField(parent);
+    Check(code.IsChecked == true && parent.IsChecked == true && all.IsChecked == true,
+        "activating a partial branch selects every child");
+    ToggleField(parent);
+    Check(children.All(box => box.IsChecked == false) &&
+        parent.IsChecked == false && all.IsChecked == null, "clearing a collapsed branch clears its children");
+    ToggleField(all);
+    Check(all.IsChecked == true && parent.IsChecked == true && code.IsChecked == true,
+        "activating partial all fields restores the entire tree");
+    ToggleField(all);
+    branch.IsExpanded = true;
+    ToggleField(children.Single(box => box.Tag is "class.name"));
+    Check(parent.IsChecked == null && all.IsChecked == null && code.IsChecked == false,
+        "selecting only class.name after clearing all fields marks its ancestors as partial");
+    ToggleField(parent);
+    Wait(() => result.Text.Contains("\"class\""));
+    Check(result.Text.Contains("\"code\"") && !result.Text.Contains("\"class.name\"") && !result.Text.Contains("\"value\""),
+        "a fully selected object appears once without duplicate child paths");
     dialog.Close();
 }
 

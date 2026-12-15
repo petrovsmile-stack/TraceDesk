@@ -15,6 +15,27 @@ internal static class JsonToolTransform
 {
     private static readonly string[] Operators = ["==", "!=", "<", "<=", ">", ">=", "contains", "starts_with", "ends_with"];
 
+    private sealed class FieldCheckBox : CheckBox
+    {
+        protected override Type StyleKeyOverride => typeof(CheckBox);
+        protected override void Toggle() => SetCurrentValue(IsCheckedProperty, IsChecked != true);
+    }
+
+    private static bool? UpdateSelection(ItemCollection nodes, CheckBox clicked, bool? select = null)
+    {
+        bool any = false, all = true;
+        foreach (var node in nodes.OfType<TreeViewItem>())
+        {
+            var box = (CheckBox)node.Header!;
+            if (select.HasValue) box.IsChecked = select;
+            if (node.Items.Count > 0)
+                box.IsChecked = UpdateSelection(node.Items, clicked, box == clicked ? box.IsChecked : select);
+            any |= box.IsChecked != false;
+            all &= box.IsChecked == true;
+        }
+        return all ? true : any ? null : false;
+    }
+
     internal static Task<string?> Show(Window owner, string source, bool allowApply = true, string? caption = null, string? url = null)
     {
         var dialog = new Window
@@ -71,10 +92,10 @@ internal static class JsonToolTransform
         var fieldsPanel = new TreeView { Classes = { "denseTree" } };
         ScrollViewer.SetVerticalScrollBarVisibility(fieldsPanel, ScrollBarVisibility.Disabled);
         ScrollViewer.SetHorizontalScrollBarVisibility(fieldsPanel, ScrollBarVisibility.Disabled);
-        var fields = new Dictionary<string, (CheckBox Box, TreeViewItem Node)>(StringComparer.Ordinal);
+        var fields = new Dictionary<string, (CheckBox Box, TreeViewItem Node, CheckBox? Parent)>(StringComparer.Ordinal);
         var fieldSearch = Input("", "Поиск по полям");
         fieldSearch.Watermark = "Найти поле";
-        var all = new CheckBox { Content = "Все поля", IsChecked = true };
+        var all = new FieldCheckBox { Content = "Все поля", IsChecked = true };
         var nothingFound = Note("Поля не найдены.");
         var builderLimit = Note("В списках показано до 256 элементов. В ручном выражении доступны все пути и поля.");
         var expansions = new Dictionary<TreeViewItem, bool>();
@@ -180,11 +201,14 @@ internal static class JsonToolTransform
                 {
                     var selected = filters.Where(row => row.Field.SelectedIndex > 0).Select(row =>
                         new TransformFilter((string)row.Field.SelectedItem!, (string)row.Comparison.SelectedItem!, row.Value.Text ?? "")).ToArray();
-                    var projection = fields.Where(field => field.Value.Box.IsChecked == true).Select(field => field.Key).ToArray();
-                    if (projection.Length == 0 && fields.Count > 0) throw new FormatException("Выберите поля результата.");
+                    if (all.IsChecked == false && fields.Count > 0) throw new FormatException("Выберите поля результата.");
+                    // A fully selected object already includes its descendants.
+                    var projection = all.IsChecked == true ? null : fields
+                        .Where(field => field.Value.Box.IsChecked == true && field.Value.Parent?.IsChecked != true)
+                        .Select(field => field.Key).ToArray();
                     expression.Text = JsonTransform.Build(choice.SelectedIndex < 0 ? "@" : paths[choice.SelectedIndex],
                         selected, sort.SelectedIndex > 0 ? sort.SelectedItem as string : null,
-                        direction.SelectedIndex == 1, projection.Length < fields.Count ? projection : null);
+                        direction.SelectedIndex == 1, projection);
                 }
                 string query = expression.Text ?? "";
                 string language = (string)languages.SelectedItem!;
@@ -271,16 +295,16 @@ internal static class JsonToolTransform
             {
                 string? parent = fields.Keys.Where(path => key.StartsWith(path + ".", StringComparison.Ordinal))
                     .MaxBy(path => path.Length);
-                var box = new CheckBox { Content = parent == null ? key : key[(parent.Length + 1)..], IsChecked = true };
+                var box = new FieldCheckBox { Content = parent == null ? key : key[(parent.Length + 1)..], IsChecked = true };
                 box.Tag = key;
                 ToolTip.SetTip(box, key);
                 box.Click += (_, _) =>
                 {
-                    all.IsChecked = fields.Values.All(field => field.Box.IsChecked == true);
+                    all.IsChecked = UpdateSelection(fieldsPanel.Items, box);
                     QueuePreview();
                 };
                 var node = new TreeViewItem { Header = box };
-                fields.Add(key, (box, node));
+                fields.Add(key, (box, node, parent == null ? null : fields[parent].Box));
                 if (parent == null) fieldsPanel.Items.Add(node);
                 else fields[parent].Node.Items.Add(node);
             }
@@ -299,7 +323,7 @@ internal static class JsonToolTransform
             string query = fieldSearch.Text?.Trim() ?? "";
             if (query.Length == 0)
             {
-                foreach (var (_, node) in fields.Values) node.IsVisible = true;
+                foreach (var field in fields.Values) field.Node.IsVisible = true;
                 foreach (var (node, expanded) in expansions) node.IsExpanded = expanded;
                 expansions.Clear();
                 nothingFound.IsVisible = false;
@@ -322,7 +346,7 @@ internal static class JsonToolTransform
 
         all.Click += (_, _) =>
         {
-            foreach (var (box, _) in fields.Values) box.IsChecked = all.IsChecked == true;
+            foreach (var field in fields.Values) field.Box.IsChecked = all.IsChecked == true;
             QueuePreview();
         };
         fieldSearch.TextChanged += (_, _) => FilterFields();
