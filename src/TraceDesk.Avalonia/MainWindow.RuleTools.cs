@@ -220,7 +220,8 @@ public sealed partial class MainWindow
         bool editing = current != null;
         var rule = editing
             ? engine.Read().Scripts.Find(rule => rule.Id == current!.Id) ?? throw new InvalidOperationException("Правило удалено из списка скриптов.")
-            : new ScriptRule { Name = "Новый скрипт", Pattern = entry?.Request.Url ?? TraceSession.SampleUrl };
+            : new ScriptRule { Name = "Новый скрипт", Pattern = entry?.Request.Url ?? TraceSession.SampleUrl,
+                Format = ScriptRule.BuilderFormat };
         if (!editing && entry != null)
         {
             rule.Name = entry.Request.Method + " " + entry.Path;
@@ -239,8 +240,9 @@ public sealed partial class MainWindow
             ChangeWorkspaceKey(editor, "script:" + saved.Id);
             RenameWorkspace(editor, "Скрипт · " + saved.Name);
             RefreshRuleLists(RuleTool.Scripts, saved.Id);
-        }, () => CloseWorkspace(editor), entry, example =>
-            AddScriptEditor(example, entry, false, true, "script:" + example.Id, "Черновик · " + example.Name));
+        }, () => CloseWorkspace(editor), entry, (example, sample) =>
+            AddScriptEditor(example, sample, false, true, "script:" + example.Id, "Черновик · " + example.Name),
+            session.Snapshot, ShowSentExchange);
         AddWorkspace(editor, title, key, editor.Dispose);
     }
 

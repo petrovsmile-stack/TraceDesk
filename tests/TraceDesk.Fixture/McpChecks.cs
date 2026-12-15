@@ -70,6 +70,30 @@ internal static class McpChecks
                 var map = await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", status = 200, body = "{}" });
                 Require(!map.GetProperty("rule").TryGetProperty("delayMs", out _) && session.Rules.Read().Delays.Count == 0,
                     "Map Local contains no delay and deleting a delay persists.");
+                var config = session.Rules.Read();
+                var script = new ScriptRule { Format = ScriptRule.BuilderFormat, Enabled = false,
+                    Pattern = "http://127.0.0.1/items", RequestSteps = [new() { Target = BuilderTarget.Host, Value = "example.test" }] };
+                config.Scripts.Add(script);
+                session.Rules.Save(config);
+                var scripts = await Call("rules_list", new { kind = "script" });
+                await Call("rule_enable", new { kind = "script", id = script.Id,
+                    revision = scripts.GetProperty("revision").GetString(), enabled = true }, error: true);
+                Require(!session.Rules.Read().Scripts.Single().Enabled, "MCP must check the builder destination as well as the match.");
+                var exported = ScriptBuilder.Export(script);
+                config.Scripts.Add(exported);
+                session.Rules.Save(config);
+                scripts = await Call("rules_list", new { kind = "script" });
+                await Call("rule_enable", new { kind = "script", id = exported.Id,
+                    revision = scripts.GetProperty("revision").GetString(), enabled = true });
+                var restricted = session.Rules.Read().Scripts.Single(s => s.Id == exported.Id);
+                var result = await RuleEngine.PreviewScriptAsync(restricted,
+                    new Packet { Url = exported.Pattern }, new Packet { Status = 200 });
+                Require(result.Request.Url == exported.Pattern && result.Log.Any(line => line.Contains("loopback")),
+                    "An MCP-activated script cannot redirect outside loopback at runtime.");
+                restricted.RequestCode = "message.host = 'local' + 'host';";
+                result = await RuleEngine.PreviewScriptAsync(restricted,
+                    new Packet { Url = exported.Pattern }, new Packet { Status = 200 });
+                Require(result.Request.Url == "http://localhost/items", "MCP permits a computed loopback host.");
             }
             finally
             {

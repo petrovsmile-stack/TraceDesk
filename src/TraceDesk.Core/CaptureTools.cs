@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -9,6 +10,9 @@ public static class CaptureTools
     private const string Mask = "[REDACTED]";
     private static bool Eq(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
     public static bool IsCredential(string name) => Eq(name, "Authorization") || Eq(name, "Cookie");
+
+    internal static bool IsLoopbackHost(string host) =>
+        Eq(host, "localhost") || IPAddress.TryParse(host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip);
 
     public static bool SameOrigin(string left, string right) =>
         Uri.TryCreate(left, UriKind.Absolute, out var a) && Uri.TryCreate(right, UriKind.Absolute, out var b)

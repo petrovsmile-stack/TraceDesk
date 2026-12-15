@@ -64,15 +64,23 @@ public sealed class ScriptRule : Rule
 {
     public const string NativeFormat = "TraceDesk";
     public const string ProxymanFormat = "Proxyman";
+    public const string BuilderFormat = "Builder";
 
     public string Pattern { get; set; } = "";
     public string MatchKind { get; set; } = "Exact";
     public string Format { get; set; } = NativeFormat;
     public string RequestCode { get; set; } = "";
     public string ResponseCode { get; set; } = "";
+    // The local-only MCP permission also applies to destinations computed at runtime.
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool McpLoopbackOnly { get; set; }
     public string ProxymanCode { get; set; } = "";
     public bool ProxymanRequest { get; set; } = true;
     public bool ProxymanResponse { get; set; } = true;
+    public int BuilderVersion { get; set; } = 1;
+    public List<BuilderStep> RequestSteps { get; set; } = [];
+    public List<BuilderStep> ResponseSteps { get; set; } = [];
 
     internal bool Matches(string url) => UrlMatcher.Matches(url, Pattern, MatchKind);
 }
@@ -205,6 +213,7 @@ public sealed class RuleEngine
     public static void CheckScript(ScriptRule rule)
     {
         ValidateScriptFormat(rule);
+        if (rule.Format == ScriptRule.BuilderFormat) return;
         if (rule.Format == ScriptRule.ProxymanFormat)
         {
             if (!string.IsNullOrWhiteSpace(rule.ProxymanCode))
@@ -248,7 +257,8 @@ public sealed class RuleEngine
 
     private static void ValidateScriptFormat(ScriptRule rule)
     {
-        if (rule.Format is not (ScriptRule.NativeFormat or ScriptRule.ProxymanFormat))
+        if (rule.Format == ScriptRule.BuilderFormat) ScriptBuilder.ValidateRule(rule);
+        else if (rule.Format is not (ScriptRule.NativeFormat or ScriptRule.ProxymanFormat))
             throw new ArgumentException("Неизвестный формат скрипта.");
     }
 

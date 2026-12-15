@@ -14,6 +14,10 @@ internal sealed class ToolRuleFields
     private readonly TextBox url;
     private readonly ComboBox method;
     private readonly ComboBox mode;
+    private readonly StackPanel options = new() { Spacing = 7 };
+    private readonly TextBlock summary = Label("");
+    private readonly TextBlock title = Label("Правило сопоставления");
+    private readonly Button toggle;
     internal CheckBox Enabled { get; }
     internal Control View { get; }
     internal string Name => name.Text?.Trim() ?? "";
@@ -26,6 +30,10 @@ internal sealed class ToolRuleFields
 
     internal ToolRuleFields(Rule rule, string expression, string matchKind, bool script)
     {
+        toggle = Button("Настроить правило", () => ShowOptions(!options.IsVisible));
+        toggle.Margin = new Thickness(0, 0, 8, 0);
+        toggle.IsVisible = summary.IsVisible = false;
+        summary.TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis;
         name = Input(rule.Name);
         url = Input(expression);
         method = Method(rule.Method);
@@ -58,20 +66,49 @@ internal sealed class ToolRuleFields
         var form = new StackPanel { Spacing = 7 };
         if (script)
         {
-            var title = Label("Правило сопоставления");
             title.FontWeight = global::Avalonia.Media.FontWeight.SemiBold;
             DockPanel.SetDock(Enabled, Dock.Right);
-            form.Children.Add(new DockPanel { Children = { Enabled, title } });
+            DockPanel.SetDock(toggle, Dock.Right);
+            DockPanel.SetDock(title, Dock.Left);
+            form.Children.Add(new DockPanel { Children = { Enabled, toggle, title, summary } });
+            Changed += UpdateSummary;
         }
-        form.Children.Add(fields);
-        if (!script) form.Children.Add(Field("URL", url));
-        form.Children.Add(matching);
+        options.Children.Add(fields);
+        if (!script) options.Children.Add(Field("URL", url));
+        options.Children.Add(matching);
+        form.Children.Add(options);
         View = script ? Panel(form) : form;
         mode.SelectionChanged += (_, _) => { SetHint(); Changed?.Invoke(); };
         method.SelectionChanged += (_, _) => Changed?.Invoke();
         name.TextChanging += (_, _) => Changed?.Invoke();
         url.TextChanging += (_, _) => Changed?.Invoke();
         Enabled.IsCheckedChanged += (_, _) => Changed?.Invoke();
+    }
+
+    internal void UseCompactHeader(bool builder)
+    {
+        toggle.IsVisible = builder;
+        if (View is Border panel) panel.Padding = builder ? new Thickness(8, 3) : new Thickness(12, 9);
+        title.Text = builder ? "Условия срабатывания правила" : "Правило сопоставления";
+        ShowOptions(!builder);
+    }
+
+    private void ShowOptions(bool expanded)
+    {
+        options.IsVisible = expanded;
+        summary.IsVisible = !expanded;
+        title.IsVisible = expanded;
+        toggle.Content = expanded ? "Свернуть" : "Настроить правило";
+        UpdateSummary();
+    }
+
+    private void UpdateSummary()
+    {
+        if (!summary.IsVisible) return;
+        bool defaultName = Uri.TryCreate(Url, UriKind.Absolute, out var address) && Name == $"{MethodValue} {address.AbsolutePath}";
+        string prefix = defaultName || Name.Length == 0 ? "" : $"{Name}  ·  ";
+        summary.Text = $"{prefix}{MatchLabels[mode.SelectedIndex]}  ·  {MethodValue}  {Url}";
+        ToolTip.SetTip(summary, summary.Text);
     }
 
     internal void Apply(Rule rule)

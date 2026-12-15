@@ -13,12 +13,14 @@ if (args.Contains("--verify-https")) { await TransportChecks.RunAsync(); return;
 if (args.Contains("--verify-phone-certificate")) { await SessionChecks.CheckPhoneCertificate(); return; }
 if (args.Contains("--verify-system-proxy")) { SystemProxyChecks.Run(); return; }
 if (args.Contains("--verify-mcp")) { await McpChecks.RunAsync(); return; }
+if (args.Contains("--verify-builder")) { await ScriptBuilderChecks.RunAsync(); return; }
 bool verify = args.Contains("--verify");
 if (verify)
 {
     await HarCurlChecks.Run();
     await RequestRepeatChecks.Run();
     await RulesChecks.RunAsync();
+    await ScriptBuilderChecks.RunAsync();
     await McpChecks.RunAsync();
     await TransportChecks.RunAsync();
     await SessionChecks.CheckPhoneCertificate();

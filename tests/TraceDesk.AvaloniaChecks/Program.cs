@@ -120,6 +120,11 @@ var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (args is ["--verify-builder"] or ["--verify-builder", _])
+    {
+        CheckBuilderEditor(owner, args.Length > 1 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-footer"] or ["--verify-footer", _])
     {
         CheckJournalFooter(owner, args.Length == 2 ? args[1] : null);
@@ -2802,10 +2807,370 @@ static void CheckCompactMap(MainWindow owner, Exchange entry)
     Console.WriteLine("Map body visible at 830×480 and expands at 1150×760.");
 }
 
+static void CheckBuilderEditor(MainWindow owner, string? screenshots)
+{
+    owner.Width = 1360;
+    owner.Height = 820;
+    ((App)Application.Current!).ApplyTheme("Signal");
+    var engine = Field<TraceSession>(owner, "session").Rules;
+    const string url = "https://api.example.com/v1/orders?test=true";
+    const string balance = "data.account.balance";
+    var source = new Exchange
+    {
+        Id = 1248,
+        Request = new() { Method = "POST", Url = url, Text = """{"orderId":12345}""",
+            Headers = [new("Content-Type","application/json"),new("X-Environment","demo")] },
+        Response = new() { Status = 200, Text = """{"data":{"account":{"id":12345,"balance":1500,"currency":"RUB","active":true}}}""",
+            Headers = [new("Content-Type","application/json"),new("X-Trace-Id","fixture")] }
+    };
+    var rule = new ScriptRule
+    {
+        Format = ScriptRule.BuilderFormat, Name = "Тестовый баланс", Method = "POST", Pattern = url,
+        RequestSteps = [new() { Target = BuilderTarget.Host, Value = "test.example.com" },
+            new() { Target = BuilderTarget.Path, Value = "/v2/orders" }],
+        ResponseSteps =
+        [
+            new() { Target = BuilderTarget.Header, Name = "X-Trace-Id", Value = "test-01" },
+            new() { Target = BuilderTarget.Json, Name = balance, Value = "100000", ValueType = "Number",
+                Mode = BuilderMode.All, Conditions =
+                [
+                    new() { Operator = BuilderOperator.Greater, Value = "1000", ValueType = "Number" },
+                    new() { Source = BuilderSource.Message, Target = BuilderTarget.Json, Name = "data.account.currency", Value = "RUB" }
+                ] },
+            new() { Target = BuilderTarget.Json, Name = "data.debug", Operation = BuilderOperation.Remove }
+        ]
+    };
+    engine.Save(new() { Scripts = [rule] });
+    Call(owner, "OpenScriptEditor", rule, source);
+    var editor = Field<Control>(owner, "activeWorkspace");
+    var builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    T Find<T>(string name) where T : Control => editor.GetVisualDescendants().OfType<T>()
+        .First(c => c.IsEffectivelyVisible && (AutomationProperties.GetName(c) == name || c is Button b && Equals(b.Content, name)));
+    void Click(string text) => Find<Button>(text).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    BuilderPreview? Preview() => Field<BuilderPreview?>(builder, "preview");
+    void Capture(string name)
+    {
+        owner.UpdateLayout();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+        if (screenshots == null) return;
+        Directory.CreateDirectory(screenshots);
+        using var bitmap = owner.CaptureRenderedFrame()!;
+        bitmap.Save(Path.Combine(screenshots, "builder-" + name + ".png"));
+    }
+    Wait(() => Preview()?.BeforeRequest?.Url == url);
+    Capture("request");
+    var tree = Find<ListBox>("Поля образца");
+    Check(tree.Items.Cast<object>().Any(x => x.ToString()!.Contains("Host")) &&
+        tree.Items.Cast<object>().Any(x => x.ToString()!.Contains("Path")), "host and path available in request tree");
+    Click("Ответ (3)");
+    Wait(() => Preview()?.BeforeResponse != null);
+    Click("2. Изменить data.account.balance");
+    Wait(() => Preview()?.ResponseSteps[1].Status == "Выполнено");
+    Capture("response");
+    var edit = Find<TextBox>("На какое значение");
+    Check(edit.Text == "100000", "second step retains its own target");
+    var low = source.Response.Clone();
+    low.Text = low.Text.Replace("1500", "960");
+    Field<TraceSession>(owner, "session").Import([new(source.Request.Clone(), low, DateTimeOffset.Now, 10)]);
+    Click("Выбрать другой…");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать образец из журнала"));
+    var dialog = owner.OwnedWindows.Single(w => w.Title == "Выбрать образец из журнала");
+    var list = dialog.GetVisualDescendants().OfType<ListBox>().Single();
+    Wait(() => list.SelectedItem is Exchange);
+    dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Выбрать"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => Preview()?.ResponseSteps[1] is { Status: "Пропущено", Before: "960" });
+    Check(Find<TextBox>("Значение условия").Text == "1000" && edit.Text == "100000",
+        "picking a different journal sample preserves conditions and values");
+    Capture("skip");
+    Find<TextBox>("Значение условия").Text = "1600";
+    Find<ComboBox>("При каких условиях").SelectedIndex = 2;
+    Wait(() => Preview()?.ResponseSteps[1].Status == "Выполнено");
+    Check(Preview()!.ResponseSteps[2].Status == "Пропущено", "changing one condition does not affect a different step");
+    Click("Добавить изменение");
+    Wait(() => Preview()?.BeforeResponse?.Text.Contains("100000") == true);
+    Check(Find<TextBox>("На какое значение").Text == "", "new step cannot restore the original value by default");
+    Find<TextBox>("На какое значение").Text = "200000";
+    Click("Добавить изменение");
+    Wait(() => Preview()?.ResponseSteps.Count == 4 && Preview()!.ResponseSteps[3].Before == "100000");
+    Click("Сохранить");
+    Check(engine.Read().Scripts.Single().ResponseSteps[3].Value == "200000", "save repeated change with independent conditions");
+    owner.Width = 830;
+    owner.Height = 480;
+    ((App)Application.Current!).ApplyTheme("Paper");
+    Wait(() => builder.Bounds.Width < 830 && Field<Button>(builder,"quickAdd").IsEffectivelyVisible);
+    Capture("narrow");
+    Click("Изменения (4)");
+    Click("2. Изменить data.account.balance");
+    Wait(() => Preview()?.BeforeResponse?.Text.Contains("960") == true);
+    Capture("narrow-conditions");
+    Check(tree.Bounds.Height > 65 && Preview()!.ResponseSteps[1].Checks.Count == 2,
+        "compact editor keeps the sample and both conditions");
+    Click("Убрать образец");
+    Wait(() => Preview()?.ResponseSteps[3].Status == "Без проверки");
+    Check(!tree.Items.Cast<object>().Any(x => x.ToString()!.Contains(balance)), "no stale JSON fields without sample");
+    Call(owner, "CloseWorkspace", editor);
+    Call(owner, "OpenScriptEditor", rule, null);
+    var reopened = Field<Control>(owner,"activeWorkspace").GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    var saved = new ScriptRule { Format = ScriptRule.BuilderFormat };
+    reopened.Apply(saved);
+    Check(!reopened.HasSample && saved.ResponseSteps.Count == 4 && saved.ResponseSteps[1].Mode == BuilderMode.Any,
+        "reopening the rule restores steps but not the sample");
+    Call(owner, "CloseWorkspace", Field<Control>(owner, "activeWorkspace"));
+    owner.Width = 1360;
+    owner.Height = 820;
+    Call(owner, "OpenScriptEditor", null, source);
+    editor = Field<Control>(owner, "activeWorkspace");
+    builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    Wait(() => Preview()?.BeforeRequest?.Url == url);
+    tree = Find<ListBox>("Поля образца");
+    tree.SelectedItem = tree.Items.Cast<object>().Single(x => x.ToString()!.Contains("orderId") &&
+        x.ToString()!.Contains("Number"));
+    Click("Изменить");
+    Check(Find<TextBox>("Что изменить").Text == "orderId" && Find<TextBox>("На какое значение").Text == "",
+        "new script takes a JSON path from the journal, leaving the replacement blank");
+    Find<TextBox>("На какое значение").Text = "42";
+    Click("Добавить изменение");
+    Wait(() => Preview()?.RequestSteps.SingleOrDefault()?.After == "42");
+    Click("Сравнить до и после");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title?.StartsWith("Сравнить до и после") == true));
+    var comparison = owner.OwnedWindows.Single(w => w.Title?.StartsWith("Сравнить до и после") == true);
+    Wait(() => comparison.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("Изменено строк") == true));
+    comparison.Close();
+    Click("Сохранить");
+    var created = engine.Read().Scripts.Single(r => r.Id != rule.Id);
+    Check(created.Format == ScriptRule.BuilderFormat && created.Pattern == url && created.Method == "POST" &&
+        created.RequestSteps.Single() is { Name: "orderId", Value: "42", ValueType: "Number" } &&
+        source.Request.Text.Contains("12345"), "save a new typed change without changing the journal sample");
+    Call(owner, "CloseWorkspace", editor);
+    var accounts = new Exchange
+    {
+        Id = 1260, Request = new() { Method = "POST", Url = "https://api.example.com/accounts" },
+        Response = new() { Status = 200, Headers = [new("Content-Type","application/json")], Text = """
+            [{"AccountId":101,"FreeInstrumentAmount":25},
+             {"AccountId":102,"FreeInstrumentAmount":50},
+             {"AccountId":9330553,"Name":"Тестовый счёт","FreeInstrumentAmount":0,"Currency":"RUB"}]
+            """ }
+    };
+    void OpenAccounts(ScriptRule? existing)
+    {
+        Call(owner, "OpenScriptEditor", existing, accounts);
+        editor = Field<Control>(owner, "activeWorkspace");
+        builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+        Wait(() => Preview()?.BeforeRequest != null);
+        if (existing == null) Click("Ответ (0)");
+        Wait(() => Preview()?.BeforeResponse != null);
+        tree = Find<ListBox>("Поля образца");
+    }
+    void SelectAccountField(string key)
+    {
+        tree.SelectedItem = tree.Items.Cast<object>().Single(x => x.ToString()!.Contains("[2]." + key) &&
+            x.ToString()!.Contains("Number"));
+    }
+    OpenAccounts(null);
+    Check(Preview()?.BeforeResponse?.Text.Contains("9330553") == true, "account example loaded");
+    Capture("empty");
+    SelectAccountField("FreeInstrumentAmount");
+    Click("Изменить");
+    Find<TextBox>("На какое значение").Text = "100000";
+    Wait(() => Preview() != null);
+    Capture("accounts-choose");
+    Check(!Find<Button>("Добавить изменение").IsEnabled && !Find<Button>("Сохранить").IsEnabled &&
+        Preview()!.ResponseSteps.Count == 0, "cannot silently save a positional edit");
+    Click("Где AccountId = 9330553");
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.ChangedCount == 1);
+    Click("Добавить изменение");
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.FirstItemIndex == 2);
+    Capture("accounts");
+    var labels = editor.GetVisualDescendants().OfType<TextBlock>().Where(c => c.IsEffectivelyVisible)
+        .Select(c => c.Text ?? "").ToArray();
+    Check(new[] { "Что изменить", "На какое значение", "При каких условиях", "Список изменений" }.All(labels.Contains) &&
+        labels.All(s => !s.Contains("шаг", StringComparison.OrdinalIgnoreCase)), "builder describes changes in plain language");
+    Click("Сохранить");
+    var byId = engine.Read().Scripts.Single(x => x.Pattern == accounts.Request.Url);
+    Check(byId.ResponseSteps.Single() is { Name: "[*].FreeInstrumentAmount", Conditions: [
+        { Source: BuilderSource.Item, Name: "AccountId", Value: "9330553", ValueType: "Number" }] },
+        "clicking the suggested ID saves a record-relative condition");
+    Click("Добавить условие");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать поле этой записи"));
+    var picker = owner.OwnedWindows.Single(w => w.Title == "Выбрать поле этой записи");
+    var candidates = picker.GetVisualDescendants().OfType<ListBox>().Single();
+    var choices = candidates.Items.Cast<BuilderField>().ToArray();
+    Check(choices.Count(f => f.Name == "AccountId") == 1 && choices.All(f => !f.Name.Contains('[')),
+        "picker only offers fields in the matched record");
+    candidates.SelectedItem = choices.Single(f => f.Name == "Currency");
+    picker.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Выбрать"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => Preview()?.ResponseSteps[0].Checks.Count == 2);
+    Check(Preview()!.ResponseSteps[0].Checks.All(c => c.Passed == true), "both record conditions use one account");
+    Capture("accounts-two");
+    Click("Отменить изменения");
+    Wait(() => Preview()?.ResponseSteps[0].Checks.Count == 1);
+    SelectAccountField("FreeInstrumentAmount");
+    Click("Добавить изменение");
+    SelectAccountField("AccountId");
+    Click("В условие");
+    Find<TextBox>("На какое значение").Text = "70";
+    Wait(() => Preview()?.ResponseSteps.Count == 2);
+    Check(Preview()!.ResponseSteps[1] is { ChangedCount: 1, Before: "100000", After: "70" } &&
+        Find<TextBox>("Значение условия").Text == "9330553", "adding a sibling from the tree automatically binds it to the record");
+    Click("Отмена");
+    Call(owner, "CloseWorkspace", editor);
+    byId.ResponseSteps[0].Name = "[2].FreeInstrumentAmount";
+    var oldCheck = byId.ResponseSteps[0].Conditions[0];
+    oldCheck.Name = "[2].AccountId";
+    oldCheck.Source = BuilderSource.Message;
+    engine.Save(new() { Scripts = [byId] });
+    OpenAccounts(byId);
+    Capture("accounts-legacy");
+    Click("Искать по AccountId вместо позиции");
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.MatchedCount == 1);
+    Click("Сохранить");
+    Check(engine.Read().Scripts.Single().ResponseSteps[0].Conditions[0].Source == BuilderSource.Item,
+        "existing indexed rule only changes on explicit conversion");
+    Call(owner, "CloseWorkspace", editor);
+    ((App)Application.Current!).ApplyTheme("Signal");
+    accounts.Response.Text = """[{"AccountId":9330553,"FreeInstrumentAmount":5},{"AccountId":101,"FreeInstrumentAmount":0}]""";
+    OpenAccounts(byId);
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.FirstItemIndex == 0);
+    Check(Preview()!.Response!.Text.Contains("\"FreeInstrumentAmount\":100000") &&
+        Preview()!.ResponseSteps[0].Before == "5", "reopened script follows the account to another position");
+    Capture("accounts-reordered");
+    owner.Width = 830;
+    owner.Height = 480;
+    Wait(() => Field<Button>(builder,"quickAdd").IsEffectivelyVisible);
+    Capture("accounts-small");
+    Call(owner, "CloseWorkspace", editor);
+    owner.Width = 1360;
+    owner.Height = 820;
+    ((App)Application.Current!).ApplyTheme("Paper");
+    string longValue = new string('A', 240) + "\nВторая строка";
+    accounts.Request.Url = "https://api.example.com/v1/accounts/list?mode=1";
+    accounts.Response.Text = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 90).Select(i =>
+        new { AccountId = 10802743 + i, Name = $"SPBFUT{i:00000}", CustomName = (string?)null, Currency = "RUB",
+            Active = true, Balance = i * 10, Description = longValue }));
+    OpenAccounts(null);
+    void SelectFirst(string name)
+    {
+        tree.SelectedItem = tree.Items.Cast<object>().Single(x => x.ToString()!.Contains("Name = [0]" + name + ","));
+        owner.UpdateLayout();
+    }
+    string? ClipboardText()
+    {
+        var read = owner.Clipboard!.TryGetTextAsync();
+        Wait(() => read.IsCompleted);
+        return read.Result;
+    }
+    SelectFirst(".Description");
+    tree.ScrollIntoView(tree.SelectedItem!);
+    Wait(() => tree.ContainerFromIndex(tree.SelectedIndex) is ListBoxItem { Bounds.Width: > 0 });
+    var selected = (ListBoxItem)tree.ContainerFromIndex(tree.SelectedIndex)!;
+    selected.Focus();
+    Wait(() => tree.IsKeyboardFocusWithin);
+    var modifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+    owner.KeyPress(Key.C, modifier, PhysicalKey.C, "c");
+    owner.KeyRelease(Key.C, modifier, PhysicalKey.C, "c");
+    var copied = ClipboardText();
+    Check(copied?.ReplaceLineEndings("\n") == longValue, $"copy full multiline text from the sample with the keyboard ({copied?.Length} characters)");
+    var menu = selected.GetVisualDescendants().OfType<Grid>().Single(g => g.ContextMenu != null).ContextMenu!;
+    menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Копировать путь")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Check(ClipboardText() == "[0].Description", "copy a path from the tree context menu");
+    SelectFirst(".CustomName");
+    Click("Копировать значение");
+    Check(ClipboardText() == "null", "copy JSON null");
+    SelectFirst("");
+    Click("Копировать значение");
+    Wait(() => ClipboardText()?.StartsWith('{') == true);
+    Check(System.Text.Json.Nodes.JsonNode.Parse(ClipboardText()!)!["AccountId"]!.GetValue<int>() == 10802743,
+        "copy a whole JSON object instead of its row count");
+    SelectFirst(".Name");
+    Click("Изменить");
+    Find<ComboBox>("Тип нового значения").SelectedItem = "null";
+    Click("Где AccountId = 10802743");
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault() is { ChangedCount: 1, After: "null" });
+    Find<TextBox>("На какое значение").Text = "SPBFUT11111";
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.After == "SPBFUT11111");
+    SelectFirst(".CustomName");
+    Click("В условие");
+    Wait(() => Preview()?.ResponseSteps[0].Checks.Count == 2);
+    Click("Добавить изменение");
+    Wait(() => Preview()?.ResponseSteps[0].ChangedCount == 1);
+    Capture("null-condition");
+    T LastNamed<T>(string name) where T : Control => builder.GetVisualDescendants().OfType<T>()
+        .Last(x => x.IsEffectivelyVisible && AutomationProperties.GetName(x) == name);
+    var expected = LastNamed<TextBox>("Значение условия");
+    Check(expected.IsEnabled && Equals(LastNamed<ComboBox>("Тип условия").SelectedItem, "null"),
+        "null condition has an editable value and a visible type");
+    expected.Text = "null";
+    Wait(() => Preview()?.ResponseSteps[0].Status == "Пропущено");
+    Check(Equals(LastNamed<ComboBox>("Тип условия").SelectedItem, "Текст"), "literal null text is different from JSON null");
+    LastNamed<ComboBox>("Тип условия").SelectedItem = "null";
+    Wait(() => Preview()?.ResponseSteps[0].ChangedCount == 1);
+    SelectFirst(".CustomName");
+    Click("Изменить");
+    var replacement = Find<TextBox>("На какое значение");
+    Check(replacement.IsEnabled && replacement.Text == "", "editable replacement for a null field");
+    replacement.Text = "Основной счёт";
+    Click("Где AccountId = 10802743");
+    Wait(() => Preview()?.ResponseSteps.Count == 2 && Preview()!.ResponseSteps[1].ChangedCount == 1);
+    Capture("null-value");
+    Find<ComboBox>("Тип нового значения").SelectedItem = "Число";
+    Find<TextBox>("На какое значение").Text = "42";
+    Wait(() => Preview()?.ResponseSteps.Count == 2 && Preview()!.ResponseSteps[1].After == "42");
+    Find<ComboBox>("Тип нового значения").SelectedItem = "null";
+    Wait(() => Preview()?.ResponseSteps.Count == 2 && Preview()!.ResponseSteps[1].Status == "Без изменений");
+    Find<TextBox>("На какое значение").Text = "Основной счёт";
+    Click("Добавить изменение");
+    Wait(() => Preview()?.ResponseSteps.Count == 2 && Preview()!.ResponseSteps[1].ChangedCount == 1);
+    Click("Сохранить");
+    var stored = engine.Read().Scripts.Single(r => r.Pattern == accounts.Request.Url);
+    Check(stored.ResponseSteps[0].Conditions[1].ValueType == "Null" &&
+        stored.ResponseSteps[1] is { ValueType: "String", Value: "Основной счёт" },
+        "save a null comparison and an independent replacement of a null field");
+    Capture("changes");
+    Call(owner, "CloseWorkspace", editor);
+    stored.RequestSteps = [new() { Target = BuilderTarget.Host, Value = "test.example.com" },
+        new() { Target = BuilderTarget.Query, Name = "mode", Value = "2" }];
+    engine.Save(new() { Scripts = [stored] });
+    Call(owner, "OpenScriptEditor", stored, accounts);
+    editor = Field<Control>(owner, "activeWorkspace");
+    builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    Wait(() => builder.HasSample);
+    Click("В JavaScript…");
+    Wait(() => Field<Control>(owner, "activeWorkspace") != editor);
+    editor = Field<Control>(owner, "activeWorkspace");
+    Wait(() => editor.GetVisualDescendants().OfType<ComboBox>().Any(c => Equals(c.SelectedItem, ScriptRule.NativeFormat)));
+    Check(engine.Read().Scripts.Count == 1 && Find<Button>("Сохранить").IsEnabled, "export opens a separate unsaved JS draft");
+    var codeTabs = editor.GetVisualDescendants().OfType<TabControl>().Single();
+    var requestEditor = (ToolTextEditor)((TabItem)codeTabs.Items[0]!).Content!;
+    requestEditor.Text = requestEditor.Text.Replace("test.example.com", "edited.example.com");
+    Click("Сохранить");
+    var javascript = engine.Read().Scripts.Single(s => s.Format == ScriptRule.NativeFormat);
+    Check(!javascript.Enabled && javascript.RequestCode.Contains("message.path =") && javascript.ResponseCode.Contains("AccountId") &&
+        javascript.ResponseCode.Contains("item.CustomName =") && !javascript.ResponseCode.Contains("applyChanges") &&
+        javascript.RequestCode.Contains("edited.example.com"), "save exported query, item conditions and edited JavaScript host");
+    Call(owner, "CloseWorkspace", editor);
+    Call(owner, "OpenScriptEditor", javascript, accounts);
+    editor = Field<Control>(owner, "activeWorkspace");
+    Wait(() => editor.GetVisualDescendants().OfType<ComboBox>().Any(c => Equals(c.SelectedItem, ScriptRule.NativeFormat)));
+    Click("Пробный запуск…");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title == "Пробный запуск скрипта"));
+    var trial = owner.OwnedWindows.Single(w => w.Title == "Пробный запуск скрипта");
+    trial.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Выполнить"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => trial.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "Пробный запуск завершён."));
+    Check(trial.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("edited.example.com/v1/accounts/list?mode=2") == true),
+        "reopened script uses a new host without a second export");
+    trial.Close();
+}
+
 static void CheckExampleInsertion(MainWindow owner, Exchange entry)
 {
     Call(owner, "OpenScriptEditor", null, entry);
     var editor = owner.GetVisualDescendants().OfType<ScriptRuleEditor>().Single();
+    var format = editor.GetVisualDescendants().OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == "Формат скрипта");
+    Check(Equals(format.SelectedItem, "Конструктор"), "new script opens builder");
+    format.SelectedItem = ScriptRule.NativeFormat;
     var tabs = editor.GetVisualDescendants().OfType<TabControl>().Single();
     var request = (ToolTextEditor)((TabItem)tabs.Items[0]!).Content!;
     var response = (ToolTextEditor)((TabItem)tabs.Items[1]!).Content!;

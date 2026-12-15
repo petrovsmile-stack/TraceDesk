@@ -1,6 +1,6 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using static TraceDesk.Core.CaptureTools;
 namespace TraceDesk.Core;
 
 internal sealed partial class McpService
@@ -90,10 +90,6 @@ internal sealed partial class McpService
         throw new ArgumentException("Укажите полный HTTP/HTTPS-адрес.");
     }
 
-    private static bool LoopbackHost(string host) =>
-        host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-        IPAddress.TryParse(host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip);
-
     private void RequireLoopback(bool loopback)
     {
         if (!AllowLoopbackActions) throw new InvalidOperationException("Разрешите действия с локальным трафиком в «Настройки → Доступ MCP».");
@@ -104,7 +100,7 @@ internal sealed partial class McpService
     {
         var draft = GetDraft(args);
         var target = HttpUrl(draft.Request.Url);
-        RequireLoopback(LoopbackHost(target.IdnHost));
+        RequireLoopback(IsLoopbackHost(target.IdnHost));
         if (!session.Running) throw new InvalidOperationException("Сначала включите захват.");
         if (target.Port == session.Port)
             throw new InvalidOperationException("Укажите порт тестового сервера, отличный от порта прокси TraceDesk.");
@@ -113,6 +109,7 @@ internal sealed partial class McpService
                 sends.Remove(id);
         if (sends.Count >= 100) throw new InvalidOperationException("Слишком много отправок в работе.");
         var packet = draft.Request.Clone();
+        packet.ValidateDestination = destination => RequireLoopback(IsLoopbackHost(destination.IdnHost));
         packet.Headers.RemoveAll(header => header.Name.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
             header.Name.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase));
         var sendId = Guid.NewGuid();
@@ -162,7 +159,7 @@ internal sealed partial class McpService
     private object FinishPause(Arguments args, bool resume)
     {
         var pause = Pause(args);
-        RequireLoopback(LoopbackHost(HttpUrl(pause.Request.Url).IdnHost));
+        RequireLoopback(IsLoopbackHost(HttpUrl(pause.Request.Url).IdnHost));
         if (resume)
         {
             bool edited = args.HasBody || new[] { "url", "method", "status", "headers" }.Any(args.Has);
@@ -209,7 +206,11 @@ internal sealed partial class McpService
         };
         if (operation == "rule_enable") rule.Enabled = args.Flag("enabled", required: true);
         else ApplyRuleFields(rule, args);
-        if (rule.Enabled) RequireLoopback(RuleLoopback(rule));
+        if (rule.Enabled)
+        {
+            RequireLoopback(RuleLoopback(rule));
+            if (rule is ScriptRule { Format: ScriptRule.NativeFormat } script) script.McpLoopbackOnly = true;
+        }
         if (rule is MapRule map && (args.HasBody || existing == null))
             session.Rules.SaveMap(map, args.Body());
         else
@@ -252,9 +253,11 @@ internal sealed partial class McpService
 
     private static bool RuleLoopback(Rule rule) => rule switch
     {
-        ScriptRule { MatchKind: "Exact" } script => LoopbackHost(HttpUrl(script.Pattern).IdnHost),
-        EndpointRule { Pattern: not null, MatchKind: "Exact" } endpoint => LoopbackHost(HttpUrl(endpoint.Pattern).IdnHost),
-        EndpointRule { Pattern: null } endpoint => LoopbackHost(endpoint.Host),
+        ScriptRule { MatchKind: "Exact" } script => IsLoopbackHost(HttpUrl(script.Pattern).IdnHost)
+            && (script.Format != ScriptRule.BuilderFormat || script.RequestSteps
+                .Where(step => step.Enabled && step.Target == BuilderTarget.Host).All(step => IsLoopbackHost(step.Value))),
+        EndpointRule { Pattern: not null, MatchKind: "Exact" } endpoint => IsLoopbackHost(HttpUrl(endpoint.Pattern).IdnHost),
+        EndpointRule { Pattern: null } endpoint => IsLoopbackHost(endpoint.Host),
         _ => false
     };
 

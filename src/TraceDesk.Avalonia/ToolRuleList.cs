@@ -177,7 +177,9 @@ internal sealed class ToolRuleList : Grid
                 Id = id, Name = source.Name + " (копия)", Enabled = source.Enabled, Method = source.Method,
                 Pattern = source.Pattern, MatchKind = source.MatchKind, Format = source.Format,
                 ProxymanRequest = source.ProxymanRequest, ProxymanResponse = source.ProxymanResponse,
-                RequestCode = source.RequestCode, ResponseCode = source.ResponseCode, ProxymanCode = source.ProxymanCode
+                RequestCode = source.RequestCode, ResponseCode = source.ResponseCode, ProxymanCode = source.ProxymanCode,
+                BuilderVersion = source.BuilderVersion, RequestSteps = ScriptBuilderEditor.Copy(source.RequestSteps),
+                ResponseSteps = ScriptBuilderEditor.Copy(source.ResponseSteps)
             });
         }, id);
     }

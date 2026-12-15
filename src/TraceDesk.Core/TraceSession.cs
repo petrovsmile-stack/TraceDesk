@@ -220,6 +220,7 @@ public sealed class TraceSession : IAsyncDisposable
         var next = request.Clone();
         for (int hop = 0; ; hop++)
         {
+            next.ValidateDestination = request.ValidateDestination;
             next.ClientApplication = "TraceDesk";
             next.DeviceId = ClientOrigin.Local;
             var (response, row) = await Process(next, parentId, stop.Token).ConfigureAwait(false);
@@ -317,6 +318,7 @@ public sealed class TraceSession : IAsyncDisposable
     private Task<Packet> ForwardAsync(Packet request, CancellationToken token)
     {
         var url = new Uri(request.Url);
+        request.ValidateDestination?.Invoke(url);
         if (!IsSampleOrigin(url))
             return transport.ForwardAsync(request, token);
 

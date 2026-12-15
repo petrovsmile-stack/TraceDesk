@@ -18,10 +18,12 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
 {
     private readonly RuleEngine engine;
     private readonly Action<string, string> appendLog;
+    private readonly ScriptBuilderEditor builder;
     private bool disposed;
 
     internal ScriptRuleEditor(Window owner, RuleEngine engine, ScriptRule rule, bool editing, bool newFromExchange,
-        Action<ScriptRule> saved, Action close, Exchange? source, Action<ScriptRule> openExampleDraft)
+        Action<ScriptRule> saved, Action close, Exchange? source, Action<ScriptRule, Exchange?> openExampleDraft,
+        Func<Exchange[]> journal, Action<Exchange> openJournal)
     {
         this.engine = engine;
         Margin = new Thickness(12, 8, 12, 10);
@@ -39,7 +41,9 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         var compatibilityTab = Tab("JavaScript", imported);
         var tabs = new TabControl();
         int nativeIndex = request.Text.Length == 0 && response.Text.Length != 0 ? 1 : 0;
-        var format = Choices([ScriptRule.NativeFormat, ScriptRule.ProxymanFormat], rule.Format, "Формат скрипта");
+        const string builderLabel = "Конструктор";
+        var format = Choices([builderLabel, ScriptRule.NativeFormat, ScriptRule.ProxymanFormat],
+            rule.Format == ScriptRule.BuilderFormat ? builderLabel : rule.Format, "Формат скрипта");
         var help = Note();
         var status = Note();
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
@@ -76,7 +80,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             {
                 openExampleDraft(new ScriptRule { Name = example.Title, Enabled = false, Pattern = fields.Url,
                     Method = fields.MethodValue, MatchKind = fields.MatchKind, Format = ScriptRule.ProxymanFormat,
-                    ProxymanCode = example.CompatibleCode, ProxymanRequest = !example.Response, ProxymanResponse = example.Response });
+                    ProxymanCode = example.CompatibleCode, ProxymanRequest = !example.Response, ProxymanResponse = example.Response }, source);
                 return;
             }
             var editor = compatible ? imported : example.Response ? response : request;
@@ -92,13 +96,40 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         DockPanel.SetDock(selectors, Dock.Left);
         help.Margin = new Thickness(8, 0, 0, 0);
         formatBar.Children.Add(selectors);
-        formatBar.Children.Add(help);
-        Add(this, Panel(formatBar), 1);
+        var formatPanel = Panel(formatBar);
+        builder = new ScriptBuilderEditor(owner, rule, fields, source, journal, openJournal);
+        formatBar.Children.Add(new Grid { Children = { help, builder.SampleBar } });
+        Add(this, formatPanel, 1);
 
         bool IsProxyman() => Equals(format.SelectedItem, ScriptRule.ProxymanFormat);
+        bool IsBuilder() => Equals(format.SelectedItem, builderLabel);
+        var workspace = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,6,1.2*") };
+        var validate = Button("Проверить синтаксис", () => Run(() =>
+        {
+            Validate(ReadRule());
+            Message(status, "Синтаксис проверен", "SocketOutgoing");
+        }), icon: "Check");
+        var export = Button("В JavaScript…", () => Run(() =>
+        {
+            var updated = ReadRule();
+            Validate(updated);
+            openExampleDraft(ScriptBuilder.Export(updated), builder.SampleEntry);
+        }));
+        var previewButton = Button("Пробный запуск…", Preview);
+        void UpdatePreviewButton() => previewButton.Content = IsBuilder() && builder.HasSample
+            ? "Сравнить до и после" : "Пробный запуск…";
+        builder.SampleChanged += UpdatePreviewButton;
         void SetFormat()
         {
             bool compatible = IsProxyman();
+            bool visual = IsBuilder();
+            fields.UseCompactHeader(visual);
+            builder.ArrangeHeader(visual, Bounds.Height);
+            formatPanel.Padding = visual ? new Thickness(8, 3) : new Thickness(12, 9);
+            workspace.IsVisible = help.IsVisible = examples.IsVisible = validate.IsVisible = !visual;
+            builder.IsVisible = builder.SampleBar.IsVisible = export.IsVisible = visual;
+            if (visual) builder.Activate();
+            UpdatePreviewButton();
             UpdateExamples();
             if (compatible && tabs.SelectedItem is TabItem selected && Array.IndexOf(nativeTabs, selected) >= 0)
                 nativeIndex = tabs.SelectedIndex;
@@ -109,6 +140,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             tabs.SelectedIndex = compatible ? 0 : nativeIndex;
         }
         SetFormat();
+        SizeChanged += (_, e) => builder.ArrangeHeader(IsBuilder(), e.NewSize.Height);
 
         var console = new ToolTextEditor("Вывод скрипта", editable: false, language: "") { IsVisible = false, WordWrap = true };
         var empty = Note("Сообщения console.log появятся при выполнении правила.");
@@ -131,7 +163,6 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         Add(consolePane, consoleBar, 0);
         Add(consolePane, console, 1);
         Add(consolePane, empty, 1);
-        var workspace = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,6,1.2*") };
         workspace.ColumnDefinitions[0].MinWidth = 350;
         workspace.ColumnDefinitions[2].MinWidth = 185;
         var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
@@ -140,6 +171,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         Add(workspace, splitter, 0, 1);
         Add(workspace, consolePane, 0, 2);
         Add(this, workspace, 2);
+        Add(this, builder, 2);
 
         string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
         bool lastEnabled = rule.Enabled;
@@ -148,36 +180,45 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         save.Click += (_, _) => Save();
         void MarkChanged()
         {
+            if (IsBuilder() && builder.Adding)
+            {
+                save.IsEnabled = false;
+                Message(status, ScriptBuilderEditor.FinishDraft);
+                return;
+            }
             save.IsEnabled = newFromExchange || ReadDraft() != savedDraft;
             Message(status, save.IsEnabled ? "Есть несохранённые изменения" : baseline != null ? "Правило сохранено" : "Новый скрипт");
         }
         fields.Changed += MarkChanged;
+        builder.Changed += MarkChanged;
         format.SelectionChanged += (_, _) => { SetFormat(); MarkChanged(); };
         onRequest.IsCheckedChanged += (_, _) => MarkChanged();
         onResponse.IsCheckedChanged += (_, _) => MarkChanged();
         foreach (var editor in new[] { request, response, imported }) editor.TextChanged += (_, _) => MarkChanged();
         MarkChanged();
 
-        ((string Name, string Url, string Method, string Match, bool Enabled) Rule, bool Proxyman, bool OnRequest, bool OnResponse,
-            string Request, string Response, string Imported) ReadDraft() =>
-            (fields.Draft, IsProxyman(), onRequest.IsChecked == true, onResponse.IsChecked == true, request.Text, response.Text, imported.Text);
+        ((string Name, string Url, string Method, string Match, bool Enabled) Rule, int Format, bool OnRequest, bool OnResponse,
+            string Request, string Response, string Imported, int BuilderRevision) ReadDraft() =>
+            (fields.Draft, format.SelectedIndex, onRequest.IsChecked == true, onResponse.IsChecked == true, request.Text,
+                response.Text, imported.Text, builder.Revision);
 
         ScriptRule ReadRule()
         {
             var updated = new ScriptRule
             {
                 Id = rule.Id, Pattern = fields.Url, MatchKind = fields.MatchKind,
-                Format = IsProxyman() ? ScriptRule.ProxymanFormat : ScriptRule.NativeFormat,
+                Format = IsBuilder() ? ScriptRule.BuilderFormat : IsProxyman() ? ScriptRule.ProxymanFormat : ScriptRule.NativeFormat,
                 ProxymanRequest = onRequest.IsChecked == true, ProxymanResponse = onResponse.IsChecked == true,
                 RequestCode = request.Text, ResponseCode = response.Text, ProxymanCode = imported.Text
             };
             fields.Apply(updated);
+            builder.Apply(updated);
             return updated;
         }
 
         void Validate(ScriptRule updated)
         {
-            if (!IsProxyman())
+            if (!IsProxyman() && !IsBuilder())
             {
                 foreach (var (index, editor) in new[] { (0, request), (1, response) })
                 {
@@ -227,6 +268,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
                 set.Scripts[index] = updated;
             }
             engine.Save(set);
+            builder.Saved();
             lastEnabled = updated.Enabled;
             baseline = JsonSerializer.Serialize(updated);
             fields.Enabled.IsChecked = updated.Enabled;
@@ -240,18 +282,19 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         {
             try
             {
+                if (IsBuilder() && builder.HasSample)
+                {
+                    await builder.ShowComparison();
+                    return;
+                }
                 var updated = ReadRule();
                 Validate(updated);
-                await ToolScriptPreview.Show(owner, updated, source);
+                await ToolScriptPreview.Show(owner, updated, IsBuilder() ? null : source);
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
         }
 
-        Add(this, Footer(status, Button("Проверить синтаксис", () => Run(() =>
-        {
-            Validate(ReadRule());
-            Message(status, "Синтаксис проверен", "SocketOutgoing");
-        }), icon: "Check"), Button("Пробный запуск…", Preview, icon: "Play"),
+        Add(this, Footer(status, validate, export, previewButton,
             Button("Закрыть", close, icon: "Close"), save), 3);
         AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -277,6 +320,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
     public void Dispose()
     {
         disposed = true;
+        builder.Dispose();
         engine.ScriptConsole -= appendLog;
     }
 }
