@@ -138,7 +138,8 @@ public sealed partial class MainWindow
                 credentials.IsEnabled = same && starting.Headers.Any(h => CaptureTools.IsCredential(h.Name));
                 if (!credentials.IsEnabled) credentials.IsChecked = false;
             }
-            url.TextChanged += (_, _) => RefreshParameters();
+            // TextChanged runs after updatingUrl is cleared and would cancel the active cell edit.
+            url.TextChanging += (_, _) => RefreshParameters();
             parameters.Changed += () =>
             {
                 if (updatingUrl || !Uri.TryCreate(url.Text, UriKind.Absolute, out var address)) return;

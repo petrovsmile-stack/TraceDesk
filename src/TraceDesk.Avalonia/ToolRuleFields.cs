@@ -209,10 +209,10 @@ internal sealed class HeaderEditor : Grid
 
     internal List<Header> Values()
     {
-        if (rows.Any(row => string.IsNullOrWhiteSpace(row.Name) && !string.IsNullOrWhiteSpace(row.Value)))
+        var values = Draft().ToList();
+        if (values.Any(header => string.IsNullOrWhiteSpace(header.Name)))
             throw new ArgumentException($"Укажите имя каждого {fieldKind}.");
-        return rows.Where(row => !string.IsNullOrWhiteSpace(row.Name))
-            .Select(row => new Header(preserveNames ? row.Name : row.Name.Trim(), row.Value)).ToList();
+        return values;
     }
 
     internal void Reset(IEnumerable<Header> headers)

@@ -189,6 +189,17 @@ try
         RequestRepeatUiChecks.Run(owner, directory.FullName, Field<TraceSession>(owner, "session"), Wait);
         return;
     }
+    if (args.Length == 0 || args is ["--verify-request-editor"])
+    {
+        var app = (App)Application.Current!;
+        string previousTheme = app.CurrentThemeKey;
+        app.ApplyTheme("Studio");
+        CheckRequestEditor(owner, replay: true);
+        app.ApplyTheme("Harbor");
+        CheckRequestEditor(owner, replay: false);
+        app.ApplyTheme(previousTheme);
+        if (args.Length != 0) return;
+    }
     if (args is ["--verify-traffic-workspaces"])
     {
         CheckTrafficWorkspaces(owner);
@@ -2583,6 +2594,60 @@ static void CheckApplicationIcons(MainWindow owner)
     session.Remove(session.Snapshot().Where(row => row.Host == "icons.test").Select(row => row.Id));
     Call(owner, "RefreshJournal");
     Dispatcher.UIThread.RunJobs();
+}
+
+static void CheckRequestEditor(MainWindow owner, bool replay)
+{
+    const string prefix = "https://api.example.test/items?dateFrom=2026-12-15&currencyName=";
+    const string suffix = "&mode=2";
+    const string original = prefix + "RUR" + suffix;
+    var source = replay ? new Exchange { Id = 42, Request = new() { Url = original } } : null;
+    Call(owner, "OpenRequestEditor", source);
+    var page = Field<Control>(owner, "activeWorkspace");
+    Wait(() => page.GetVisualDescendants().OfType<TabControl>().Any());
+    var url = page.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Полный URL");
+    if (!replay) url.Text = original;
+    var tabs = page.GetVisualDescendants().OfType<TabControl>().Single();
+    tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(tab => Equals(tab.Header, "Параметры URL"));
+    Wait(() => page.GetVisualDescendants().OfType<DataGridRow>().Count(row => row.IsEffectivelyVisible) == 3);
+    var parameters = page.GetVisualDescendants().OfType<HeaderEditor>().Single();
+    var table = page.GetVisualDescendants().OfType<DataGrid>().Single();
+    table.SelectedIndex = 1;
+    table.CurrentColumn = table.Columns[1];
+    table.Focus();
+    Check(table.BeginEdit(), "start editing an existing URL parameter");
+    Wait(() => table.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsFocused));
+    var cell = table.GetVisualDescendants().OfType<TextBox>().Single();
+    cell.CaretIndex = cell.SelectionStart = cell.SelectionEnd = 3;
+    void CheckEdit(string value)
+    {
+        Dispatcher.UIThread.RunJobs();
+        Check(cell.IsFocused && cell.Text == value && cell.CaretIndex == value.Length,
+            $"editing currencyName keeps focus and caret at '{value}'");
+        Check(url.Text == prefix + value + suffix, "the full URL reflects the active cell");
+    }
+    foreach (string value in new[] { "RU", "R", "" })
+    {
+        owner.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+        owner.KeyRelease(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null);
+        CheckEdit(value);
+    }
+    foreach (string value in new[] { "U", "US", "USD" })
+    {
+        owner.KeyTextInput(value[^1..]);
+        CheckEdit(value);
+    }
+    owner.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+    owner.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+    Dispatcher.UIThread.RunJobs();
+    Check(!cell.IsFocused && parameters.Values()[1] == new Header("currencyName", "USD") && url.Text == prefix + "USD" + suffix,
+        "Tab commits the new parameter value");
+    url.Focus();
+    url.Text = prefix + "EUR" + suffix;
+    Dispatcher.UIThread.RunJobs();
+    Check(parameters.Values()[1] == new Header("currencyName", "EUR"),
+        "editing the full URL refreshes the parameter table");
+    Call(owner, "CloseWorkspace", page);
 }
 
 static void CheckTrafficWorkspaces(MainWindow owner)
