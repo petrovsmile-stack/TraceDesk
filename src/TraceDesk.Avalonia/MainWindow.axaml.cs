@@ -43,6 +43,11 @@ public sealed partial class MainWindow : Window
     private bool preservingJournalSelection;
     private Preferences settings = new();
     private GridLength sidebarWidth;
+    private readonly InspectorLayoutState rightInspectorState = new();
+    private readonly InspectorLayoutState bottomInspectorState = new();
+    private InspectorLayoutState? activeInspectorState;
+    private PacketInspector? expandedPacket;
+    private (GridLength Request, GridLength Response) packetSplit;
     private object? selectedDetails;
     private Task? captureTransition;
     private Task<bool>? pendingDialogSave;
@@ -130,6 +135,8 @@ public sealed partial class MainWindow : Window
 
         RequestInspector.Configure(false, journal: true);
         ResponseInspector.Configure(true, journal: true);
+        RequestInspector.PacketCaption.Click += (_, _) => TogglePacketExpansion(RequestInspector);
+        ResponseInspector.PacketCaption.Click += (_, _) => TogglePacketExpansion(ResponseInspector);
         Inspector.SizeChanged += (_, _) => UpdateExchangeHeader();
         ResponseInspector.TlsCertificateSettings.Click += OpenHttpsCertificates;
         RequestInspector.TreeWrapClicked += ToggleWrap;
@@ -1008,8 +1015,60 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(ResponseInspector, right ? 0 : 2);
         Grid.SetRowSpan(ResponseInspector, right ? 1 : 3);
         Grid.SetColumnSpan(ResponseInspector, right ? 3 : 1);
-        PacketSplitter.ResizeDirection = right ? GridResizeDirection.Rows : GridResizeDirection.Columns;
-        PacketSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+        var state = right ? rightInspectorState : bottomInspectorState;
+        if (activeInspectorState != state)
+        {
+            if (activeInspectorState != null)
+            {
+                activeInspectorState.RequestTab = RequestInspector.Tabs.SelectedItem as TabItem;
+                activeInspectorState.ResponseTab = ResponseInspector.Tabs.SelectedItem as TabItem;
+                // Restore the old axis before changing which pair of grid lengths the splitter controls.
+                if (expandedPacket != null) SetPacketExpansion(null);
+            }
+            activeInspectorState = state;
+            PacketSplitter.ResizeDirection = right ? GridResizeDirection.Rows : GridResizeDirection.Columns;
+            PacketSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+            if (state.RequestTab is { IsVisible: true }) RequestInspector.Tabs.SelectedItem = state.RequestTab;
+            if (state.ResponseTab is { IsVisible: true }) ResponseInspector.Tabs.SelectedItem = state.ResponseTab;
+        }
+        var target = Journal.SelectedItem is Exchange { IsTlsFailure: true } ? null : state.Expanded;
+        if (expandedPacket != target) SetPacketExpansion(target);
+    }
+
+    private sealed class InspectorLayoutState
+    {
+        public PacketInspector? Expanded;
+        public TabItem? RequestTab;
+        public TabItem? ResponseTab;
+    }
+
+    private void TogglePacketExpansion(PacketInspector packet)
+    {
+        if (activeInspectorState == null) return;
+        activeInspectorState.Expanded = expandedPacket == packet ? null : packet;
+        SetPacketExpansion(activeInspectorState.Expanded);
+    }
+
+    private void SetPacketExpansion(PacketInspector? packet)
+    {
+        bool stacked = PacketSplitter.ResizeDirection == GridResizeDirection.Rows;
+        var rows = PacketRegion.RowDefinitions;
+        var columns = PacketRegion.ColumnDefinitions;
+        if (expandedPacket == null && packet != null)
+            packetSplit = stacked ? (rows[0].Height, rows[2].Height) : (columns[0].Width, columns[2].Width);
+
+        var collapsed = stacked ? GridLength.Auto : new GridLength(36);
+        var request = packet == null ? packetSplit.Request : packet == RequestInspector ? GridLength.Star : collapsed;
+        var response = packet == null ? packetSplit.Response : packet == ResponseInspector ? GridLength.Star : collapsed;
+        if (stacked)
+            (rows[0].Height, rows[2].Height) = (request, response);
+        else
+            (columns[0].Width, columns[2].Width) = (request, response);
+
+        expandedPacket = packet;
+        PacketSplitter.IsEnabled = packet == null;
+        RequestInspector.SetExpansion(packet, stacked);
+        ResponseInspector.SetExpansion(packet, stacked);
     }
 
     private void ToggleWrap(object? sender, RoutedEventArgs e)

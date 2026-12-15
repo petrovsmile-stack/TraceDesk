@@ -172,10 +172,18 @@ internal static class JournalPresentationChecks
         Frame("narrow");
         foreach (var panel in new[] { request, response })
         {
-            var caption = panel.FindControl<StackPanel>("CaptionGroup")!;
+            var caption = panel.PacketCaption;
             var first = panel.FindControl<TabControl>("Tabs")!.Items.OfType<TabItem>().First(tab => tab.IsVisible);
             Check(caption.Bounds.Right <= first.TranslatePoint(default, panel)!.Value.X, "Packet caption clears tabs at 20 px");
         }
+        app.ApplyTheme("Midnight");
+        request.PacketCaption.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.UpdateLayout();
+        Check(response.FindControl<TabControl>("Tabs")!.Items.OfType<TabItem>().Where(tab => tab.IsVisible)
+            .All(tab => tab.TranslatePoint(new Point(0, tab.Bounds.Height), response)!.Value.Y <= response.Bounds.Height)
+            && !editors[1].IsEffectivelyVisible, "Collapsed response keeps all wrapped tabs at 20 px");
+        Frame("narrow-request");
+        request.PacketCaption.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         app.ApplyAppearance(new());
         Mode("Table");
 

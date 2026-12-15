@@ -27,6 +27,7 @@ public sealed partial class PacketInspector : UserControl
     private readonly ToolTextEditor raw = new("Raw", editable: false, language: "");
     private bool response;
     private bool journalLayout;
+    private bool directionOnly;
     private JsonElement? jsonBody;
     private string? bodyIssue;
     private string transformCaption = "";
@@ -108,12 +109,13 @@ public sealed partial class PacketInspector : UserControl
     {
         response = isResponse;
         journalLayout = journal;
-        CaptionGroup.IsVisible = Caption.IsVisible = journal;
+        PacketCaption.IsVisible = Caption.IsVisible = journal;
         PacketDirection.Kind = response ? "Response" : "Request";
         PacketDirection.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension(response ? "Live" : "Accent"));
         if (journal)
         {
             Tabs.Classes.Add("packetTabs");
+            SetExpansion(null, stacked: false);
             Tabs.Items.Remove(QueryTab);
             headers.UseInspectorSearch();
             HeaderSearchHost.Content = headers;
@@ -137,6 +139,18 @@ public sealed partial class PacketInspector : UserControl
         }
     }
 
+    internal void SetExpansion(PacketInspector? expanded, bool stacked)
+    {
+        bool collapsed = expanded != null && expanded != this;
+        Tabs.Classes.Set("headerOnly", collapsed && stacked);
+        directionOnly = collapsed && !stacked;
+        UpdateHeading();
+        string action = expanded == this ? "Восстановить пропорции запроса и ответа"
+            : response ? "Развернуть ответ" : "Развернуть запрос";
+        ToolTip.SetTip(PacketCaption, action);
+        AutomationProperties.SetName(PacketCaption, action);
+    }
+
     internal void SetWrap(bool wrap)
     {
         Parameters.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -148,7 +162,7 @@ public sealed partial class PacketInspector : UserControl
     {
         bool failed = exchange?.IsTlsFailure == true;
         TlsFailurePanel.IsVisible = failed;
-        Tabs.IsVisible = !failed;
+        PacketCaption.IsVisible = journalLayout && !failed;
         bool handshakeFailed = failed && exchange!.TlsStage == ClientTlsStage.Handshake;
         TlsCertificateSettings.IsVisible = response && journalLayout && handshakeFailed;
         TlsFailureText.Text = "";
@@ -311,10 +325,11 @@ public sealed partial class PacketInspector : UserControl
 
     private void UpdateHeading()
     {
+        Tabs.IsVisible = !TlsFailurePanel.IsVisible && !directionOnly;
         bool canTransform = jsonBody.HasValue || bodyPending && jsonContentType;
         if (journalLayout)
         {
-            bool compact = Bounds.Width is > 0 and < 300;
+            bool compact = directionOnly || Bounds.Width is > 0 and < 300;
             Tabs.Classes.Set("compactCaption", compact);
             Caption.IsVisible = !compact;
             AutomationProperties.SetName(Tabs, Caption.Text);

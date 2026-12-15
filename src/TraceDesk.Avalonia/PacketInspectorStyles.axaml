@@ -30,6 +30,15 @@
     <Setter Property="FontSize" Value="{DynamicResource UiFontSize}" />
     <Setter Property="FontWeight" Value="Bold" />
   </Style>
+  <Style Selector="Button#PacketCaption:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+  </Style>
+  <Style Selector="Button#PacketCaption:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+  </Style>
+  <Style Selector="TabControl.packetTabs.headerOnly /template/ ContentPresenter#PART_SelectedContentHost">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
   <Style Selector="TabControl.packetTabs /template/ ItemsPresenter#PART_ItemsPresenter">
     <Setter Property="Margin" Value="{DynamicResource PacketTabMargin}" />
   </Style>

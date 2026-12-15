@@ -215,10 +215,10 @@ try
         CheckReproductionSteps(owner);
         return;
     }
-    if (args is ["--verify-inspector"])
+    if (args is ["--verify-inspector"] or ["--verify-inspector", _])
     {
         CheckInspectorTabs(owner);
-        CheckInspectorProportions(owner);
+        CheckInspectorProportions(owner, args.Length == 2 ? args[1] : null);
         CheckTransformControls(owner);
         CheckJournalInspector(owner);
         CheckRawInspectors(owner);
@@ -4630,14 +4630,18 @@ static void CheckJournalWebSocketIndicator(MainWindow owner)
     }
 }
 
-static void CheckInspectorProportions(MainWindow owner)
+static void CheckInspectorProportions(MainWindow owner, string? screenshots = null)
 {
     var session = Field<TraceSession>(owner, "session");
-    const string url = "https://layout.test/inspect";
-    session.Import([new(new Packet { Url = url }, new Packet { Status = 200 }, DateTimeOffset.Now, 0)]);
+    const string url = "https://layout.test/inspect?dateFrom=2026-12-01&dateTo=2026-12-14&currencyName=RUR&mode=2";
+    string otherUrl = url.Replace("mode=2", "mode=3");
+    session.Import([new(new Packet { Url = url }, new Packet { Status = 200,
+        Text = """[{"AssetType":7,"MarketValue":334.81,"Currency":"RUR","Instrument":{"Name":"RUR","Ticker":"RUR"}}]""" }, DateTimeOffset.Now, 0),
+        new(new Packet { Url = otherUrl }, new Packet { Status = 200, Text = """{"mode":3}""" }, DateTimeOffset.Now, 0)]);
     Call(owner, "RefreshJournal");
     var journal = owner.FindControl<DataGrid>("Journal")!;
     var row = journal.ItemsSource.Cast<Exchange>().Single(entry => entry.Request.Url == url);
+    var otherRow = journal.ItemsSource.Cast<Exchange>().Single(entry => entry.Request.Url == otherUrl);
     var inspector = owner.FindControl<Grid>("Inspector")!;
     var request = owner.FindControl<PacketInspector>("RequestInspector")!;
     var outer = owner.FindControl<GridSplitter>("InspectorSplitter")!;
@@ -4665,6 +4669,72 @@ static void CheckInspectorProportions(MainWindow owner)
     Check(rightDetails.Width > initialDetails.Width && rightRequest.Height < initialRequest.Height,
         "keyboard resizes both inspection splitters");
 
+    var response = owner.FindControl<PacketInspector>("ResponseInspector")!;
+    var rightResponse = response.Bounds.Size;
+    var parameters = request.FindControl<TabItem>("ParametersTab")!;
+    var body = response.FindControl<TabItem>("BodyTab")!;
+    request.FindControl<TabControl>("Tabs")!.SelectedItem = parameters;
+    response.FindControl<TabControl>("Tabs")!.SelectedItem = body;
+    owner.UpdateLayout();
+    void ClickCaption(PacketInspector panel, string target) => ClickControl(panel.FindControl<Control>(target)!);
+    void ClickControl(Control control)
+    {
+        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+        owner.UpdateLayout();
+    }
+    void ReopenExpanded(Exchange entry)
+    {
+        var sizes = (request.Bounds.Size, response.Bounds.Size);
+        ClickControl(inspector.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == "Закрыть детали"));
+        Check(!inspector.IsVisible && journal.SelectedItem == null, "close button hides the inspector");
+        var target = journal.GetVisualDescendants().OfType<DataGridRow>()
+            .Single(item => item.IsEffectivelyVisible && item.DataContext == entry);
+        ClickControl(target.GetVisualDescendants().OfType<DataGridCell>().First(cell => cell.IsEffectivelyVisible));
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+        Frame($"reopen-{inner.ResizeDirection}");
+        Check(journal.SelectedItem == entry && inspector.IsVisible, "clicking a journal row reopens the inspector");
+        Check(!inner.IsEnabled && parameters.IsSelected && body.IsSelected,
+            "reopening the inspector retains the expanded panel and selected tabs");
+        Check((request.Bounds.Size, response.Bounds.Size) == sizes,
+            $"reopening retains panel sizes {sizes}, got {(request.Bounds.Size, response.Bounds.Size)}");
+    }
+    void Frame(string name)
+    {
+        if (screenshots == null) return;
+        Directory.CreateDirectory(screenshots);
+        using var frame = owner.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(screenshots, name + ".png"));
+    }
+    bool Restored() => request.Bounds.Size == rightRequest && response.Bounds.Size == rightResponse &&
+        inner.IsEnabled && parameters.IsSelected && body.IsSelected;
+    ClickCaption(request, "Caption");
+    Check(request.Bounds.Height > rightRequest.Height && response.Bounds.Height < rightResponse.Height &&
+        response.PacketCaption.IsEffectivelyVisible && body.IsEffectivelyVisible &&
+        !((Control)body.Content!).IsEffectivelyVisible && !inner.IsEnabled,
+        "request expands while the response keeps just its caption and tabs");
+    Frame("request");
+    ClickCaption(request, "PacketDirection");
+    Check(Restored(), "clicking the same caption restores the custom split and both tabs");
+    ClickCaption(request, "Caption");
+    ClickCaption(response, "PacketDirection");
+    ReopenExpanded(row);
+    Check(response.Bounds.Height > rightResponse.Height && request.Bounds.Height < rightRequest.Height &&
+        request.PacketCaption.IsEffectivelyVisible && parameters.IsEffectivelyVisible &&
+        !((Control)parameters.Content!).IsEffectivelyVisible && ((Control)body.Content!).IsEffectivelyVisible,
+        "switching to response leaves the request tab strip visible");
+    Frame("response");
+    response.PacketCaption.Focus(NavigationMethod.Tab);
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.UpdateLayout();
+    Check(Restored(), "keyboard activation after switching sides restores the original split");
+    Frame("restored");
+
     var journalRegion = owner.FindControl<Grid>("JournalRegion")!;
     var workspace = owner.FindControl<Grid>("Workspace")!;
     Call(owner, "ClearJournalSelection", null, new RoutedEventArgs());
@@ -4676,27 +4746,79 @@ static void CheckInspectorProportions(MainWindow owner)
     Check(inspector.Bounds.Size == rightDetails && request.Bounds.Size == rightRequest,
         "reopening details restores the journal and request/response proportions");
 
+    ClickCaption(response, "PacketDirection");
     ToggleLayout();
+    request.Tabs.SelectedItem = parameters;
+    response.Tabs.SelectedItem = body;
     owner.UpdateLayout();
+    Check(inner.IsEnabled && request.PacketCaption.IsEnabled && response.PacketCaption.IsEnabled &&
+        ((Control)parameters.Content!).IsEffectivelyVisible && ((Control)body.Content!).IsEffectivelyVisible,
+        "switching to bottom details restores both panels");
     Resize(outer, Key.Up, PhysicalKey.ArrowUp);
     Resize(inner, Key.Left, PhysicalKey.ArrowLeft);
     var bottomDetails = inspector.Bounds.Size;
     var bottomRequest = request.Bounds.Size;
+    var bottomResponse = response.Bounds.Size;
+    bool ArrowOnly(PacketInspector panel) => panel.Bounds.Width == 36 &&
+        panel.FindControl<IconGlyph>("PacketDirection")!.IsEffectivelyVisible &&
+        !panel.FindControl<TextBlock>("Caption")!.IsEffectivelyVisible &&
+        !panel.FindControl<TabControl>("Tabs")!.IsEffectivelyVisible &&
+        !panel.FindControl<Button>("TransformButton")!.IsEffectivelyVisible;
+    bool BottomRestored() => request.Bounds.Size == bottomRequest && response.Bounds.Size == bottomResponse &&
+        inner.IsEnabled && parameters.IsSelected && body.IsSelected &&
+        ((Control)parameters.Content!).IsEffectivelyVisible && ((Control)body.Content!).IsEffectivelyVisible;
+    ClickCaption(response, "Caption");
+    Check(ArrowOnly(request) && !inner.IsEnabled && response.Bounds.Width > bottomResponse.Width &&
+        response.Bounds.Right == bottomDetails.Width && ((Control)body.Content!).IsEffectivelyVisible,
+        "bottom response fills the width beside the request arrow");
+    Frame("bottom-response");
+    ClickCaption(response, "Caption");
+    Check(BottomRestored(), "repeating the response click restores the custom column widths and tabs");
+    Frame("bottom-restored");
+    ClickCaption(response, "PacketDirection");
+    ClickCaption(request, "PacketDirection");
+    ReopenExpanded(otherRow);
+    Check(request.FindControl<TextBox>("Parameters")!.Text!.Contains("mode = 3"),
+        "the retained full-width request shows the newly selected row");
+    Check(ArrowOnly(response) && request.Bounds.Width > bottomRequest.Width &&
+        request.Bounds.X == 0 && ((Control)parameters.Content!).IsEffectivelyVisible,
+        "the collapsed request arrow switches to full-width request");
+    Frame("bottom-request");
+    ClickCaption(request, "Caption");
+    Check(BottomRestored(), "restoring after switching sides keeps the original bottom split");
+    var requestRaw = request.FindControl<TabItem>("RawTab")!;
+    var timing = response.FindControl<TabItem>("TimingTab")!;
+    request.Tabs.SelectedItem = requestRaw;
+    response.Tabs.SelectedItem = timing;
+    ClickCaption(request, "Caption");
     ToggleLayout();
     owner.UpdateLayout();
-    Check(inspector.Bounds.Size == rightDetails && request.Bounds.Size == rightRequest,
-        "switching back restores the proportions for right-side details");
+    Check(inspector.Bounds.Size == rightDetails && !inner.IsEnabled && response.Bounds.Height > rightResponse.Height &&
+        parameters.IsSelected && body.IsSelected && !((Control)parameters.Content!).IsEffectivelyVisible &&
+        ((Control)body.Content!).IsEffectivelyVisible, "right layout remembers expanded response and its own tabs");
+    Frame("layout-right");
+    ClickCaption(response, "Caption");
+    Check(Restored(), "right layout restores its custom split independently");
+    Call(owner, "ClearJournalSelection", null, new RoutedEventArgs());
     ToggleLayout();
+    journal.SelectedItem = otherRow;
     owner.UpdateLayout();
-    Check(inspector.Bounds.Size == bottomDetails && request.Bounds.Size == bottomRequest,
-        "switching back restores the proportions for bottom details");
+    Check(inspector.Bounds.Size == bottomDetails && !inner.IsEnabled && ArrowOnly(response) &&
+        requestRaw.IsSelected && timing.IsSelected && ((Control)requestRaw.Content!).IsEffectivelyVisible,
+        "switching while closed restores the bottom layout's expanded request and tabs");
+    Frame("layout-bottom");
+    ClickCaption(request, "Caption");
+    Check(inner.IsEnabled && request.Bounds.Size == bottomRequest && response.Bounds.Size == bottomResponse,
+        "bottom layout restores its custom split independently");
     Resize(outer, Key.Down, PhysicalKey.ArrowDown);
     Resize(inner, Key.Right, PhysicalKey.ArrowRight);
     ToggleLayout();
+    owner.UpdateLayout();
+    Check(Restored(), "right layout remembers returning to split view");
     Resize(outer, Key.Right, PhysicalKey.ArrowRight);
     Resize(inner, Key.Down, PhysicalKey.ArrowDown);
     if (!startedOnRight) ToggleLayout();
-    session.Remove([row.Id]);
+    session.Remove([row.Id, otherRow.Id]);
     Call(owner, "RefreshJournal");
 }
 
