@@ -55,8 +55,7 @@ internal static class MethodSummaryChecks
         CheckStatistics();
         var app = (App)Application.Current!;
         app.ApplyTheme("Paper");
-        owner.Width = 1080;
-        owner.Height = 800;
+        Resize(1080, 800);
         var journal = owner.FindControl<DataGrid>("Journal")!;
         var panel = owner.FindControl<Panel>("ToolWorkspaces")!;
         var menu = owner.FindControl<Menu>("CaptionMenu")!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "_Вид"));
@@ -65,6 +64,13 @@ internal static class MethodSummaryChecks
         IEnumerable<T> Visible<T>() where T : Control => panel.GetVisualDescendants().OfType<T>().Where(item => item.IsEffectivelyVisible);
         Button Find(string name) => Visible<Button>().Single(button => Equals(button.Content, name) || AutomationProperties.GetName(button) == name);
         void Click(string name) => Find(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Resize(double width, double height)
+        {
+            owner.Width = width;
+            owner.Height = height;
+            // A pending compact resize can leave the last rows virtualized when screenshots are disabled.
+            wait(() => Math.Abs(owner.ClientSize.Width - width) <= 1 && Math.Abs(owner.ClientSize.Height - height) <= 1);
+        }
         void Shot(string name)
         {
             owner.UpdateLayout();
@@ -115,13 +121,11 @@ internal static class MethodSummaryChecks
         Check(methods.Rows[0].Path == "/v1/events" && methods.Selected == methods.Rows[0], "Switch keeps selected method and error sort");
         app.ApplyTheme("Midnight");
         Shot("dark");
-        owner.Width = 830;
-        owner.Height = 480;
+        Resize(830, 480);
         app.ApplyTheme("Harbor");
         Shot("narrow");
         Check(list.Bounds.Height > 30 && Find("Шкала").Bounds.Width > 0, "Compact window retains list and display switch");
-        owner.Width = 1080;
-        owner.Height = 800;
+        Resize(1080, 800);
         app.ApplyTheme("Paper");
         Click("Показать вызовы (15)");
         wait(() => Visible<ListBox>().Any(box => box.ItemCount == 15));
@@ -190,7 +194,7 @@ internal static class MethodSummaryChecks
         Shot("methods-long-table");
         CheckLabels();
         Click("Шкала");
-        owner.Width = 830;
+        Resize(830, 800);
         app.ApplyTheme("Midnight");
         Shot("methods-long-timeline");
         CheckLabels();
