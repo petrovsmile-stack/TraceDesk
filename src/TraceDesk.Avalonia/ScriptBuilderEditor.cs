@@ -17,6 +17,7 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         internal readonly List<BuilderStep> Steps = Copy(steps);
         internal readonly Dictionary<Address, List<int>> Related = [];
         internal readonly Dictionary<int, HashSet<int>> Overwritten = [];
+        internal readonly HashSet<BuilderTarget> CollapsedSections = [BuilderTarget.Header];
         internal int Index = steps.Count > 0 ? 0 : -1;
         internal BuilderStep? NewStep;
         internal BuilderStep? Original;
@@ -31,25 +32,25 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
     private readonly Stage request, response;
     private Stage current;
     private bool IsResponse => current == response;
-    private readonly Grid columns = new() { ColumnSpacing = 8 };
+    private readonly Grid columns = new() { ColumnSpacing = 8, RowSpacing = 7, RowDefinitions = new RowDefinitions("*,Auto") };
     private readonly Border actions;
     private readonly StackPanel cards = new() { Spacing = 1 };
-    private readonly Grid overview = new() { RowSpacing = 6 };
     private readonly ContentControl sampleContent = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly TextBlock counts = Line("", "Muted");
     private readonly TextBlock repeats = Line("", "Accent");
+    private readonly TextBlock orderHint = Line("Применяются сверху вниз", "Muted");
+    private readonly TextBox listSearch = Input("", "Поиск подмен");
+    private readonly Button expandList;
+    private readonly Button currentNumber;
     private readonly Button findField;
     private bool editing;
     private readonly StackPanel form = new() { Spacing = 5 };
     private readonly List<Control> actionLabels = [];
-    private readonly StackPanel compactChecks = new() { MaxHeight = 38, ClipToBounds = true };
-    private readonly Button toggleRule;
     private readonly ScrollViewer formScroll;
     private readonly TextBlock sourceTitle = Heading("");
     private readonly TextBlock editorTitle = Heading("");
     private readonly TextBlock result = Note();
-    private TextBlock before = Note();
-    private readonly List<TextBlock> checkResults = [];
+    private readonly List<(TextBlock Mark, SelectableTextBlock Value)> checkResults = [];
     private readonly TextBlock sampleText = Line("");
     private readonly Button requestTab, responseTab, showActions, chooseSample, removeSample, openSample;
     private readonly ScrollViewer changeList;
@@ -72,7 +73,6 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
     private IReadOnlyList<BuilderField> available = [];
     private IReadOnlyList<BuilderField> prepared = [];
     private readonly HashSet<BuilderStep> unsetValues = [];
-    internal Control SampleBar { get; }
     internal event Action? Changed;
     internal event Action? SampleChanged;
     internal int Revision { get; private set; }
@@ -95,26 +95,19 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         response = new(rule.ResponseSteps);
         current = response.Steps.Count > 0 && request.Steps.Count == 0 ? response : request;
         Saved();
-        SampleBar = Columns("*,Auto,Auto,Auto", sampleText,
-            chooseSample = Button("Выбрать образец…", ChooseSample),
-            openSample = Button("В журнал", () => { if (entry != null) openJournal(entry); }),
-            removeSample = IconButton("Close", "Убрать образец", () => Load(null)));
-        SampleBar.Margin = new Thickness(10, 0, 0, 0);
+        editing = current.Steps.Count > 0;
+        (chooseSample, openSample, removeSample) = BuildSampleButtons();
 
         RowDefinitions = new RowDefinitions("Auto,*");
         RowSpacing = 5;
         requestTab = Button("Запрос", () => SelectStage(request));
         responseTab = Button("Ответ", () => SelectStage(response));
         showActions = Button("К образцу", Overview);
-        findField = Button("Найти поле", () => OpenFields(), icon: "Search");
+        findField = Button("Найти поле", OpenFields, icon: "Search");
         quickAdd = Button("Добавить ▾", null, icon: "Add");
         quickAdd.Flyout = AddMenu();
         ToolTip.SetTip(quickAdd, "Добавить заголовок, параметр или другую подмену");
-        toggleRule = Button("Правило", () => ShowRule(!ruleFields.View.IsVisible));
-        toggleRule.IsVisible = compactChecks.IsVisible = false;
-        var tabs = Columns("Auto,Auto,*,Auto,Auto,Auto,Auto", requestTab, responseTab,
-            Line("Проверка на образце · без отправки по сети", "Muted"), toggleRule, findField, showActions, quickAdd);
-        Add(this, tabs, 0);
+        Add(this, BuildHeaderTabs(), 0);
         Add(this, columns, 1);
         copyValue = Button("Копировать значение", () => { if (selectedField != null) CopyField(selectedField); });
         AutomationProperties.SetName(copyValue, "Копировать значение");
@@ -127,55 +120,78 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         result.MaxHeight = 68;
         result.TextTrimming = TextTrimming.CharacterEllipsis;
         var editor = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 6 };
-        Add(editor, Columns("*,Auto", editorTitle, editCommands), 0);
+        currentNumber = Button("", LocateStep);
+        AutomationProperties.SetName(currentNumber, "Показать выбранную подмену в списке");
+        ToolTip.SetTip(currentNumber, "Показать выбранную подмену в списке");
+        Add(editor, Columns("Auto,*,Auto", currentNumber, editorTitle, editCommands), 0);
         Add(editor, formScroll, 1);
-        var outcome = Panel(new StackPanel { Children = { compactChecks, result } });
+        var outcome = Panel(result);
         outcome.Padding = new Thickness(8, 6);
         Add(editor, outcome, 2);
         editPane = Pane(editor);
 
         var list = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 4 };
         changeList = Scroll(cards);
-        foldList = Button("Свернуть", () =>
+        expandList = IconButton("Maximize", "Развернуть список подмен", () =>
+        {
+            fullList = !fullList;
+            collapsed = false;
+            UpdateList();
+            BuildCards();
+            ScrollToStep();
+        });
+        foldList = IconButton("ChevronDown", "Свернуть", () =>
         {
             if (compactView) fullList = !fullList;
             else collapsed = !collapsed;
             UpdateList();
+            BuildCards();
+            ScrollToStep();
         });
-        undo = Button("Отменить", () =>
+        undo = IconButton("Restore", "Отменить", () =>
         {
             var restore = undoAction;
             undoAction = null;
             restore?.Invoke();
-        }, icon: "Restore");
+        });
         ToolTip.SetTip(undo, "Отменить последнее изменение списка");
-        Add(list, Columns("Auto,Auto,*,Auto,Auto,Auto", Heading("Подмены"), counts, repeats,
-            Line("Применяются сверху вниз", "Muted"), undo, foldList), 0);
+        listSearch.Watermark = "Поиск подмен";
+        listSearch.Width = 155;
+        listSearch.TextChanging += (_, _) =>
+        {
+            BuildCards();
+            changeList.Offset = default;
+        };
+        Add(list, Columns("Auto,Auto,*,Auto,Auto,Auto,Auto,Auto", Heading("Подмены"), counts, repeats,
+            orderHint, listSearch, undo, expandList, foldList), 0);
         Add(list, changeList, 1);
         actions = Pane(list);
-        overview.RowDefinitions = new RowDefinitions("*,*");
-        Add(overview, sampleContent, 0);
-        Add(overview, actions, 1);
-        Add(this, overview, 1);
+        Add(columns, sampleContent, 0);
+        Grid.SetColumnSpan(sampleContent, 2);
+        Add(columns, actions, 1);
         Add(columns, sourcePane, 0);
+        Grid.SetRowSpan(sourcePane, 2);
         Add(columns, editPane, 0, 1);
         LayoutColumns(false);
         SizeChanged += (_, e) =>
         {
             bool small = e.NewSize.Width < 980 || e.NewSize.Height < 405;
-            bool compact = e.NewSize.Height < 360;
+            bool compact = e.NewSize.Height < 375;
             if (compact != compactView)
             {
                 compactView = compact;
                 fullList = false;
-                UpdateList();
+                foreach (var label in actionLabels) label.IsVisible = !compact;
+                BuildCards();
             }
             if (narrow != small) LayoutColumns(small);
+            UpdateList();
         };
         KeyDown += (_, e) =>
         {
             if (e.Key != global::Avalonia.Input.Key.Escape || !editing) return;
-            if (current.NewStep != null) CancelStep();
+            if (fullList) { fullList = false; UpdateList(); BuildCards(); }
+            else if (current.NewStep != null) CancelStep();
             else Overview();
             e.Handled = true;
         };
@@ -183,19 +199,7 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
 
     internal void ArrangeHeader(bool builder, double height)
     {
-        bool compact = builder && height is > 0 and < 490;
-        if (toggleRule.IsVisible == compact) return;
-        toggleRule.IsVisible = compactChecks.IsVisible = compact;
-        form.Spacing = compact ? 3 : 5;
-        foreach (var label in actionLabels) label.IsVisible = !compact;
-        ShowRule(!compact);
-    }
-
-    private void ShowRule(bool show)
-    {
-        ruleFields.View.IsVisible = show;
-        UpdateSampleText();
-        toggleRule.Content = show ? "Скрыть правило" : "Правило";
+        form.Spacing = builder && height is > 0 and < 490 ? 3 : 5;
     }
 
     private static ScrollViewer Scroll(Control child) => new()
@@ -236,10 +240,10 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
     private void LayoutColumns(bool small)
     {
         narrow = small;
-        columns.ColumnDefinitions = new ColumnDefinitions(small ? "31*,69*" : "34*,66*");
+        columns.ColumnDefinitions = new ColumnDefinitions(small ? "33*,67*" : "34*,66*");
         UpdateTabs();
         if (editing) FieldCommands();
-        else BuildCards();
+        BuildCards();
     }
 
     private void Overview()
@@ -247,35 +251,79 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         if (current.NewStep != null) return;
         if (current.Active is { } step) current.Original = Copy(step);
         editing = false;
+        fullList = false;
+        listSearch.Text = "";
         selectedField = null;
         advanced = null;
         Rebuild();
         findField.Focus();
     }
 
-    private void OpenFields(BuilderTarget? group = null)
+    private void OpenFields()
     {
         editing = true;
-        if (group.HasValue) hiddenGroups.Remove(group.Value);
+        fullList = false;
         search.Text = "";
         Rebuild();
+        if (current.Active == null) tree.ScrollIntoView(0);
         search.IsVisible = true;
         search.Focus();
     }
 
     private void UpdateList()
     {
-        int total = request.Steps.Count + response.Steps.Count;
-        undo.IsVisible = undoAction != null;
+        int total = editing ? current.Steps.Count : request.Steps.Count + response.Steps.Count;
+        undo.IsVisible = undoAction != null && !Adding;
         actions.IsVisible = total > 0 || undo.IsVisible;
-        bool focusList = compactView && fullList && total > 0;
-        sampleContent.IsVisible = !focusList;
+        bool focusList = fullList && total > 0;
+        bool split = editing && !(focusList && compactView);
+        sourcePane.IsVisible = split;
+        editPane.IsVisible = editing && !focusList;
+        sampleContent.IsVisible = !editing && !focusList;
+        Grid.SetColumn(actions, split ? 1 : 0);
+        Grid.SetColumnSpan(actions, split ? 1 : 2);
         changeList.IsVisible = total > 0 && (compactView ? focusList : !collapsed);
-        foldList.IsVisible = total > 0;
-        overview.RowDefinitions[0].Height = focusList ? GridLength.Auto : GridLength.Star;
-        overview.RowDefinitions[1].Height = !changeList.IsVisible || total == 0 ? GridLength.Auto : GridLength.Star;
-        overview.RowDefinitions[1].MaxHeight = compactView ? double.PositiveInfinity : 60 + 31 * total + 25 * (request.Steps.Count > 0 && response.Steps.Count > 0 ? 2 : 1);
-        foldList.Content = focusList ? "К образцу" : changeList.IsVisible ? "Свернуть" : $"Развернуть ({total})";
+        foldList.IsVisible = total > 0 && (!focusList || compactView);
+        expandList.IsVisible = !compactView && changeList.IsVisible;
+        listSearch.IsVisible = changeList.IsVisible;
+        listSearch.Width = narrow ? 124 : 155;
+        orderHint.IsVisible = !editing || Bounds.Width >= 1070 && undoAction == null;
+        repeats.IsVisible = !editing;
+        currentNumber.IsVisible = editing && current.NewStep == null && current.Index >= 0;
+        currentNumber.Content = $"№{current.Index + 1}";
+        columns.RowSpacing = actions.IsVisible && !focusList ? 7 : 0;
+        columns.RowDefinitions[0].Height = focusList ? GridLength.Auto : GridLength.Star;
+        var listRow = columns.RowDefinitions[1];
+        listRow.Height = focusList ? GridLength.Star : changeList.IsVisible && editing
+            ? new GridLength(Math.Clamp((Bounds.Height - 36) * 0.41, 136, 218)) : GridLength.Auto;
+        listRow.MaxHeight = !editing && !focusList && changeList.IsVisible
+            ? Math.Clamp((Bounds.Height - 36) * 0.52, 136, 250) : double.PositiveInfinity;
+        string title = focusList ? "К редактору" : changeList.IsVisible ? "Свернуть" : $"Развернуть ({total})";
+        foldList.Content = !compactView && changeList.IsVisible
+            ? new IconGlyph { Kind = "ChevronDown", Width = 14, Height = 14 } : title;
+        foldList.Classes.Set("iconOnly", !compactView && changeList.IsVisible);
+        AutomationProperties.SetName(foldList, title);
+        ToolTip.SetTip(foldList, title);
+        ((IconGlyph)expandList.Content!).Kind = focusList ? "RestoreSize" : "Maximize";
+        string expandLabel = focusList ? "К редактору" : "Развернуть список подмен";
+        AutomationProperties.SetName(expandList, expandLabel);
+        ToolTip.SetTip(expandList, expandLabel);
+    }
+
+    private void LocateStep()
+    {
+        listSearch.Text = "";
+        collapsed = false;
+        fullList = compactView;
+        UpdateList();
+        BuildCards();
+        ScrollToStep();
+    }
+
+    private void ScrollToStep()
+    {
+        if (editing && changeList.IsVisible && linkedRows.TryGetValue(current.Index, out var row))
+            global::Avalonia.Threading.Dispatcher.UIThread.Post(() => row.BringIntoView(), global::Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
     internal static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(value))!;
@@ -315,12 +363,14 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         if (stage == current) return;
         current = stage;
         fullList = false;
-        RevealActive();
         selectedField = null;
+        display = null;
+        listSearch.Text = "";
         available = prepared = [];
         search.Text = "";
         preview = null;
-        editing = current.NewStep != null;
+        editing = current.Active != null;
+        RevealActive();
         collection = null;
         Rebuild();
     }
@@ -331,41 +381,43 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         responseTab.Content = $"Ответ ({response.Steps.Count})";
         requestTab.Classes.Set("primary", !IsResponse);
         responseTab.Classes.Set("primary", IsResponse);
-        columns.IsVisible = showActions.IsVisible = editing;
-        overview.IsVisible = !editing;
+        showActions.IsVisible = editing;
         findField.IsVisible = !editing && sample != null;
         requestTab.IsEnabled = responseTab.IsEnabled = current.NewStep == null;
         quickAdd.IsEnabled = showActions.IsEnabled = current.NewStep == null;
         UpdateList();
     }
 
-    private void Rebuild(bool changed = false)
+    private void Rebuild(bool changed = false, bool keepUndo = false)
     {
         preview = null;
         invalidDraft = null;
         UpdateTabs();
+        BuildCards();
         if (editing)
         {
             sampleContent.Content = null;
-            display = null;
             BuildForm();
             ShowFields();
         }
         else
         {
-            BuildCards();
             display = null;
             ShowOverview();
         }
-        Schedule(changed);
+        Schedule(changed, keepUndo);
     }
 
-    private void Schedule(bool changed = true)
+    private void Schedule(bool changed = true, bool keepUndo = false)
     {
         if (changed && current.NewStep == null)
         {
             Revision++;
-            if (editing) undoAction = null;
+            if (editing && !keepUndo && undoAction != null)
+            {
+                undoAction = null;
+                UpdateList();
+            }
         }
         if (changed || current.NewStep != null) Changed?.Invoke();
         if (disposed || !active) return;
@@ -374,8 +426,7 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         computing = new CancellationTokenSource();
         preview = null;
         invalidDraft = null;
-        foreach (var check in checkResults) check.Text = "";
-        compactChecks.Children.Clear();
+        ClearConditionResults();
         if (editing && current.Active is { } step)
         {
             try { ValidateStep(step); }
@@ -434,10 +485,14 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
                 IReadOnlyList<BuilderField> sent = !view && reply && run.Request != null
                     ? ScriptBuilder.Fields(run.Request, false, shot!.RequestPartial) : [];
                 var final = reply ? run.Response : run.Request;
-                var table = view && final != null
-                    ? BuildSample(fields, ScriptBuilder.Fields(final, reply, reply ? shot!.ResponsePartial : shot!.RequestPartial), token)
-                    : null;
-                return (run, fields, sent, table);
+                var original = reply ? shot?.Response : shot?.Request;
+                bool partial = (reply ? shot?.ResponsePartial : shot?.RequestPartial) == true;
+                IReadOnlyList<BuilderField> originalFields = original == null ? [] :
+                    (reply ? resIndex : reqIndex) <= 0 ? fields : ScriptBuilder.Fields(original, reply, partial);
+                IReadOnlyList<BuilderField> finalFields = final == null ? [] : ScriptBuilder.Fields(final, reply, partial);
+                var table = final == null ? null : BuildSample(originalFields, finalFields, token);
+                var treeFields = view ? null : BuildTreeFields(originalFields, finalFields, token);
+                return (run, fields, sent, table, treeFields);
             }, token);
             if (token.IsCancellationRequested || disposed) return;
             preview = completed.run;
@@ -445,16 +500,17 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
             TraceChanges(response, preview.ResponseSteps);
             available = completed.fields;
             prepared = completed.sent;
+            display = completed.table;
+            BuildCards();
             if (editing)
             {
+                SetTreeFields(completed.treeFields!);
                 ShowFields();
                 ShowResult();
             }
             else
             {
-                display = completed.table;
                 ShowOverview();
-                BuildCards();
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

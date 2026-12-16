@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Threading;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -23,6 +24,9 @@ internal sealed partial class ScriptBuilderEditor
     private static bool Replace(BuilderOperation op) => op is BuilderOperation.ReplaceFirst or BuilderOperation.ReplaceAll or BuilderOperation.RegexReplace;
     private static bool Typed(BuilderStep s) => s.Target == BuilderTarget.Json && s.Operation is
         BuilderOperation.Set or BuilderOperation.Add or BuilderOperation.Upsert or BuilderOperation.Append;
+    private static bool CanUseValueForm(BuilderStep step) => CanSimplify(step) ||
+        step.Operation == BuilderOperation.Set && (step.Target is BuilderTarget.Host or BuilderTarget.Path ||
+            Repeated(step.Target) && step.Name.Length != 0);
     private static bool NeedsValue(BuilderStep s) => s.Operation != BuilderOperation.Remove && !(Typed(s) && s.ValueType == "Null");
     private static BuilderTarget[] Targets(bool responseOnly) => responseOnly ?
         [BuilderTarget.Json, BuilderTarget.Header, BuilderTarget.Body, BuilderTarget.Form] : Enum.GetValues<BuilderTarget>();
@@ -42,10 +46,15 @@ internal sealed partial class ScriptBuilderEditor
         int at = Math.Max(0, Array.IndexOf(options, currentValue));
         var box = Choices(items, items[at], name);
         box.HorizontalAlignment = HorizontalAlignment.Stretch;
+        box.Bind(ComboBox.BorderBrushProperty, new DynamicResourceExtension("InputLine"));
+        ToolTip.SetTip(box, items[at]);
         box.SelectionChanged += (_, _) =>
         {
             if (box.SelectedIndex >= 0 && box.SelectedIndex < options.Length)
+            {
+                ToolTip.SetTip(box, items[box.SelectedIndex]);
                 change(options[box.SelectedIndex]);
+            }
         };
         return box;
     }
@@ -70,7 +79,7 @@ internal sealed partial class ScriptBuilderEditor
 
     private NumericUpDown Occurrence(int value, Action<int> set)
     {
-        var number = new NumericUpDown { Minimum = 0, Maximum = int.MaxValue, Value = value,
+        var number = new NumericUpDown { Classes = { "builderOccurrence" }, Minimum = 0, Maximum = int.MaxValue, Value = value,
             Increment = 1, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTip.SetTip(number, "0 — все вхождения, 1 — первое, 2 — второе и т. д.");
         AutomationProperties.SetName(number, "Номер вхождения · 0 для всех");
@@ -90,52 +99,68 @@ internal sealed partial class ScriptBuilderEditor
         confirmStep = null;
         editCommands.Children.Clear();
         checkResults.Clear();
-        before = Note();
+        previousField = null;
+        AutomationProperties.SetName(editorTitle, "Что изменить");
         var step = current.Active;
         bool adding = current.NewStep != null;
         if (step == null)
         {
-            editorTitle.Text = "Новое изменение";
-            form.Children.Add(Heading("Что изменить"));
-            form.Children.Add(Note("Выберите поле слева и нажмите «Изменить» или воспользуйтесь кнопкой «Ввести вручную»."));
-            form.Children.Add(Heading("На какое значение"));
-            form.Children.Add(Note("Введите новое значение для выбранного поля."));
-            form.Children.Add(Heading("При каких условиях"));
-            form.Children.Add(Note("Можно менять поле всегда или только в подходящих записях, например по номеру счёта."));
+            editorTitle.Text = "Новая подмена";
+            ToolTip.SetTip(editorTitle, null);
+            form.Children.Add(Heading("Что изменить?"));
+            form.Children.Add(Note("Нажмите значение в образце или выберите «Добавить»."));
+            if (current.Steps.Count > 0) form.Children.Add(Note("Для редактирования выберите подмену в списке ниже."));
             return;
         }
 
-        editorTitle.Text = adding ? "Новое изменение" : $"Изменение {DisplayPath(step)}";
-        ToolTip.SetTip(editorTitle, editorTitle.Text);
-        if (adding)
-        {
-            editCommands.Children.Add(Button("Отмена", CancelStep));
-            editCommands.Children.Add(confirmStep = Button("Добавить изменение", ConfirmStep, primary: true));
-        }
-        else
-        {
-            editCommands.Children.Add(Button("Отменить изменения", UndoStep, icon: "Restore"));
-            editCommands.Children.Add(confirmStep = Button("Применить", Overview, primary: true));
-        }
+        bool simple = CanUseValueForm(step) && advanced != step;
+        editorTitle.Text = simple ? $"Изменить {DisplayPath(step)}" : adding ? "Новая подмена" : StepTitle(step);
+        ToolTip.SetTip(editorTitle, simple && step.Target == BuilderTarget.Json ? step.Name : editorTitle.Text);
+        var cancel = Button("Отмена", adding ? CancelStep : UndoStep);
+        cancel.Classes.Add("command");
+        ToolTip.SetTip(cancel, adding ? "Отменить создание подмены" : "Отменить изменения этой подмены");
+        if (!adding) AutomationProperties.SetName(cancel, "Отменить изменения");
+        editCommands.Children.Add(cancel);
+        confirmStep = Button(adding ? "Добавить" : "Применить", adding ? ConfirmStep : ApplyStepEdits,
+            primary: true, icon: "Check");
+        if (adding) AutomationProperties.SetName(confirmStep, "Добавить изменение");
+        editCommands.Children.Add(confirmStep);
 
-        bool simple = CanSimplify(step) && advanced != step;
         if (simple) BuildSimpleChange(step);
         else BuildAdvanced(step);
-        var commands = new WrapPanel { ItemSpacing = 6, LineSpacing = 5 };
-        if (!pendingScope.Contains(step)) commands.Children.Add(BuildConditions(step, simple));
+        var commands = new WrapPanel { ItemSpacing = 5, LineSpacing = 3 };
+        if (!pendingScope.Contains(step))
+        {
+            var add = BuildConditions(step, simple);
+            add.Classes.Add("command");
+            add.Bind(global::Avalonia.Controls.Button.ForegroundProperty, new DynamicResourceExtension("Accent"));
+            commands.Children.Add(add);
+        }
         if (simple && Member(step) is { Index: null } member && sample != null)
-            commands.Children.Add(Button("Выбрать по позиции…", () => PickPosition(step, member)));
-        if (CanSimplify(step))
-            commands.Children.Add(Button(simple ? "Другие настройки…" : "Свернуть настройки", () =>
+        {
+            var position = Button("По позиции…", () => PickPosition(step, member));
+            position.Classes.Add("command");
+            AutomationProperties.SetName(position, "Выбрать по позиции…");
+            ToolTip.SetTip(position, "Выбрать по позиции в массиве вместо условий по полям записи");
+            commands.Children.Add(position);
+        }
+        if (CanUseValueForm(step))
+        {
+            var settings = Button(simple ? "Другие настройки" : "Свернуть настройки", () =>
             {
                 advanced = simple ? step : null;
                 Rebuild();
-            }));
-        if (commands.Children.Count > 0) form.Children.Add(commands);
+            }, icon: "Settings");
+            settings.Classes.Add("command");
+            if (simple) AutomationProperties.SetName(settings, "Другие настройки…");
+            form.Children.Add(Columns("*,Auto", commands, settings));
+        }
+        else if (commands.Children.Count > 0) form.Children.Add(commands);
     }
 
     private void BuildAdvanced(BuilderStep step)
     {
+        var before = PreviousValue(simple: false);
         var target = Select(Targets(IsResponse), step.Target, TargetLabel, "Объект изменения", t =>
         {
             pendingScope.Remove(step);
@@ -153,8 +178,8 @@ internal sealed partial class ScriptBuilderEditor
             op => step.Target == BuilderTarget.Body && op == BuilderOperation.Remove ? "Очистить тело" : OperationTitles[(int)op],
             "Как изменить", op =>
             {
-            step.Operation = op;
-            if (op == BuilderOperation.Add) step.Occurrence = 0;
+                step.Operation = op;
+                if (op == BuilderOperation.Add) step.Occurrence = 0;
                 if (!Typed(step)) step.ValueType = "String";
                 Rebuild(true);
             });
@@ -162,7 +187,7 @@ internal sealed partial class ScriptBuilderEditor
         var operationField = Field("Как изменить", operation);
         actionLabels.Add(targetField.Children[0]);
         actionLabels.Add(operationField.Children[0]);
-        foreach (var label in actionLabels) label.IsVisible = !toggleRule.IsVisible;
+        foreach (var label in actionLabels) label.IsVisible = !compactView;
         form.Children.Add(Columns("1*,1.4*", targetField, operationField));
 
         Grid? pair = null;
@@ -190,15 +215,11 @@ internal sealed partial class ScriptBuilderEditor
             if (Typed(step) && step.ValueType is not ("Object" or "Array") && step.Filter == null)
                 form.Children.Add(pair = Columns("1*,1.12*", property));
             else form.Children.Add(Repeated(step.Target) && step.Operation != BuilderOperation.Add
-                    ? Columns("*,125", property, Field("Вхождение · 0 все", Occurrence(step.Occurrence, value => step.Occurrence = value)))
+                    ? Columns("*,125", property, Field("Вхождение · 0 = все", Occurrence(step.Occurrence, value => step.Occurrence = value)))
                     : property);
             if (step.Target == BuilderTarget.Json) ArrayTools(step, name);
         }
-        else if (step.Target == BuilderTarget.Host)
-            form.Children.Add(Note("Схема и порт сохранятся, Host обновится автоматически. " +
-                "Новый сервер получит тело запроса, Cookie и данные авторизации, если вы их не удалите."));
-        else if (step.Target == BuilderTarget.Path)
-            form.Children.Add(Note("Путь начинается с / и не включает параметры URL."));
+        else AddressNote(step);
 
         if (Replace(step.Operation))
             form.Children.Add(Field(step.Operation == BuilderOperation.RegexReplace ? "Регулярное выражение" : "Найти",
@@ -246,12 +267,21 @@ internal sealed partial class ScriptBuilderEditor
         }
     }
 
+    private void AddressNote(BuilderStep step)
+    {
+        if (step.Target == BuilderTarget.Host)
+            form.Children.Add(Note("Схема и порт сохранятся, Host обновится автоматически. " +
+                "Новый сервер получит тело запроса, Cookie и данные авторизации, если вы их не удалите."));
+        else if (step.Target == BuilderTarget.Path)
+            form.Children.Add(Note("Путь начинается с / и не включает параметры URL."));
+    }
+
     private Button BuildConditions(BuilderStep step, bool simple)
     {
         bool records = Member(step) is { Index: null };
         var mode = Select(Enum.GetValues<BuilderMode>(), step.Mode, m => m switch
         {
-            BuilderMode.All => "Все условия (И)", BuilderMode.Any => "Любое условие (ИЛИ)", _ => "Всегда"
+            BuilderMode.All => "Все (И)", BuilderMode.Any => "Любое (ИЛИ)", _ => "Всегда"
         }, "При каких условиях", m =>
         {
             step.Mode = m;
@@ -259,16 +289,19 @@ internal sealed partial class ScriptBuilderEditor
                 step.Conditions.Add(new BuilderCondition { ValueType = step.ValueType });
             Rebuild(true);
         });
-        var heading = Heading("При каких условиях");
-        if (simple && step.Mode == BuilderMode.Always)
-            form.Children.Add(Columns("*,Auto", heading, Note(records ? "Во всех записях" : "Всегда")));
-        else if (simple && step.Conditions.Count == 1)
-            form.Children.Add(heading);
-        else form.Children.Add(Columns("*,Auto", heading, mode));
+        mode.IsVisible = !simple || step.Conditions.Count > 1 || step.Mode == BuilderMode.Always && step.Conditions.Count != 0;
+        var scope = step.Mode == BuilderMode.Always ? records ? "Во всех записях" : mode.IsVisible ? "" : "Всегда" :
+            records && step.Conditions.Any(c => c.Source == BuilderSource.Item) ? "Для одной и той же записи" : "";
+        var heading = Columns("Auto,Auto,*", Heading("Условия"), mode, Line(scope, "Muted"));
+        heading.Margin = new Thickness(0, 5, 0, 0);
+        form.Children.Add(heading);
         if (step.Mode != BuilderMode.Always)
         {
+            form.Children.Add(Columns(ConditionWidths,
+                Line(simple ? "Поле" : "Источник", "Muted"), Line("Сравнение", "Muted"),
+                Line("Значение", "Muted"), Line("Тип", "Muted"), Line("В образце", "Muted")));
             foreach (var condition in step.Conditions)
-                form.Children.Add(ConditionRow(step, condition, false));
+                form.Children.Add(ConditionRow(step, condition, false, simple));
         }
         return Button("Добавить условие", async () =>
         {
@@ -296,7 +329,7 @@ internal sealed partial class ScriptBuilderEditor
         "Object" => "Объект", "Array" => "Массив", _ => type
     };
 
-    private Grid TypedInput(TextBox input, string type, string label, Action<string> set, Action clear)
+    private ComboBox TypePicker(TextBox input, string type, string label, Action<string> set, Action clear)
     {
         bool typing = false;
         var picker = Select(ValueTypes, type, TypeLabel, label, next =>
@@ -326,18 +359,11 @@ internal sealed partial class ScriptBuilderEditor
                 Schedule();
             };
         }
-        return Columns("*,104", input, picker);
+        return picker;
     }
 
-    private Control ConditionValue(BuilderCondition condition)
-    {
-        bool typed = condition.Operator is BuilderOperator.Equal or BuilderOperator.NotEqual;
-        var expected = Edit(typed && condition.ValueType == "Null" ? "" : condition.Value,
-            "Значение условия", x => condition.Value = x);
-        expected.Watermark = "Значение";
-        return typed ? TypedInput(expected, condition.ValueType, "Тип условия",
-            x => condition.ValueType = x, () => condition.Value = "") : expected;
-    }
+    private Grid TypedInput(TextBox input, string type, string label, Action<string> set, Action clear) =>
+        Columns("*,104", input, TypePicker(input, type, label, set, clear));
 
     private void ArrayTools(BuilderStep step, TextBox name)
     {
@@ -408,7 +434,7 @@ internal sealed partial class ScriptBuilderEditor
         condition.Value = "";
     }
 
-    private Control ConditionRow(BuilderStep step, BuilderCondition condition, bool filter)
+    private Control ConditionRow(BuilderStep step, BuilderCondition condition, bool filter, bool simple = false)
     {
         var panel = new StackPanel { Spacing = 4 };
         var sources = Enum.GetValues<BuilderSource>().Where(s => s switch
@@ -424,7 +450,7 @@ internal sealed partial class ScriptBuilderEditor
             BuilderSource.Item => "Поле этой записи",
             _ => filter ? "Поле элемента" : IsResponse ? "Поле ответа" : "Поле запроса"
         };
-        var source = Select(sources, condition.Source, Source, "Источник условия", x =>
+        void SetSource(BuilderSource x)
         {
             condition.Source = x;
             condition.Target = BuilderTarget.Json;
@@ -432,7 +458,9 @@ internal sealed partial class ScriptBuilderEditor
             condition.Occurrence = 0;
             condition.ValueType = x == BuilderSource.Current ? step.ValueType : "String";
             Rebuild(true);
-        });
+        }
+        Control source = simple ? ConditionField(step, condition, () => SetSource(BuilderSource.Current)) :
+            Select(sources, condition.Source, Source, "Источник условия", SetSource);
         var remove = IconButton("Close", filter ? "Снять отбор" : "Удалить условие", () =>
         {
             if (filter) step.Filter = null;
@@ -444,20 +472,14 @@ internal sealed partial class ScriptBuilderEditor
             Rebuild(true);
         });
 
-        if (condition.Source == BuilderSource.Item && condition.Name.Length > 0 && advanced != step &&
-            CanSimplify(step) && Member(step) is { Index: null })
-            return RecordCondition(step, condition, remove);
         var op = Select(Enum.GetValues<BuilderOperator>(), condition.Operator, x => OperatorTitles[(int)x], "Проверка", x =>
         {
             condition.Operator = x;
             Rebuild(true);
         });
-        if (condition.Operator is BuilderOperator.Exists or BuilderOperator.Missing)
-            panel.Children.Add(Columns("*,*,Auto", source, op, remove));
-        else
-        {
-            panel.Children.Add(Columns("1.25*,1.05*,1.9*,Auto", source, op, ConditionValue(condition), remove));
-        }
+        var line = ConditionLine(condition, source, op, remove, filter);
+        if (simple || !filter && condition.Source == BuilderSource.Current) return line;
+        panel.Children.Add(line);
         if (condition.Source != BuilderSource.Current)
         {
             var name = Edit(condition.Name, "Поле условия", x => condition.Name = x);
@@ -476,24 +498,19 @@ internal sealed partial class ScriptBuilderEditor
                     });
                 var pick = IconButton("Search", "Выбрать поле условия из образца", async () =>
                 {
-                    if (await PickField(condition.Source == BuilderSource.Request) is not { } f || disposed) return;
+                    if (await PickField(condition.Source == BuilderSource.Request) is not { } f || disposed || current.Active != step) return;
                     SetConditionField(step, condition, f);
                     Rebuild(true);
                 });
                 if (Repeated(condition.Target))
-                    panel.Children.Add(Columns("1.2*,1.5*,76,Auto", kind, name,
+                    panel.Children.Add(Columns("1.2*,1.5*,104,Auto", kind, name,
                         Occurrence(condition.Occurrence, x => condition.Occurrence = x), pick));
                 else if (Named(condition.Target)) panel.Children.Add(Columns("1*,1.65*,Auto", kind, name, pick));
                 else panel.Children.Add(Columns("*,Auto", kind, pick));
             }
         }
 
-        if (!filter)
-        {
-            var feedback = Line("");
-            panel.Children.Add(feedback);
-            checkResults.Add(feedback);
-        }
+        if (!filter) return panel;
         var card = Panel(panel);
         card.Padding = new Thickness(7, 5);
         return card;

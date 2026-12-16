@@ -27,12 +27,12 @@ internal sealed partial class ScriptBuilderEditor
     {
         if (sample == null || entry == null) return;
         var request = sample.Request;
-        string description = $"Образец № {entry.Id}  ·  {request.Method}  ·  {entry.JournalStatus}";
-        if (!ruleFields.View.IsVisible || ruleFields.Url != request.Url)
-            description += $"  ·  {request.Url}";
+        string description = $"Образец № {entry.Id}  ·  {entry.JournalStatus}";
+        if (ruleFields.Url != request.Url || (ruleFields.MethodValue != "ANY" && ruleFields.MethodValue != request.Method))
+            description += $"  ·  {request.Method}  {request.Url}";
         if (sample.RequestPartial || sample.ResponsePartial) description = "Неполное тело · " + description;
         Message(sampleText, description, "Ink");
-        ToolTip.SetTip(sampleText, sample.Description);
+        ToolTip.SetTip(chooseSample, "Выбрать другой образец из журнала\n" + sample.Description);
     }
 
     private async void Load(Exchange? source)
@@ -48,14 +48,14 @@ internal sealed partial class ScriptBuilderEditor
         display = null;
         collection = null;
         SampleChanged?.Invoke();
-        selectedField = null;
+        draftSource = selectedField = null;
         available = prepared = [];
         preview = null;
         search.Text = "";
         openSample.IsVisible = removeSample.IsVisible = false;
-        chooseSample.Content = "Выбрать образец…";
-        Message(sampleText, source == null ? "Без образца · ручной ввод" : "Загрузка образца…");
-        ToolTip.SetTip(sampleText, null);
+        AutomationProperties.SetName(chooseSample, "Выбрать образец…");
+        ToolTip.SetTip(chooseSample, "Выбрать образец из журнала для проверки без отправки по сети");
+        Message(sampleText, source == null ? "Выбрать образец…" : "Загрузка образца…");
         Rebuild();
         if (source == null) return;
         try
@@ -68,7 +68,7 @@ internal sealed partial class ScriptBuilderEditor
             SampleChanged?.Invoke();
             UpdateSampleText();
             openSample.IsVisible = removeSample.IsVisible = true;
-            chooseSample.Content = "Выбрать другой…";
+            AutomationProperties.SetName(chooseSample, "Выбрать другой…");
             if (snapshot.Local && IsResponse) Rebuild();
             else Schedule(false);
         }

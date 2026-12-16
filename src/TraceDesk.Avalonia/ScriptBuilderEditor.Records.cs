@@ -1,5 +1,4 @@
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using TraceDesk.Core;
@@ -114,19 +113,8 @@ internal sealed partial class ScriptBuilderEditor
     private void BuildSimpleChange(BuilderStep step)
     {
         var member = Member(step);
-        var field = Input(member?.Field ?? step.Name, "Что изменить");
-        field.IsReadOnly = true;
-        ToolTip.SetTip(field, step.Name);
-        var value = Edit(step.ValueType == "Null" ? "" : step.Value, "На какое значение", text =>
-        {
-            step.Value = text;
-            if (text.Length == 0) unsetValues.Add(step);
-            else unsetValues.Remove(step);
-        });
-        var typed = TypedInput(value, step.ValueType, "Тип нового значения", x => step.ValueType = x,
-            () => ClearReplacement(step));
-        form.Children.Add(Columns("1*,1.35*", Field("Что изменить", field), Field("На какое значение", typed)));
-        form.Children.Add(before);
+        BuildValueRow(step);
+        AddressNote(step);
         if (member != null)
         {
             if (member.Collection.Length > 0) form.Children.Add(Note("Список · " + member.Collection));
@@ -186,7 +174,8 @@ internal sealed partial class ScriptBuilderEditor
 
     private BuilderField[] RecordFields(ArrayField member)
     {
-        int? index = member.Index ?? Results?.ElementAtOrDefault(current.PreviewIndex)?.FirstItemIndex;
+        int? index = member.Index ?? TreeRecordIndex(member.Collection) ??
+            Results?.ElementAtOrDefault(current.PreviewIndex)?.FirstItemIndex;
         var fields = new List<BuilderField>();
         string prefix = member.Collection + (index.HasValue ? $"[{index}]" : "[");
         foreach (var f in available)
@@ -241,38 +230,14 @@ internal sealed partial class ScriptBuilderEditor
         else UseField(condition, field);
     }
 
-    private Control RecordCondition(BuilderStep step, BuilderCondition condition, Button remove)
+    private async void PickRecordCondition(BuilderStep step, BuilderCondition condition)
     {
-        var field = Button(Short(condition.Name, 32), async () =>
-        {
-            if (Member(step) is not { } member) return;
-            var selected = await PickField(false, records: RecordFields(member));
-            if (selected == null || disposed || current.Active != step) return;
-            UseField(condition, selected);
-            condition.Value = selected.Value;
-            Rebuild(true);
-        });
-        field.HorizontalAlignment = HorizontalAlignment.Stretch;
-        field.HorizontalContentAlignment = HorizontalAlignment.Left;
-        field.Content = Columns("*,Auto", Line(condition.Name, "TreeKey"), Label("▾"));
-        AutomationProperties.SetName(field, "Выбрать поле этой записи");
-        ToolTip.SetTip(field, condition.Name);
-        var op = Select(Enum.GetValues<BuilderOperator>(), condition.Operator, x => OperatorTitles[(int)x], "Проверка", x =>
-        {
-            condition.Operator = x;
-            Rebuild(true);
-        });
-        Control row;
-        if (condition.Operator is BuilderOperator.Exists or BuilderOperator.Missing)
-            row = Columns("*,*,Auto", field, op, remove);
-        else
-        {
-            row = Columns("1.25*,1.05*,1.9*,Auto", field, op, ConditionValue(condition), remove);
-        }
-        var feedback = Line("");
-        checkResults.Add(feedback);
-        var panel = Panel(new StackPanel { Spacing = 4, Children = { row, feedback } });
-        panel.Padding = new Thickness(7, 5);
-        return panel;
+        if (Member(step) is not { } member) return;
+        var selected = await PickField(false, records: RecordFields(member));
+        if (selected == null || disposed || current.Active != step) return;
+        UseField(condition, selected);
+        condition.Value = selected.Value;
+        condition.Source = BuilderSource.Item;
+        Rebuild(true);
     }
 }

@@ -27,12 +27,17 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
     {
         this.engine = engine;
         Margin = new Thickness(12, 8, 12, 10);
-        RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto");
+        RowDefinitions = new RowDefinitions("Auto,*,Auto");
         RowSpacing = 8;
         var fields = new ToolRuleFields(rule, rule.Pattern, rule.MatchKind, script: true);
         var warning = new ToolDisabledWarning(engine, RuleTool.Scripts, _ => fields.Enabled.IsChecked == true);
         fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
-        Add(this, new StackPanel { Spacing = 6, Children = { fields.View, warning } }, 0);
+        var header = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto"), ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        warning.Margin = new Thickness(0, 6, 0, 0);
+        Grid.SetColumnSpan(warning, 2);
+        Add(header, fields.View, 0);
+        Add(header, warning, 1);
+        Add(this, header, 0);
 
         var request = new ToolTextEditor("Код обработчика запроса", editable: true, "JavaScript", lineNumbers: true) { Text = rule.RequestCode };
         var response = new ToolTextEditor("Код обработчика ответа", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ResponseCode };
@@ -89,17 +94,19 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             editor.Document.Replace(editor.SelectionStart, editor.SelectionLength, snippet + Environment.NewLine);
             editor.Focus();
         });
-        var selectors = Row(Label("Формат"), format, examples, openFile, onRequest, onResponse);
+        var formatLabel = Label("Формат");
+        var selectors = Row(formatLabel, format, examples, openFile, onRequest, onResponse);
         void UpdateExamples() => examples.IsEnabled = !IsProxyman() || onRequest.IsChecked == true || onResponse.IsChecked == true;
         onRequest.IsCheckedChanged += (_, _) => UpdateExamples();
         onResponse.IsCheckedChanged += (_, _) => UpdateExamples();
         DockPanel.SetDock(selectors, Dock.Left);
         help.Margin = new Thickness(8, 0, 0, 0);
         formatBar.Children.Add(selectors);
+        formatBar.Children.Add(help);
         var formatPanel = Panel(formatBar);
+        formatPanel.VerticalAlignment = VerticalAlignment.Top;
+        Add(header, formatPanel, 2);
         builder = new ScriptBuilderEditor(owner, rule, fields, source, journal, openJournal);
-        formatBar.Children.Add(new Grid { Children = { help, builder.SampleBar } });
-        Add(this, formatPanel, 1);
 
         bool IsProxyman() => Equals(format.SelectedItem, ScriptRule.ProxymanFormat);
         bool IsBuilder() => Equals(format.SelectedItem, builderLabel);
@@ -114,10 +121,15 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             var updated = ReadRule();
             Validate(updated);
             openExampleDraft(ScriptBuilder.Export(updated), builder.SampleEntry);
-        }));
+        }), icon: "Script");
         var previewButton = Button("Пробный запуск…", Preview);
-        void UpdatePreviewButton() => previewButton.Content = IsBuilder() && builder.HasSample
-            ? "Сравнить до и после" : "Пробный запуск…";
+        void UpdatePreviewButton()
+        {
+            bool compare = IsBuilder() && builder.HasSample;
+            previewButton.Content = compare ? Row(new IconGlyph { Kind = "Compare" }, Label("Сравнить")) : "Пробный запуск…";
+            AutomationProperties.SetName(previewButton, compare ? "Сравнить до и после" : "Пробный запуск…");
+            ToolTip.SetTip(previewButton, compare ? "Сравнить до и после" : null);
+        }
         builder.SampleChanged += UpdatePreviewButton;
         void SetFormat()
         {
@@ -125,9 +137,14 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             bool visual = IsBuilder();
             fields.UseCompactHeader(visual);
             builder.ArrangeHeader(visual, Bounds.Height);
+            Grid.SetRow(formatPanel, visual ? 0 : 2);
+            Grid.SetColumnSpan(formatPanel, visual ? 1 : 2);
+            Grid.SetColumn(fields.View, visual ? 1 : 0);
+            Grid.SetColumnSpan(fields.View, visual ? 1 : 2);
+            formatPanel.Margin = visual ? new Thickness(0, 0, 6, 0) : new Thickness(0, 8, 0, 0);
             formatPanel.Padding = visual ? new Thickness(8, 3) : new Thickness(12, 9);
-            workspace.IsVisible = help.IsVisible = examples.IsVisible = validate.IsVisible = !visual;
-            builder.IsVisible = builder.SampleBar.IsVisible = export.IsVisible = visual;
+            workspace.IsVisible = formatLabel.IsVisible = help.IsVisible = examples.IsVisible = validate.IsVisible = !visual;
+            builder.IsVisible = export.IsVisible = visual;
             if (visual) builder.Activate();
             UpdatePreviewButton();
             UpdateExamples();
@@ -170,8 +187,8 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         Add(workspace, tabs, 0);
         Add(workspace, splitter, 0, 1);
         Add(workspace, consolePane, 0, 2);
-        Add(this, workspace, 2);
-        Add(this, builder, 2);
+        Add(this, workspace, 1);
+        Add(this, builder, 1);
 
         string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
         bool lastEnabled = rule.Enabled;
@@ -295,7 +312,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         }
 
         Add(this, Footer(status, validate, export, previewButton,
-            Button("Закрыть", close, icon: "Close"), save), 3);
+            Button("Закрыть", close, icon: "Close"), save), 2);
         AddHandler(KeyDownEvent, (_, e) =>
         {
             if (!IsSave(e)) return;

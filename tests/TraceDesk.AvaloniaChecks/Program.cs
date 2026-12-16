@@ -3013,8 +3013,6 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     }
     Wait(() => Preview()?.BeforeRequest?.Url == url);
     Capture("request");
-    Click("Найти поле");
-    Wait(() => Preview()?.BeforeRequest?.Url == url);
     var tree = Find<ListBox>("Поля образца");
     Check(tree.Items.Cast<object>().Any(x => x.ToString()!.Contains("Host")) &&
         tree.Items.Cast<object>().Any(x => x.ToString()!.Contains("Path")), "host and path available in request tree");
@@ -3056,7 +3054,7 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     ((App)Application.Current!).ApplyTheme("Paper");
     Wait(() => builder.Bounds.Width < 830 && Field<Button>(builder,"quickAdd").IsEffectivelyVisible);
     Capture("narrow");
-    Click("Развернуть (6)");
+    Click("Развернуть (4)");
     owner.UpdateLayout();
     Check(Find<Button>("2. Изменить data.account.balance").Bounds.Width > 0, "change list opens at full width on narrow screens");
     Capture("narrow-list");
@@ -3088,7 +3086,7 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     tree.SelectedItem = tree.Items.Cast<object>().Single(x => x.ToString()!.Contains("orderId") &&
         x.ToString()!.Contains("Number"));
     Click("Изменить");
-    Check(Find<TextBox>("Что изменить").Text == "orderId" && Find<TextBox>("На какое значение").Text == "",
+    Check(Find<TextBlock>("Что изменить").Text == "Изменить orderId" && Find<TextBox>("На какое значение").Text == "",
         "new script takes a JSON path from the journal, leaving the replacement blank");
     Find<TextBox>("На какое значение").Text = "42";
     Click("Добавить изменение");
@@ -3122,7 +3120,7 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
         if (existing == null) Click("Ответ (0)");
         Wait(() => Preview()?.BeforeResponse != null);
         Capture(existing == null ? "overview" : "overview-index");
-        Click("Найти поле");
+        if (existing == null) Click("Найти поле");
         Wait(() => Preview()?.BeforeResponse != null);
         tree = Find<ListBox>("Поля образца");
     }
@@ -3149,6 +3147,40 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Click("Параметр URL");
     Wait(() => Preview() != null);
     Capture("add-param");
+    Find<TextBox>("Имя поля").Text = "mode";
+    Find<ComboBox>("Как изменить").SelectedItem = "Добавить или изменить";
+    Wait(() => Preview() != null);
+    Capture("occurrence");
+    var occurrence = Find<NumericUpDown>("Вхождение · 0 = все");
+    var minus = Find<RepeatButton>("Уменьшить номер вхождения");
+    var plus = Find<RepeatButton>("Увеличить номер вхождения");
+    Check(occurrence.Value == 0 && !minus.IsEffectivelyEnabled && plus.IsEffectivelyEnabled &&
+        minus.Bounds.Width >= 24 && plus.Bounds.Width >= 24 &&
+        occurrence.Bounds.Height == Find<TextBox>("Имя поля").Bounds.Height,
+        "occurrence buttons align with the field and the lower limit disables only minus");
+    void PressOccurrence(RepeatButton button)
+    {
+        var point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), owner)!.Value;
+        owner.MouseMove(point);
+        owner.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+    }
+    PressOccurrence(plus);
+    Check(occurrence.Value == 1 && minus.IsEffectivelyEnabled, "plus advances from all occurrences to the first");
+    Capture("occurrence-hover");
+    ((App)Application.Current!).ApplyTheme("Signal");
+    Capture("occurrence-dark");
+    PressOccurrence(minus);
+    Check(occurrence.Value == 0 && !minus.IsEffectivelyEnabled, "minus returns to all occurrences");
+    owner.MouseMove(default);
+    var numberInput = occurrence.GetVisualDescendants().OfType<TextBox>().Single();
+    numberInput.Focus();
+    owner.KeyPress(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+    owner.KeyRelease(Key.Up, RawInputModifiers.None, PhysicalKey.ArrowUp, null);
+    Check(occurrence.Value == 1, "the occurrence field still accepts keyboard steps");
+    Capture("occurrence-focus");
+    ((App)Application.Current!).ApplyTheme("Paper");
+    Find<ComboBox>("Как изменить").SelectedItem = "Добавить";
     Find<TextBox>("Имя поля").Text = "page";
     Find<TextBox>("На какое значение").Text = "2";
     Click("Добавить изменение");
@@ -3162,6 +3194,7 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Click("Ответ (0)");
     void Cell(string path)
     {
+        if (Field<bool>(builder, "editing")) Click("К образцу");
         Wait(() => editor.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible &&
             AutomationProperties.GetName(b) == "Значение · " + path));
         Click("Значение · " + path);
@@ -3190,6 +3223,46 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Cell("[1].MarketValue");
     Check(Find<TextBox>("На какое значение").Text == "640", "click opens the matching change");
     Capture("hybrid-edit");
+    var history = Field<ScrollViewer>(builder, "changeList");
+    var historyHeight = history.Bounds.Height;
+    Check(history.IsEffectivelyVisible && historyHeight > 70 &&
+          Find<Button>("3. Изменить MarketValue").Bounds.Width > 0, "editing keeps the change list visible");
+    Click("Свернуть или раскрыть [0]");
+    owner.UpdateLayout();
+    Check(Field<TextBlock>(builder, "result").Text?.Contains("AssetType = 1 вместо 7") == true &&
+        Find<TextBox>("На какое значение").Text == "640", "inspecting a skipped record explains its own condition without changing the draft");
+    Capture("record-skip");
+    Click("3. Изменить MarketValue");
+    Wait(() => Preview()?.ResponseSteps[2].FirstItemIndex == 2);
+    Check(Find<TextBox>("На какое значение").Text == "1000" &&
+        Field<BuilderField?>(builder, "selectedField")?.Name == "[2].MarketValue", "switching rows reveals the matching record");
+    var changesOnly = Find<CheckBox>("Только изменения");
+    changesOnly.IsChecked = true;
+    var rows = Find<ListBox>("Поля образца").Items.Cast<object>().Select(x => x.ToString()!).ToArray();
+    Check(rows.Any(x => x.Contains("[1].MarketValue")) && rows.Any(x => x.Contains("[3].Quantity")) &&
+        !rows.Any(x => x.Contains("[1].AssetType")), "tree shows changes from all enabled replacements");
+    Capture("all-changes");
+    changesOnly.IsChecked = false;
+    var findChange = Find<TextBox>("Поиск подмен");
+    findChange.Text = "Quantity";
+    owner.UpdateLayout();
+    Check(Find<Button>("4. Изменить Quantity").IsEffectivelyVisible &&
+        !builder.GetVisualDescendants().OfType<Button>().Any(b => AutomationProperties.GetName(b) == "3. Изменить MarketValue"),
+        "filtering the list keeps original numbers");
+    findChange.Text = "";
+    Click("2. Изменить MarketValue");
+    Wait(() => Preview()?.ResponseSteps[1].FirstItemIndex == 1);
+    owner.UpdateLayout();
+    Check(Find<TextBox>("На какое значение").Text == "640" && history.Bounds.Height == historyHeight,
+        "switching between conditions keeps the list height fixed");
+    Click("Развернуть список подмен");
+    owner.UpdateLayout();
+    Check(history.Bounds.Height > historyHeight && Field<Border>(builder, "sourcePane").IsEffectivelyVisible,
+        "the list expands without duplicating or hiding the tree");
+    Click("К редактору");
+    owner.UpdateLayout();
+    Check(history.Bounds.Height == historyHeight && Find<TextBox>("На какое значение").Text == "640",
+        "restoring the editor preserves the current replacement");
     Click("Выбрать по позиции…");
     Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать по позиции"));
     var positionDialog = owner.OwnedWindows.Single(w => w.Title == "Выбрать по позиции");
@@ -3223,6 +3296,161 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
         "concrete and wildcard changes expose both editors and name the override");
     Capture("hybrid-conflict");
     Call(owner, "CloseWorkspace", editor);
+    var quotes = new Exchange
+    {
+        Id = 50312, Request = new() { Method = "GET",
+            Url = "https://api.example.test/v1/quotes?secCode=VTBR&classCode=TQBR&length=1d&mode=length&offset=0&pageSize=1",
+            Headers = [new("Accept", "application/json"), new("Accept-Language", "ru-RU"),
+                .. Enumerable.Range(1, 17).Select(i => new Header("X-Example-" + i, "sample"))] },
+        Response = new() { Status = 200, Headers = [new("Content-Type","application/json")], Text = """
+            [{"Instrument":{"Ticker":"TEST01"},"MarketValue":81},
+             {"Instrument":{"Ticker":"TEST02"},"MarketValue":1377}]
+            """ }
+    };
+    Call(owner, "OpenScriptEditor", null, quotes);
+    editor = Field<Control>(owner, "activeWorkspace");
+    builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    Wait(() => Preview()?.BeforeRequest != null);
+    Capture("sections");
+    bool VisibleValue(string label) => editor.GetVisualDescendants().OfType<Button>().Any(b =>
+        b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Значение · " + label);
+    Check(VisibleValue("secCode") && VisibleValue("pageSize") && !VisibleValue("Accept"),
+        "request overview includes every URL parameter under the expanded title");
+    var querySection = Find<Button>("Параметры URL");
+    querySection.Focus();
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.UpdateLayout();
+    Check(querySection.IsFocused && !VisibleValue("secCode"), "Space folds parameters and keeps keyboard focus on the title");
+    Click("Адрес");
+    Click("Заголовки");
+    Capture("headers-open");
+    ((App)Application.Current!).ApplyTheme("Signal");
+    Capture("headers-dark");
+    ((App)Application.Current!).ApplyTheme("Paper");
+    Check(!VisibleValue("secCode") && !VisibleValue("Host · Хост назначения") && VisibleValue("Accept") &&
+        !Field<bool>(builder, "editing") && !builder.Adding, "chevrons expand in place without opening a draft");
+    Click("Значение · Accept");
+    Wait(() => Preview()?.BeforeRequest != null);
+    Check(builder.Adding && Find<TextBlock>("Исходное значение").Text == "application/json" &&
+        Find<TextBlock>("Что изменить").Text == "Изменить Accept [1]", "expanded header opens its own editor");
+    Click("Отмена");
+    Wait(() => Preview()?.BeforeRequest != null);
+    Capture("sections-return");
+    Check(!VisibleValue("secCode") && VisibleValue("Accept"), "cancel preserves expanded and collapsed sections");
+    Click("Найти поле");
+    Wait(() => Preview()?.BeforeRequest != null);
+    Capture("request-tree");
+    var child = Find<Button>("Значение · secCode");
+    var key = child.GetVisualAncestors().OfType<Grid>().First().GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "secCode");
+    var parent = Find<Button>("Параметры URL").GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "Параметры URL");
+    Check(key.TranslatePoint(default, owner)!.Value.X >= parent.TranslatePoint(default, owner)!.Value.X + 16,
+        "the query key is visibly indented from the section name");
+    Click("Параметры URL");
+    owner.UpdateLayout();
+    Check(!VisibleValue("secCode") && Find<Button>("Добавить · Параметр URL").IsEnabled,
+        "collapsed tree sections still allow adding a parameter");
+    Click("Параметры URL");
+    owner.UpdateLayout();
+    Check(VisibleValue("secCode"), "tree chevron reopens the parameters");
+    Click("К образцу");
+    Wait(() => Preview()?.BeforeRequest != null);
+    Click("Ответ (0)");
+    Wait(() => Preview()?.BeforeResponse != null);
+    Click("Тело ответа");
+    owner.UpdateLayout();
+    Check(!VisibleValue("[1].MarketValue"), "response body collapses in place");
+    Click("Тело ответа");
+    Cell("[1].MarketValue");
+    var draftValue = Find<TextBox>("На какое значение");
+    void CheckEmptyReplacement()
+    {
+        Check(Find<TextBlock>("Исходное значение").Text == "1377" &&
+            Field<List<(TextBlock Mark, SelectableTextBlock Value)>>(builder, "checkResults").Single()
+                is { Mark.Text: "✓", Value.Text: "TEST02" } &&
+            !Find<Button>("Добавить изменение").IsEnabled && Preview()!.ResponseSteps.Count == 0,
+            "an empty replacement still shows the selected value and its nested condition without applying a change");
+    }
+    CheckEmptyReplacement();
+    Capture("draft-value");
+    Find<TextBox>("Найти поле или значение").Text = "TEST01";
+    CheckEmptyReplacement();
+    Find<TextBox>("Найти поле или значение").Text = "";
+    draftValue.Text = "100";
+    Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.After == "100");
+    Check(Find<TextBlock>("Исходное значение").Text == "1377", "typing a replacement keeps the same original value");
+    var modifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+    string? CopySelection(bool all = false)
+    {
+        if (all)
+        {
+            owner.KeyPress(Key.A, modifier, PhysicalKey.A, "a");
+            owner.KeyRelease(Key.A, modifier, PhysicalKey.A, "a");
+        }
+        owner.KeyPress(Key.C, modifier, PhysicalKey.C, "c");
+        owner.KeyRelease(Key.C, modifier, PhysicalKey.C, "c");
+        return ClipboardText();
+    }
+    owner.UpdateLayout();
+    var original = Find<SelectableTextBlock>("Исходное значение");
+    Point ValuePoint(int index)
+    {
+        var rect = original.TextLayout.HitTestTextPosition(index);
+        return original.TranslatePoint(new Point(rect.X + 0.1, rect.Center.Y), owner)!.Value;
+    }
+    owner.MouseMove(ValuePoint(1));
+    owner.MouseDown(ValuePoint(1), MouseButton.Left, RawInputModifiers.None);
+    owner.MouseMove(ValuePoint(3), RawInputModifiers.LeftMouseButton);
+    owner.MouseUp(ValuePoint(3), MouseButton.Left, RawInputModifiers.None);
+    Check(CopySelection() == "37", "drag and copy only the selected digits in the original value");
+    Check(CopySelection(all: true) == "1377" && draftValue.Text == "100",
+        "select all copies the original value without its type and leaves the replacement unchanged");
+    Capture("copy-original");
+    var tickerValue = builder.GetVisualDescendants().OfType<SelectableTextBlock>()
+        .Single(t => t.IsEffectivelyVisible && t.Text == "TEST02");
+    Check(tickerValue.Focus() && CopySelection(all: true) == "TEST02", "copy a condition value without its check mark");
+    Click("Копировать исходное значение");
+    Check(ClipboardText() == "1377", "copy button uses the original value regardless of the focused field");
+    draftValue.Text = "";
+    Wait(() => Preview()?.ResponseSteps.Count == 0);
+    CheckEmptyReplacement();
+    Click("Отмена");
+    Call(owner, "CloseWorkspace", editor);
+    // Keep the editor usable when the list is longer than its own viewport.
+    var many = new ScriptRule { Name = "Портфель по инструментам", Format = ScriptRule.BuilderFormat, Pattern = portfolio.Request.Url };
+    var instruments = Enumerable.Range(1, 30).Select(i => new
+    {
+        Instrument = new { Ticker = $"TEST{i:00}", LotSize = 10 },
+        AccountId = i % 2 + 7310021, MarketValue = 100 + i, Quantity = i
+    }).ToArray();
+    portfolio.Response.Text = System.Text.Json.JsonSerializer.Serialize(instruments);
+    foreach (var item in instruments)
+    {
+        many.ResponseSteps.Add(new BuilderStep
+        {
+            Name = "[*].MarketValue", Target = BuilderTarget.Json, Value = (item.MarketValue * 2).ToString(),
+            ValueType = "Number", Mode = BuilderMode.All,
+            Conditions = [new() { Source = BuilderSource.Item, Name = "Instrument.Ticker", Value = item.Instrument.Ticker }]
+        });
+    }
+    engine.Save(new() { Scripts = [many] });
+    Call(owner, "OpenScriptEditor", many, portfolio);
+    editor = Field<Control>(owner, "activeWorkspace");
+    builder = editor.GetVisualDescendants().OfType<ScriptBuilderEditor>().Single();
+    Wait(() => Preview()?.ResponseSteps.Count == 30);
+    history = Field<ScrollViewer>(builder, "changeList");
+    owner.UpdateLayout();
+    Check(history.Bounds.Height == historyHeight && history.Extent.Height > history.Viewport.Height,
+        "30 changes scroll inside the same list area as four");
+    Find<TextBox>("Поиск подмен").Text = "TEST30";
+    Click("30. Изменить MarketValue");
+    Wait(() => Preview()?.ResponseSteps[29].FirstItemIndex == 29);
+    Check(Field<BuilderField?>(builder, "selectedField")?.Name == "[29].MarketValue",
+        "searching for a nested condition selects the corresponding record");
+    Click("Показать выбранную подмену в списке");
+    Wait(() => history.Offset.Y > 0);
+    Capture("long-list");
+    Call(owner, "CloseWorkspace", editor);
     OpenAccounts(null);
     Check(Preview()?.BeforeResponse?.Text.Contains("9330553") == true, "account example loaded");
     Capture("empty");
@@ -3243,7 +3471,7 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Wait(() => Preview()?.ResponseSteps.SingleOrDefault()?.FirstItemIndex == 2);
     var labels = editor.GetVisualDescendants().OfType<TextBlock>().Where(c => c.IsEffectivelyVisible)
         .Select(c => c.Text ?? "").ToArray();
-    Check(new[] { "Что изменить", "На какое значение", "При каких условиях", "К образцу" }.All(labels.Contains) &&
+    Check(new[] { "Изменить FreeInstrumentAmount", "В образце", "Новое значение", "Условия", "К образцу" }.All(labels.Contains) &&
         labels.All(s => !s.Contains("шаг", StringComparison.OrdinalIgnoreCase)), "builder describes changes in plain language");
     Click("Сохранить");
     var byId = engine.Read().Scripts.Single(x => x.Pattern == accounts.Request.Url);
@@ -3327,14 +3555,18 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     var selected = (ListBoxItem)tree.ContainerFromIndex(tree.SelectedIndex)!;
     selected.Focus();
     Wait(() => tree.IsKeyboardFocusWithin);
-    var modifier = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
-    owner.KeyPress(Key.C, modifier, PhysicalKey.C, "c");
-    owner.KeyRelease(Key.C, modifier, PhysicalKey.C, "c");
-    var copied = ClipboardText();
+    var copied = CopySelection();
     Check(copied?.ReplaceLineEndings("\n") == longValue, $"copy full multiline text from the sample with the keyboard ({copied?.Length} characters)");
     var menu = selected.GetVisualDescendants().OfType<Grid>().Single(g => g.ContextMenu != null).ContextMenu!;
     menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Копировать путь")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     Check(ClipboardText() == "[0].Description", "copy a path from the tree context menu");
+    Click("Изменить");
+    Wait(() => Preview() != null);
+    var description = Find<SelectableTextBlock>("Исходное значение");
+    Check(description.Focus() && CopySelection(all: true)?.ReplaceLineEndings("\n") == longValue,
+        "the full multiline value can be selected and copied even when visually truncated");
+    Click("Отмена");
+    Wait(() => Preview() != null);
     SelectFirst(".CustomName");
     Click("Копировать значение");
     Check(ClipboardText() == "null", "copy JSON null");

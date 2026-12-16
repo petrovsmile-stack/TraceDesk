@@ -172,11 +172,19 @@ internal sealed partial class ScriptBuilderEditor
         string now = CellValue(cell.Final);
         bool changed = cell.Original != cell.Final;
         string value = changed && cell.Original != null ? CellValue(cell.Original) + " → " + now : now;
-        var text = Line((caption != null ? caption + "  ·  " : "") + value +
+        var text = Line(value +
             (automatic ? "  ·  авто" : multiple ? $"  ×{ids!.Count}" : ""),
             changed ? "SelectionInk" : field.ValueType == "Null" ? "Muted" : "Ink");
         if (changed) text.FontWeight = FontWeight.SemiBold;
-        var button = Flat(text, "Значение · " + name);
+        Control content = text;
+        if (caption != null)
+        {
+            var pair = Columns("1*,3*", Line(caption), text);
+            pair.ColumnDefinitions[0].MaxWidth = 240;
+            content = pair;
+        }
+        var button = Flat(content, "Значение · " + name);
+        button.Cursor = new Cursor(StandardCursorType.Hand);
         if (ids != null) TrackLinks(button, ids);
         if (changed) button.Bind(BackgroundProperty, new DynamicResourceExtension("Selection"));
         ToolTip.SetTip(button, name + "\n" + Short(value, 400) + (multiple ? "\nВыберите подмену для редактирования" : ""));
@@ -240,29 +248,33 @@ internal sealed partial class ScriptBuilderEditor
             sampleContent.Content = Note("Проверка на образце…");
             return;
         }
-        var header = new StackPanel { Spacing = 3 };
+        var sections = new StackPanel { Spacing = 4 };
+        var scroll = new ScrollViewer { Content = sections };
         if (!IsResponse)
         {
-            Strip(BuilderTarget.Host, "Адрес", null);
-            Strip(BuilderTarget.Query, "Параметры URL", "Параметр URL");
+            Properties(BuilderTarget.Host, "Адрес", null);
+            Properties(BuilderTarget.Query, "Параметры URL", "Параметр URL");
         }
-        Strip(BuilderTarget.Header, "Заголовки", "Заголовок");
-        var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 4 };
-        Add(panel, header, 0);
-        var showBody = Button("Целиком", () =>
+        Properties(BuilderTarget.Header, "Заголовки", "Заголовок");
+        string bodyLabel = IsResponse ? "Тело ответа" : "Тело запроса";
+        var showBody = SectionAction("Edit", "Целиком", "Изменить " + bodyLabel.ToLowerInvariant() + " целиком", () =>
         {
             if (current.Related.GetValueOrDefault(Address.Of(BuilderTarget.Body, "", 0)) is { Count: 1 } indices)
                 SelectStep(indices[0]);
             else Begin(display.Body?.Field, BuilderTarget.Body);
-        });
+        }, "Изменить целиком");
         var titles = display.Tables.Keys.ToList();
         bool other = display.Scalars.Count != 0;
         if (collection == null || !titles.Contains(collection)) collection = titles.FirstOrDefault();
-        var heading = Heading(IsResponse ? "Тело ответа" : "Тело запроса");
-        var title = Row(heading);
         var body = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch };
+            VerticalContentAlignment = VerticalAlignment.Stretch, Margin = new Thickness(LevelIndent * 2, 0, 0, 0) };
+        // Keep the table virtualized when the surrounding sections scroll.
+        scroll.SizeChanged += (_, e) => body.MaxHeight = Math.Max(140, e.NewSize.Height - 36);
+        ComboBox? bodyOptions = null;
         var detail = Line("", "Muted");
+        int bodyCount = display.Tables.Values.Sum(t => t.Rows.Count) + display.Scalars.Count;
+        if (bodyCount == 0 && display.Body is { } raw && (raw.Original?.Value.Length > 0 || raw.Final?.Value.Length > 0))
+            bodyCount = 1;
         if (titles.Count + (other ? 1 : 0) > 1)
         {
             var labels = titles.Select(s => s.Length == 0 ? "Корневой массив" : s).ToList();
@@ -275,25 +287,40 @@ internal sealed partial class ScriptBuilderEditor
                 collection = titles.ElementAtOrDefault(select.SelectedIndex);
                 Body();
             };
-            title.Children.Add(select);
+            bodyOptions = select;
         }
-        header.Children.Add(Columns("Auto,*,Auto", title, detail, showBody));
-        Add(panel, body, 1);
+        var title = Section(BuilderTarget.Body, bodyLabel, bodyCount, body, showBody);
+        if (bodyOptions != null) title.Children.Add(bodyOptions);
+        UpdateBodyTitle();
+        body.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty) UpdateBodyTitle();
+        };
+        sections.Children.Add(Columns("Auto,*", title, detail));
+        sections.Children.Add(body);
         Body();
-        sampleContent.Content = Pane(panel);
+        sampleContent.Content = Pane(scroll);
+
+        void UpdateBodyTitle()
+        {
+            if (bodyOptions != null) bodyOptions.IsVisible = body.IsVisible;
+            detail.IsVisible = body.IsVisible || bodyCount == 0;
+        }
 
         void Body()
         {
             if (collection != null && display.Tables.TryGetValue(collection, out var table))
             {
-                detail.Text = $"JSON · записей {table.Rows.Count}  ·  " + (table.Fields.Count > 128
-                    ? "Первые 128 столбцов · остальные доступны через «Найти поле»" : "Нажмите значение, чтобы изменить");
+                detail.Text = (bodyOptions != null ? $"Записей в массиве · {table.Rows.Count}   " : "") +
+                    (table.Fields.Count > 128 ? "Первые 128 столбцов · остальные доступны через «Найти поле»" :
+                        "Нажмите значение, чтобы изменить");
                 body.Content = RecordsGrid(table);
             }
             else
             {
                 bool partial = IsResponse ? sample.ResponsePartial : sample.RequestPartial;
-                detail.Text = partial ? "Тело усечено · без проверки" : "Нажмите значение, чтобы изменить";
+                detail.Text = partial ? "Тело усечено · без проверки" : bodyCount == 0 ? "Тело пустое" : "Нажмите значение, чтобы изменить";
+                if (bodyCount == 0) return;
                 var items = display.Scalars;
                 if (items.Count == 0 && display.Body != null) items = [display.Body];
                 body.Content = new ListBox
@@ -305,27 +332,44 @@ internal sealed partial class ScriptBuilderEditor
             }
         }
 
-        void Strip(BuilderTarget target, string label, string? add)
+        StackPanel Section(BuilderTarget target, string label, int count, Control content, Button? action)
+        {
+            var collapsed = current.CollapsedSections;
+            content.IsVisible = count > 0 && !collapsed.Contains(target);
+            return SectionTitle(label, count, content.IsVisible, open =>
+            {
+                if (open) collapsed.Remove(target);
+                else collapsed.Add(target);
+                content.IsVisible = open;
+            }, action);
+        }
+
+        void Properties(BuilderTarget target, string label, string? add)
         {
             var group = display.Properties.Where(c => c.Field.Target == target ||
                 target == BuilderTarget.Host && c.Field.Target == BuilderTarget.Path).ToArray();
-            int n = Math.Min(group.Length, target == BuilderTarget.Host || !narrow ? 2 : 1);
-            var line = new Grid { ColumnSpacing = 4 };
-            for (int i = 0; i < n; i++)
+            var repeated = group.Where(c => c.Field.Occurrence > 1).Select(c => c.Field.Name)
+                .ToHashSet(target == BuilderTarget.Header ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var fields = new ListBox
             {
-                line.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-                var f = group[i].Field;
-                string name = f.Occurrence == 1 && group.Any(c => c.Field.Occurrence > 1 && MatchesName(c.Field, f.Name))
-                    ? f.Name + " [1]" : FieldLabel(f);
-                if (f.Target is BuilderTarget.Host or BuilderTarget.Path) name = f.Name;
-                Add(line, ValueButton(group[i], name), 0, i);
-            }
-            if (group.Length == 0) line.Children.Add(Line("Нет полей", "Muted"));
-            var more = Button($"Ещё {group.Length - n}…", () => OpenFields(target));
-            more.IsVisible = n < group.Length;
-            var create = Button(add ?? "", () => Begin(null, target, BuilderOperation.Add), icon: "Add");
-            create.IsVisible = add != null;
-            header.Children.Add(Columns("120,*,Auto,Auto", Heading(label), line, more, create));
+                Classes = { "pauseList" }, ItemsSource = group, MaxHeight = 1200,
+                Margin = new Thickness(LevelIndent * 2 - 12, 0, 0, 0),
+                ItemTemplate = new FuncDataTemplate<Cell>((cell, _) =>
+                {
+                    if (cell == null) return null;
+                    var f = cell.Field;
+                    string name = f.Occurrence == 1 && repeated.Contains(f.Name)
+                        ? f.Name + " [1]" : FieldLabel(f);
+                    if (f.Target is BuilderTarget.Host or BuilderTarget.Path) name = f.Name;
+                    var button = ValueButton(cell, name);
+                    button.MinHeight = 20;
+                    return button;
+                })
+            };
+            Button? create = add == null ? null : SectionAction("Add", add, "Добавить " + (target == BuilderTarget.Query
+                ? "параметр URL" : "заголовок"), () => Begin(null, target, BuilderOperation.Add), "Добавить");
+            sections.Children.Add(Section(target, label, group.Length, fields, create));
+            sections.Children.Add(fields);
         }
     }
 

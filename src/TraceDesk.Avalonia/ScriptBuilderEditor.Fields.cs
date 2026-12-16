@@ -12,16 +12,22 @@ namespace TraceDesk.Avalonia;
 
 internal sealed partial class ScriptBuilderEditor
 {
-    private sealed record SourceRow(string Label, BuilderField? Value = null, BuilderTarget? Group = null);
+    private sealed record SourceRow(string Label, BuilderField? Value = null, BuilderTarget? Group = null,
+        TreeField? Item = null, int Count = 0, bool Expanded = false, int Changed = 0,
+        bool Naming = false, bool Draft = false);
     private readonly TextBox search = Input("", "Найти поле или значение");
     private readonly ListBox tree = new() { Classes = { "pauseList" } };
     private readonly StackPanel fieldCommands = new() { Spacing = 4 };
     private BuilderField? selectedField;
     private readonly HashSet<BuilderTarget> hiddenGroups = [BuilderTarget.Header];
+    private void RevealGroup(BuilderTarget target) =>
+        hiddenGroups.Remove(target == BuilderTarget.Path ? BuilderTarget.Host : target);
     private readonly HashSet<string> folded = [];
     private bool listing;
     private readonly TextBlock copyStatus = Line("");
     private readonly Button copyValue;
+    private readonly CheckBox onlyChanges = new() { Content = "Только изменения", VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button recordNames = Button("Названия записей", null);
     private int copyRevision;
 
     private async void CopyField(BuilderField field, string? text = null, string? bodyText = null)
@@ -32,7 +38,9 @@ internal sealed partial class ScriptBuilderEditor
             if (owner.Clipboard == null) throw new InvalidOperationException();
             if (text == null && field.Target == BuilderTarget.Json && field.ValueType is "Array" or "Object")
             {
-                var body = bodyText ?? available.First(f => f.Target == BuilderTarget.Body).Value;
+                var cell = treeFields?.Groups.GetValueOrDefault(BuilderTarget.Body)?.FirstOrDefault();
+                var body = bodyText ?? (treeFields?.Fields.GetValueOrDefault(Address.Of(field))?.Original == null
+                    ? cell?.Final : cell?.Original)?.Value ?? available.First(f => f.Target == BuilderTarget.Body).Value;
                 text = await Task.Run(() => ScriptBuilder.CopyJsonValue(body, field.Name));
             }
             if (disposed || revision != copyRevision) return;
@@ -57,7 +65,7 @@ internal sealed partial class ScriptBuilderEditor
             menu.Items.Add(item);
         }
         Command("Копировать значение");
-        if (field.Name.Length > 0) Command("Копировать имя", field.Target == BuilderTarget.Json ? row.Label : field.Name);
+        if (field.Name.Length > 0) Command("Копировать имя", field.Target == BuilderTarget.Json ? row.Item?.Key ?? row.Label : field.Name);
         if (field.Target == BuilderTarget.Json) Command("Копировать путь", field.Name);
         return menu;
     }
@@ -74,52 +82,17 @@ internal sealed partial class ScriptBuilderEditor
             e.Handled = true;
             CopyField(selectedField);
         }, RoutingStrategies.Tunnel);
-        tree.ItemTemplate = new FuncDataTemplate<SourceRow>((row, _) =>
-        {
-            if (row == null) return null;
-            if (row.Value is not { } field)
-            {
-                if (row.Group is not { } group) return Heading(row.Label);
-                var toggle = Button((hiddenGroups.Contains(group) ? "▸ " : "▾ ") + row.Label, () =>
-                {
-                    if (!hiddenGroups.Add(group)) hiddenGroups.Remove(group);
-                    ShowFields();
-                });
-                toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
-                toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
-                if (group == BuilderTarget.Json) return toggle;
-                return Columns("*,Auto", toggle, IconButton("Add", "Добавить · " + TargetLabel(group),
-                    () => Begin(null, group, BuilderOperation.Add)));
-            }
-            var value = Line(Short(field.Value, 180), field.ValueType switch
-            {
-                "String" => "TreeString", "Boolean" => "JsonLiteral", "Null" => "JsonNull", _ => "TreeScalar"
-            });
-            var key = Line(row.Label, "TreeKey");
-            key.Classes.Add("mono");
-            var line = Columns("1.45*,*", key, value);
-            if (field.Target == BuilderTarget.Json && field.ValueType is "Array" or "Object")
-            {
-                var toggle = Button(folded.Contains(field.Name) ? "▸" : "▾", () =>
-                {
-                    if (!folded.Add(field.Name)) folded.Remove(field.Name);
-                    ShowFields();
-                });
-                toggle.Padding = new Thickness(3);
-                AutomationProperties.SetName(toggle, "Свернуть или раскрыть " + field.Name);
-                line = Columns("Auto,*", toggle, line);
-            }
-            line.Margin = new Thickness(Math.Min(63, field.Depth * 11), 0, 0, 0);
-            ToolTip.SetTip(line, $"{FieldLabel(field)} · {field.ValueType}\n{Short(field.Value, 500)}");
-            AutomationProperties.SetName(line, FieldLabel(field));
-            if (sample != null) line.ContextMenu = FieldMenu(row, field);
-            return line;
-        });
+        tree.ItemTemplate = new FuncDataTemplate<SourceRow>((row, _) => row == null ? null : FieldRow(row));
         tree.SelectionChanged += (_, _) =>
         {
             if (listing) return;
             selectedField = (tree.SelectedItem as SourceRow)?.Value;
             FieldCommands();
+            if (preview != null && current.Active != null)
+            {
+                ClearConditionResults();
+                ShowResult();
+            }
         };
         var toggleSearch = IconButton("Search", "Поиск по образцу", () =>
         {
@@ -127,13 +100,34 @@ internal sealed partial class ScriptBuilderEditor
             if (search.IsVisible) search.Focus();
             else search.Text = "";
         });
-        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), RowSpacing = 5 };
-        var copyLabel = Label("Копировать значение");
+        AutomationProperties.SetName(onlyChanges, "Только изменения");
+        onlyChanges.IsCheckedChanged += (_, _) =>
+        {
+            if (onlyChanges.IsChecked == true)
+            {
+                naming = false;
+                hiddenGroups.Clear();
+                folded.Clear();
+            }
+            ShowFields();
+        };
+        AutomationProperties.SetName(recordNames, "Названия записей");
+        recordNames.Click += (_, _) =>
+        {
+            naming = !naming;
+            if (naming) onlyChanges.IsChecked = false;
+            ShowFields();
+        };
+        var body = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), RowSpacing = 4 };
+        var copyLabel = Label("Копировать");
         copyValue.Content = Row(new IconGlyph { Kind = "Copy" }, copyLabel);
+        var toggles = Columns("*,Auto", recordNames, onlyChanges);
         body.SizeChanged += (_, e) =>
         {
             var compact = e.NewSize.Height < 320;
-            copyLabel.IsVisible = e.NewSize.Width >= (compact ? 430 : 390);
+            copyLabel.IsVisible = e.NewSize.Width >= (compact ? 370 : 310);
+            recordNames.MaxWidth = Math.Max(30, e.NewSize.Width - 155);
+            toggles.IsVisible = e.NewSize.Height >= 216 || naming || onlyChanges.IsChecked == true;
             if (toggleSearch.IsVisible == compact) return;
             toggleSearch.IsVisible = compact;
             search.IsVisible = !compact || !string.IsNullOrEmpty(search.Text);
@@ -141,8 +135,9 @@ internal sealed partial class ScriptBuilderEditor
         toggleSearch.IsVisible = false;
         Add(body, Columns("*,Auto,Auto,Auto", sourceTitle, copyStatus, copyValue, toggleSearch), 0);
         Add(body, search, 1);
-        Add(body, tree, 2);
-        Add(body, fieldCommands, 3);
+        Add(body, toggles, 2);
+        Add(body, tree, 3);
+        Add(body, fieldCommands, 4);
         return body;
     }
 
@@ -178,23 +173,30 @@ internal sealed partial class ScriptBuilderEditor
 
     private void ShowFields()
     {
+        if (sample == null || treeSample != sample || treeStage != current)
+        {
+            treeFields = null;
+            treeSample = null;
+            recordLabels.Clear();
+            naming = false;
+        }
+        bool changes = onlyChanges.IsChecked == true;
         string filter = search.Text?.Trim() ?? "";
         bool partial = (IsResponse ? sample?.ResponsePartial : sample?.RequestPartial) == true;
-        string side = IsResponse ? "ответа" : "запроса";
-        sourceTitle.Text = current.PreviewIndex > 0 ? (IsResponse ? "Ответ" : "Запрос") + " перед заменой" : $"Образец {side}";
-        ToolTip.SetTip(sourceTitle, current.PreviewIndex > 0 ? "Показаны значения с учётом предыдущих изменений." : null);
+        sourceTitle.Text = IsResponse ? "Образец ответа" : "Образец запроса";
+        ToolTip.SetTip(sourceTitle, "Показан общий результат всех подмен на образце.");
+        onlyChanges.IsEnabled = sample != null;
+        recordNames.IsVisible = treeFields?.Records.Count > 0;
+        recordNames.Content = Columns("Auto,*", new IconGlyph { Kind = naming ? "Check" : "Tag", Width = 14, Height = 14 },
+            Line(naming ? "Готово" : "Названия записей"));
+        recordNames.Classes.Set("primary", naming);
+        ToolTip.SetTip(recordNames, naming ? "Завершить выбор полей" : "Выбрать поля для названий записей прямо в дереве");
         List<SourceRow> rows = [];
-        bool Includes(BuilderField field) => filter.Length == 0 || FieldLabel(field).Contains(filter,
-            StringComparison.OrdinalIgnoreCase) || field.Value.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        bool Includes(BuilderField f) => filter.Length == 0 || FieldLabel(f).Contains(filter,
+            StringComparison.OrdinalIgnoreCase) || f.Value.Contains(filter, StringComparison.OrdinalIgnoreCase);
         if (!IsResponse)
         {
-            rows.Add(new("Адрес запроса"));
-            foreach (var target in new[] { BuilderTarget.Host, BuilderTarget.Path })
-            {
-                var f = available.FirstOrDefault(x => x.Target == target)
-                    ?? new BuilderField(target, target.ToString(), "—", "String", 0, 0);
-                if (Includes(f)) rows.Add(new(FieldLabel(f), f));
-            }
+            Group(BuilderTarget.Host, "Адрес запроса");
             Group(BuilderTarget.Query, "Параметры URL");
         }
         Group(BuilderTarget.Header, "Заголовки");
@@ -202,49 +204,67 @@ internal sealed partial class ScriptBuilderEditor
         else if (sample == null) rows.Add(new("Без образца · введите поле вручную"));
         else
         {
-            if (available.FirstOrDefault(x => x.Target == BuilderTarget.Body) is { } body && Includes(body))
-                rows.Add(new("Тело целиком", body));
-            if (available.Any(x => x.Target == BuilderTarget.Form)) Group(BuilderTarget.Form, "Поля формы");
-            if (available.Any(x => x.Target == BuilderTarget.Json)) Group(BuilderTarget.Json, "JSON");
+            if (treeFields?.Groups.ContainsKey(BuilderTarget.Form) == true) Group(BuilderTarget.Form, "Поля формы");
+            if (treeFields?.Groups.ContainsKey(BuilderTarget.Json) == true) Group(BuilderTarget.Json, "Тело · JSON");
+            if (treeFields?.Groups.GetValueOrDefault(BuilderTarget.Body)?.FirstOrDefault() is { } body &&
+                (!changes || current.Related.ContainsKey(Address.Of(body.Value)) ||
+                    !(treeFields.Groups.ContainsKey(BuilderTarget.Json) || treeFields.Groups.ContainsKey(BuilderTarget.Form))))
+                Append(body);
         }
+        if (rows.Count == 0) rows.Add(new(changes ? "Изменённых полей нет" : "Поле не найдено"));
         listing = true;
         try
         {
             var selection = selectedField;
             var selected = rows.FirstOrDefault(row => row.Value != null &&
                 (selection != null ? SameField(selection, row.Value) : current.Active is { } step && Matches(row.Value, step)));
+            bool scroll = selected != null && (tree.SelectedItem is not SourceRow { Value: { } was } || !SameField(was, selected.Value!));
             if (tree.ItemsSource is not List<SourceRow> previous || !previous.SequenceEqual(rows))
                 tree.ItemsSource = rows;
-            bool scroll = selected != null && !Equals(tree.SelectedItem, selected);
             tree.SelectedItem = selected;
             if (scroll) tree.ScrollIntoView(selected!);
-            selectedField = selected?.Value;
+            if (treeFields != null || sample == null) selectedField = selected?.Value;
         }
         finally { listing = false; }
         FieldCommands();
 
         void Group(BuilderTarget target, string label)
         {
-            var group = available.Where(x => x.Target == target).ToArray();
-            if (filter.Length > 0 && !group.Any(Includes)) return;
-            rows.Add(new($"{label} ({group.Length})", Group: target));
-            if (filter.Length == 0 && hiddenGroups.Contains(target)) return;
-            int suppress = int.MaxValue;
-            var parents = new Stack<string>();
-            foreach (var item in group)
-            {
-                string key = FieldLabel(item);
-                if (target == BuilderTarget.Json)
-                {
-                    while (parents.Count > item.Depth) parents.Pop();
-                    if (parents.TryPeek(out string? parent))
-                        key = item.Name[parent.Length..].TrimStart('.');
-                    parents.Push(item.Name);
-                }
-                if (!Includes(item) || item.Depth > suppress) continue;
-                suppress = target == BuilderTarget.Json && folded.Contains(item.Name) && filter.Length == 0 ? item.Depth : int.MaxValue;
-                rows.Add(new(key, item));
-            }
+            var members = treeFields?.Groups.GetValueOrDefault(target) ?? [];
+            if (target == BuilderTarget.Host)
+                members = [AddressItem(BuilderTarget.Host), AddressItem(BuilderTarget.Path)];
+            int count = members.Count(x => x.Changes > 0);
+            if (changes && count == 0) return;
+            int at = rows.Count;
+            bool expanded = filter.Length > 0 || !hiddenGroups.Contains(target);
+            rows.Add(new(label, Group: target, Expanded: expanded, Count: members.Count, Changed: count, Draft: current.NewStep != null));
+            if (!expanded) return;
+            foreach (var item in members) Append(item);
+            if (filter.Length > 0 && rows.Count == at + 1) rows.RemoveAt(at);
+        }
+
+        TreeField AddressItem(BuilderTarget target)
+        {
+            if (treeFields?.Groups.GetValueOrDefault(target)?.FirstOrDefault() is { } item) return item;
+            var field = new BuilderField(target, target.ToString(), "—", "String", 0, 0);
+            return new(field, null) { Original = field, Final = field };
+        }
+
+        void Append(TreeField item)
+        {
+            if (changes && item.Changes == 0) return;
+            var field = item.Value;
+            string name = item.Index.HasValue ? recordLabels.GetValueOrDefault(field.Name, item.Key) : item.Key;
+            bool more = filter.Length > 0 || !folded.Contains(field.Name) &&
+                (changes || item.Index == null || item.Index == 0 && expandedRecords.Count == 0 ||
+                    expandedRecords.Contains(field.Name) || treeFields!.Fields.Count <= 28);
+            int at = rows.Count;
+            var row = new SourceRow(name, field, Item: item, Expanded: more, Naming: naming, Draft: current.NewStep != null);
+            rows.Add(row);
+            if (more)
+                foreach (var child in item.Children) Append(child);
+            if (rows.Count == at + 1 && !Includes(field) && !(item.Final != null && Includes(item.Final)) &&
+                !name.Contains(filter, StringComparison.OrdinalIgnoreCase)) rows.RemoveAt(at);
         }
     }
 
@@ -252,14 +272,19 @@ internal sealed partial class ScriptBuilderEditor
     {
         fieldCommands.Children.Clear();
         copyValue.IsEnabled = sample != null && selectedField != null;
+        if (naming)
+        {
+            fieldCommands.Children.Add(Line("Нажмите значения в дереве для названия записи.", "Muted"));
+            return;
+        }
         if (selectedField is not { } f)
         {
-            fieldCommands.Children.Add(Note(sample == null ? "Выберите образец или введите поле вручную." : "Выберите поле, чтобы изменить или скопировать значение."));
+            fieldCommands.Children.Add(Line(sample == null ? "Выберите образец или введите поле вручную." : "Нажмите значение, чтобы изменить.", "Muted"));
             return;
         }
         var references = current.Steps.Select((s, i) => (s, i)).Where(x => Matches(f, x.s) ||
             current.Related.GetValueOrDefault(Address.Of(f))?.Contains(x.i) == true).Select(x => x.i).ToArray();
-        var condition = Button("В условие", () => AddCondition(f));
+        var condition = Button("В условие", () => AddCondition(ConditionField(f)));
         condition.IsEnabled = current.Active != null && sample != null;
         if (current.NewStep != null)
         {

@@ -142,6 +142,14 @@ public static partial class ScriptBuilder
         decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n :
         throw new ArgumentException("Введите число с десятичной точкой.");
 
+    // The field list stores counts for JSON containers, not their serialized values.
+    internal static BuilderCheck CheckSample(BuilderCondition condition, BuilderField? field)
+    {
+        if (field is { ValueType: "Object" or "Array" } && condition.Operator is not (BuilderOperator.Exists or BuilderOperator.Missing))
+            return new(null, field.Value, "Для проверки нужно полное значение JSON");
+        return Check(condition, field == null ? [] : [new Scalar(field.Value, field.ValueType)]);
+    }
+
     private static BuilderCheck Check(BuilderCondition condition, Scalar[] values)
     {
         bool Compare(Scalar actual)

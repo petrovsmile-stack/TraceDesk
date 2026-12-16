@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
@@ -88,6 +89,8 @@ internal sealed class ToolRuleFields
     internal void UseCompactHeader(bool builder)
     {
         toggle.IsVisible = builder;
+        Enabled.Content = builder ? "Включено" : "Правило включено";
+        AutomationProperties.SetName(Enabled, "Правило включено");
         if (View is Border panel) panel.Padding = builder ? new Thickness(8, 3) : new Thickness(12, 9);
         title.Text = builder ? "Условия срабатывания правила" : "Правило сопоставления";
         ShowOptions(!builder);
@@ -98,17 +101,18 @@ internal sealed class ToolRuleFields
         options.IsVisible = expanded;
         summary.IsVisible = !expanded;
         title.IsVisible = expanded;
-        toggle.Content = expanded ? "Свернуть" : "Настроить правило";
+        toggle.Content = Row(new IconGlyph { Kind = "Settings" }, Label(expanded ? "Свернуть" : "Правило"));
+        AutomationProperties.SetName(toggle, expanded ? "Свернуть" : "Настроить правило");
+        ToolTip.SetTip(toggle, expanded ? "Свернуть настройки правила" : "Настроить правило");
         UpdateSummary();
     }
 
     private void UpdateSummary()
     {
         if (!summary.IsVisible) return;
-        bool defaultName = Uri.TryCreate(Url, UriKind.Absolute, out var address) && Name == $"{MethodValue} {address.AbsolutePath}";
-        string prefix = defaultName || Name.Length == 0 ? "" : $"{Name}  ·  ";
-        summary.Text = $"{prefix}{MatchLabels[mode.SelectedIndex]}  ·  {MethodValue}  {Url}";
-        ToolTip.SetTip(summary, summary.Text);
+        string prefix = MatchKind == "Exact" ? "" : MatchLabels[mode.SelectedIndex] + "  ·  ";
+        summary.Text = $"{prefix}{MethodValue}  {Url}";
+        ToolTip.SetTip(summary, $"{Name}\n{MatchLabels[mode.SelectedIndex]}  ·  {MethodValue}  {Url}");
     }
 
     internal void Apply(Rule rule)
