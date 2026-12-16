@@ -539,17 +539,20 @@ public sealed partial class MainWindow : Window
         using var additions = rows.GetEnumerator();
         if (!additions.MoveNext()) return;
 
+        var page = CaptureJournalTop();
         var primary = Journal.SelectedItem as Exchange;
         var selected = primary == null ? [] : Journal.SelectedItems.OfType<Exchange>().ToArray();
         // DataGrid can replace the selection when an insertion shifts the current item's index.
-        preservingJournalSelection = primary != null;
+        // Reopening a cleared selection would also resize the viewport by showing the inspector.
+        preservingJournalSelection = primary != null || AutoScroll.IsChecked != true;
         try
         {
             do visibleEntries.InsertSorted(additions.Current);
             while (additions.MoveNext());
 
-            if (primary == null) return;
+            if (!preservingJournalSelection) return;
             if (!ReferenceEquals(Journal.SelectedItem, primary)) Journal.SelectedItem = primary;
+            if (page is { } top) RestoreJournalTop(top);
             if (Journal.SelectedItems.Count != selected.Length)
             {
                 var retained = Journal.SelectedItems.OfType<Exchange>().ToHashSet();

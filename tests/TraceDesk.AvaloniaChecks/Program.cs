@@ -3493,6 +3493,8 @@ static void CheckJournalAutoScrollSelection(MainWindow owner)
     session.Clear();
     Call(owner, "RefreshJournal");
     var journal = owner.FindControl<DataGrid>("Journal")!;
+    var autoScroll = owner.FindControl<CheckBox>("AutoScroll")!;
+    autoScroll.IsChecked = true;
     var bar = owner.FindControl<Border>("JournalSelectionBar")!;
     var title = owner.FindControl<TextBlock>("ExchangeTitle")!;
     var started = DateTimeOffset.Now;
@@ -3533,6 +3535,59 @@ static void CheckJournalAutoScrollSelection(MainWindow owner)
     owner.UpdateLayout();
     Check(DisplayedRow(first) is { IsSelected: true } && DisplayedRow(second) is { IsSelected: true },
         "selected rows are highlighted when scrolled back into view");
+
+    var viewport = journal.GetVisualDescendants().OfType<DataGridRowsPresenter>().Single();
+    (long Id, double Y)[] VisibleRows() => viewport.Children.OfType<DataGridRow>()
+        .Where(r => r.IsVisible && r.DataContext is Exchange)
+        .Select(r => (Id: ((Exchange)r.DataContext!).Id, Y: r.TranslatePoint(default, viewport)!.Value.Y, r.Bounds.Height))
+        .Where(r => r.Y < viewport.Bounds.Height && r.Y + r.Height > 0)
+        .OrderBy(r => r.Y).Select(r => (r.Id, r.Y)).ToArray();
+
+    autoScroll.IsChecked = false;
+    journal.SelectedItems.Clear();
+    journal.ScrollIntoView(journal.ItemsSource.Cast<Exchange>().First(), null);
+    owner.UpdateLayout();
+    var top = VisibleRows();
+    AddRows(103, 1);
+    Check(top.Length > 1 && VisibleRows().SequenceEqual(top) && journal.SelectedItem == null,
+        "auto-scroll off keeps the same rows at the top without a selection");
+
+    var newest = journal.ItemsSource.Cast<Exchange>().First();
+    journal.ScrollIntoView(newest, null);
+    journal.SelectedItem = newest;
+    owner.UpdateLayout();
+    top = VisibleRows();
+    AddRows(104, 5);
+    AddRows(109, 50);
+    Check(top[0].Id == newest.Id && VisibleRows().SequenceEqual(top) && journal.SelectedItem == newest &&
+        title.Text == $"#{newest.Id}", "new batches keep the top row, selection and inspector stationary");
+
+    var point = viewport.TranslatePoint(new Point(120, 50), owner)!.Value;
+    owner.MouseWheel(point, new Vector(0, -1), RawInputModifiers.None);
+    owner.UpdateLayout();
+    var manual = VisibleRows();
+    AddRows(159, 2);
+    Check(!manual.SequenceEqual(top) && VisibleRows().SequenceEqual(manual),
+        "manual scrolling remains available and keeps the partial row offset on arrival");
+    autoScroll.IsChecked = true;
+    AddRows(161, 1);
+    Check(VisibleRows()[0].Id == journal.ItemsSource.Cast<Exchange>().First().Id && journal.SelectedItem == newest,
+        "re-enabling auto-scroll follows new traffic without changing the selection");
+
+    session.Clear();
+    Call(owner, "RefreshJournal");
+    autoScroll.IsChecked = false;
+    AddRows(162, 2);
+    top = VisibleRows();
+    AddRows(164, 1);
+    Check(top.Length == 2 && VisibleRows().SequenceEqual(top), "a short journal also stays stationary");
+    journal.ScrollIntoView(journal.ItemsSource.Cast<Exchange>().First(), null);
+    owner.UpdateLayout();
+    Wait(() => VisibleRows() is [_, _, { Y: > 0 }] && viewport.Bounds.Height >= 3 * journal.RowHeight);
+    top = VisibleRows();
+    AddRows(165, 1);
+    Check(VisibleRows().SequenceEqual(top), "a short journal stays stationary after scrolling back to the top");
+    autoScroll.IsChecked = true;
 }
 
 static void CheckReproductionSteps(MainWindow owner)
