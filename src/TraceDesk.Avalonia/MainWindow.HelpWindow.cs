@@ -99,7 +99,7 @@ public sealed partial class MainWindow
             };
             Content = content;
 
-            applyCapture = Button("Начать ручной захват", async () => await owner.ApplyHelpCaptureSettings(this), primary: true);
+            applyCapture = Button(StartManualLabel, async () => await owner.ApplyHelpCaptureSettings(this), primary: true);
             openResult = Button("Открыть в журнале", async () => await ShowProbe(), primary: true);
             httpsNext = Button("Настроить HTTPS", () => SelectTopic(HelpTopic.Https));
             captureError.IsVisible = copyStatus.IsVisible = false;
@@ -183,8 +183,8 @@ public sealed partial class MainWindow
             article.Content = topic switch
             {
                 HelpTopic.Capture => Page(topic, Text(owner.CaptureGuide[0].Text),
-                    Heading("Как проверить захват"), Text(owner.CaptureGuide[2].Text),
-                    Text("Чтобы остановить захват, нажмите «Остановить захват». TraceDesk восстановит прежние настройки системного прокси, если подключал его. Чтобы оставить только ручной захват, отключите системный прокси через меню рядом с кнопкой захвата."),
+                    Heading("Как проверить подключение"), Text(owner.CaptureGuide[2].Text),
+                    Text($"Нажмите «{StopProxyLabel}», чтобы завершить работу прокси. Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы перейти в ручной режим, отключите системный прокси через меню рядом с кнопкой «{StopProxyLabel}»."),
                     Button("Подключить телефон", () => SelectTopic(HelpTopic.Phone))),
                 HelpTopic.Phone => phonePage,
                 HelpTopic.Https => Page(topic, Heading("Компьютер"), Text(owner.CaptureGuide[1].Text),
@@ -226,19 +226,19 @@ public sealed partial class MainWindow
             }
 
             if (busy) captureError.IsVisible = false;
-            string status = busy ? "Применяем настройки захвата…" :
+            string status = busy ? "Применяем настройки прокси…" :
                 pending ? "Параметры подключения сохранены" :
-                !running ? "Захват остановлен" :
-                address == null ? "Захват включён · Только этот компьютер" : "Захват включён · Доступ по сети";
+                !running ? ProxyStopped :
+                address == null ? "Прокси активен · Только этот компьютер" : "Прокси активен · Доступ по сети";
             Message(captureStatus, status, live.HasValue ? "Live" : "Muted");
-            captureHint.Text = pending ? "Перезапустите захват, чтобы применить сетевые настройки." :
+            captureHint.Text = pending ? "Перезапустите прокси, чтобы применить сетевые настройки." :
                 live.HasValue ? "Возьмите эти значения для настроек Wi-Fi на телефоне." :
                 owner.settings.NetworkAddress == null ? "В разделе «Подключение» выберите IPv4 компьютера в локальной сети." :
-                "Запустите захват, чтобы получить адрес и порт для телефона.";
+                "Запустите прокси, чтобы получить адрес и порт для телефона.";
             host.Text = live?.Host ?? (running && !pending && !busy ? "127.0.0.1" : "—");
             port.Text = running && !pending && !busy ? session.Port.ToString() : "—";
             copyHost.IsEnabled = copyPort.IsEnabled = live.HasValue;
-            applyCapture.Content = pending ? "Перезапустить захват" : "Начать ручной захват";
+            applyCapture.Content = pending ? "Перезапустить прокси" : StartManualLabel;
             applyCapture.IsVisible = pending || !running && owner.settings.NetworkAddress != null;
             applyCapture.IsEnabled = !busy;
             RefreshCheck();
@@ -371,7 +371,7 @@ public sealed partial class MainWindow
 
         private static string TopicTitle(HelpTopic topic) => topic switch
         {
-            HelpTopic.Capture => "Начать захват",
+            HelpTopic.Capture => StartProxyLabel,
             HelpTopic.Phone => "Подключить телефон",
             HelpTopic.Https => "Настроить HTTPS",
             HelpTopic.Journal => "Найти запрос",

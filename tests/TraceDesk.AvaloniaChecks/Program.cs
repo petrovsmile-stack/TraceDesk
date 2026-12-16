@@ -325,9 +325,10 @@ try
     capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     var modes = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(capture)!;
     var modesOffered = modes.Items.OfType<MenuItem>().Select(AutomationProperties.GetName).ToArray();
-    Check(modes.IsOpen && owner.FindControl<TextBlock>("CaptureLabel")!.Text == "Начать захват"
-        && !Field<TraceSession>(owner, "session").Running && modesOffered.Contains("Начать ручной захват")
-        && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}")),
+    Check(modes.IsOpen && owner.FindControl<TextBlock>("CaptureLabel")!.Text == "Запустить прокси"
+        && !Field<TraceSession>(owner, "session").Running && modesOffered.Contains("Запустить вручную")
+        && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}"))
+        && modesOffered.Contains("Подключить прокси Windows с localhost") == (proxy?.SupportsLocalhostCapture == true),
         "start capture opens the applicable modes without starting the listener");
     if (modes.Items.OfType<MenuItem>().Last().Header is StackPanel descriptions)
     {
@@ -525,10 +526,14 @@ static void CheckCaptureIcons(MainWindow owner)
     var stop = owner.FindControl<Border>("CaptureStopIcon")!;
     var capture = owner.FindControl<Button>("CaptureButton")!;
     var label = owner.FindControl<TextBlock>("CaptureLabel")!;
+    var status = owner.FindControl<TextBlock>("CaptureState")!;
     var chevron = owner.FindControl<IconGlyph>("CaptureModeChevron")!;
     var options = owner.FindControl<Button>("CaptureOptionsButton")!;
     var resources = app.Resources;
     Wait(() => play.Bounds.Width > 0 && play.IsEffectivelyVisible && label.IsEffectivelyVisible);
+    Check(label.Text == "Запустить прокси" && status.Text == "Прокси остановлен" &&
+        Equals(owner.FindControl<Button>("EmptyJournalAction")!.Content, label.Text),
+        "the empty journal and toolbar offer the same proxy start action");
     Check(play.Kind == "Play" && play.Foreground is ISolidColorBrush startBrush &&
         startBrush.Color == ((ISolidColorBrush)resources["Live"]!).Color && !stop.IsEffectivelyVisible,
         "capture start uses a green play icon");
@@ -540,11 +545,14 @@ static void CheckCaptureIcons(MainWindow owner)
         owner.Width = 950;
         Wait(() => !label.IsEffectivelyVisible && capture.Bounds.Width < labeledWidth);
         Check(play.IsEffectivelyVisible && chevron.IsEffectivelyVisible &&
-            AutomationProperties.GetName(capture) == "Начать захват",
+            AutomationProperties.GetName(capture) == "Запустить прокси",
             "at a narrow width, the start button shows play and the menu chevron and keeps its accessible name");
         capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var modes = (MenuFlyout)FlyoutBase.GetAttachedFlyout(capture)!;
-        Check(modes.IsOpen && !session.Running, "the compact start button opens the capture mode menu");
+        var manual = modes.Items.OfType<MenuItem>().First();
+        Check(modes.IsOpen && !session.Running && AutomationProperties.GetName(manual) == "Запустить вручную" &&
+            AutomationProperties.GetHelpText(manual) == "Укажите 127.0.0.1:18123 в настройках прокси приложения.",
+            "the compact start menu offers manual mode with the configured proxy address");
         modes.Hide();
 
         session.Start(0);
@@ -555,12 +563,12 @@ static void CheckCaptureIcons(MainWindow owner)
             "capture stop uses a red rounded square");
         Check(!label.IsEffectivelyVisible && !chevron.IsEffectivelyVisible &&
             options.IsEffectivelyVisible == (Field<SystemProxyConnection?>(owner, "systemProxy") != null) &&
-            AutomationProperties.GetName(capture) == "Остановить захват",
+            AutomationProperties.GetName(capture) == "Остановить прокси" && status.Text == "Прокси активен · Вручную",
             "the compact stop button keeps its accessible name and the separate mode control when available");
 
         owner.Width = wideWidth;
         Wait(() => label.IsEffectivelyVisible);
-        Check(label.Text == "Остановить захват", "widening the toolbar restores the current capture label");
+        Check(label.Text == "Остановить прокси", "widening the toolbar restores the current capture label");
     }
     finally
     {
@@ -570,6 +578,8 @@ static void CheckCaptureIcons(MainWindow owner)
         stopping.GetAwaiter().GetResult();
         Call(owner, "UpdateCaptureStatus");
     }
+    Check(status.Text == "Прокси остановлен" && label.Text == "Запустить прокси",
+        "stopping restores the inactive proxy status and start action");
 }
 
 static void CheckJournalToolbarSizing(MainWindow owner)
@@ -1626,8 +1636,8 @@ static void CheckLivePhoneHelp(MainWindow owner)
         general.GetVisualDescendants().OfType<NumericUpDown>().First().Value = port;
         general.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Wait(() => !general.IsVisible && Action("Начать ручной захват").IsVisible);
-        Press("Начать ручной захват");
+        Wait(() => !general.IsVisible && Action("Запустить вручную").IsVisible);
+        Press("Запустить вручную");
         Wait(() => session.Running && HasHelpText("Ожидаем тестовый запрос"));
         Check(help.GetVisualDescendants().OfType<SelectableTextBlock>().Any(text =>
                 text.Text == session.NetworkAddress?.ToString()) &&
@@ -2260,7 +2270,7 @@ static void CheckJournalFooter(MainWindow owner, string? screenshots)
     typeof(MainWindow).GetField("footerCount", flags)!.SetValue(owner, "116 из 418");
     typeof(MainWindow).GetField("footerSize", flags)!.SetValue(owner, (34_510_000L, 150));
     Call(owner, "DisplayFooterStatistics");
-    capture.Text = "Захват включён · Windows с localhost";
+    capture.Text = "Прокси активен · Windows + localhost";
     address.Content = "192.168.1.224:9090";
     Find<Avalonia.Controls.Shapes.Ellipse>("CaptureLight").Fill = (IBrush)app.Resources["Live"]!;
     buttons.Single(b => b.Classes.Contains("pauseIndicator")).Content = "Ⅱ На паузе · 2";

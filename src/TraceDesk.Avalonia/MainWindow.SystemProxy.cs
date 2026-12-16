@@ -10,6 +10,11 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
+    private const string StartProxyLabel = "Запустить прокси";
+    private const string StopProxyLabel = "Остановить прокси";
+    private const string StartManualLabel = "Запустить вручную";
+    private const string ProxyStopped = "Прокси остановлен";
+
     private async Task ChangeSystemProxy(bool captureLocalhost = false)
     {
         if (systemProxy == null) return;
@@ -59,7 +64,7 @@ public sealed partial class MainWindow
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
         if (!session.Running)
         {
-            var manual = Command("Начать ручной захват", () => RunCaptureAction(() => StartCaptureWithHttps()), toggle: false, icon: "Play");
+            var manual = Command(StartManualLabel, () => RunCaptureAction(() => StartCaptureWithHttps()), toggle: false, icon: "Play");
             Describe(manual, $"Укажите {Address} в настройках прокси приложения.");
             menu.Items.Add(manual);
         }
@@ -74,13 +79,13 @@ public sealed partial class MainWindow
             else
                 (label, icon) = ($"Подключить прокси {systemProxy.PlatformName}", "Connect");
             var system = Command(label, () => RunCaptureAction(() => ChangeSystemProxy()), toggle: false, icon: icon);
-            if (icon == "Connect") Describe(system, "Направить запросы приложений с системным прокси через TraceDesk.");
+            if (icon == "Connect") Describe(system, "Направлять запросы приложений с системным прокси через TraceDesk.");
             menu.Items.Add(system);
             if (icon == "Connect" && systemProxy.SupportsLocalhostCapture)
             {
-                var localhost = Command("Подключить прокси Windows с захватом localhost",
+                var localhost = Command($"Подключить прокси {systemProxy.PlatformName} с localhost",
                     () => RunCaptureAction(() => ChangeSystemProxy(captureLocalhost: true)), toggle: false, icon: "Connect");
-                Describe(localhost, "Направить через TraceDesk также запросы к локальным адресам на всех портах.");
+                Describe(localhost, "Дополнительно направлять через TraceDesk запросы к локальным адресам на всех портах.");
                 menu.Items.Add(localhost);
             }
         }
@@ -123,12 +128,11 @@ public sealed partial class MainWindow
         _ => "Прежние настройки прокси уже действуют."
     };
 
-    private void UpdateSystemProxyState()
+    private void UpdateSystemProxyState(bool running)
     {
-        CaptureOptionsButton.IsVisible = CaptureOptionsDivider.IsVisible = session.Running && systemProxy != null;
-        if (session.Running && systemProxy?.ActiveTarget != null)
-            CaptureState.Text = systemProxy.CapturesLocalhost
-                ? "Захват включён · Windows с localhost"
-                : $"Захват включён · {systemProxy.PlatformName}";
+        CaptureOptionsButton.IsVisible = CaptureOptionsDivider.IsVisible = running && systemProxy != null;
+        var mode = systemProxy?.ActiveTarget == null ? "Вручную" :
+            systemProxy.CapturesLocalhost ? $"{systemProxy.PlatformName} + localhost" : systemProxy.PlatformName;
+        CaptureState.Text = running ? $"Прокси активен · {mode}" : ProxyStopped;
     }
 }

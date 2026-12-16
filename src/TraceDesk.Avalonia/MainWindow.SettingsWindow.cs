@@ -315,7 +315,7 @@ public sealed partial class MainWindow
                 var messages = new List<string>();
                 if (main.session.Running && (main.session.Port != main.settings.Port ||
                     main.session.NetworkAddress?.ToString() != main.settings.NetworkAddress))
-                    messages.Add("Настройки подключения вступят в силу при следующем запуске захвата.");
+                    messages.Add("Настройки подключения вступят в силу при следующем запуске прокси.");
                 if (pendingFolder != null) messages.Add("Папка ресурсов изменится после перезапуска TraceDesk.");
                 if (messages.Count > 0) main.Feedback.Text = string.Join(" ", messages);
                 return true;

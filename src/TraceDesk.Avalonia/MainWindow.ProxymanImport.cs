@@ -140,7 +140,7 @@ public sealed partial class MainWindow
                 UpdateWrap();
             }
             UpdateCaptureStatus();
-            Feedback.Text = $"Импорт завершён. Добавлено правил: {count}." + (restart ? " Новый порт применится при следующем запуске захвата." : "");
+            Feedback.Text = $"Импорт завершён. Добавлено правил: {count}." + (restart ? " Новый порт применится при следующем запуске прокси." : "");
         }
 
         static string[] Merge(string[] existing, IEnumerable<string> values, CheckBox choice) => choice.IsChecked == true

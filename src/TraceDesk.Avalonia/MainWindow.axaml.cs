@@ -452,22 +452,21 @@ public sealed partial class MainWindow : Window
     private void UpdateCaptureStatus()
     {
         bool running = session.Running;
-        string label = running ? "Остановить захват" : "Начать захват";
+        string label = running ? StopProxyLabel : StartProxyLabel;
         CaptureIcon.IsVisible = !running;
         CaptureStopIcon.IsVisible = running;
         CaptureModeChevron.IsVisible = !running;
         CaptureLabel.Text = label;
-        ToolTip.SetTip(CaptureButton, running ? label : "Выбрать способ захвата");
+        ToolTip.SetTip(CaptureButton, running ? label : "Выбрать способ запуска прокси");
         AutomationProperties.SetName(CaptureButton, label);
         CaptureButton.Classes.Set("active", running);
-        CaptureState.Text = running ? "Захват включён · Вручную" : "Захват остановлен";
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         UpdateEmptyJournal();
         var networkAddress = NetworkProxyAddress;
         Listener.Content = networkAddress ?? Address;
         ToolTip.SetTip(Listener, networkAddress == null ? "Скопировать адрес прокси" :
             $"Скопировать адрес для устройств в сети\nЛокальный прокси: {Address}");
-        UpdateSystemProxyState();
+        UpdateSystemProxyState(running);
         helpWindow?.RefreshCapture();
     }
 
@@ -796,7 +795,7 @@ public sealed partial class MainWindow : Window
             EmptyJournalState.IsVisible ? DescribeJournalRestrictions() : "";
         ToolTip.SetTip(EmptyJournalHint, noTraffic ? null : EmptyJournalHint.Text);
         EmptyJournalAction.IsVisible = noTraffic ? !session.Running : hasSearch || hasSources || HasJournalConditions;
-        EmptyJournalAction.Content = noTraffic ? "Начать захват" : "Показать весь журнал";
+        EmptyJournalAction.Content = noTraffic ? StartProxyLabel : "Показать весь журнал";
         ResetEmptyJournalSearch.IsVisible = !noTraffic && hasSearch;
         ResetEmptyJournalFilters.IsVisible = !noTraffic && HasJournalConditions;
         ResetEmptyJournalSources.IsVisible = !noTraffic && hasSources;

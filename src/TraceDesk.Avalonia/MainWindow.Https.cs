@@ -269,7 +269,7 @@ public sealed partial class MainWindow
         });
         var proxyHint = NetworkProxyAddress is { } address
             ? $"Укажите {address} в настройках ручного прокси Wi-Fi на телефоне."
-            : "Выберите IPv4 компьютера в «Настройки → Подключение → Доступ по локальной сети» и сохраните. Запустите захват заново и настройте ручной прокси Wi-Fi на телефоне.";
+            : "Выберите IPv4 компьютера в «Настройки → Подключение → Доступ по локальной сети» и сохраните. Перезапустите прокси и настройте ручной прокси Wi-Fi на телефоне.";
         var pane = new StackPanel { Width = 410, Spacing = 8, Children =
         {
             ToolEditorUi.Note(proxyHint), image,

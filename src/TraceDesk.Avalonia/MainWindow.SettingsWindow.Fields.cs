@@ -121,7 +121,7 @@ public sealed partial class MainWindow
             var live = new WrapPanel { ItemSpacing = 12, LineSpacing = 4, Children = { captureState, currentAddress, copy } };
             var preview = Panel(new StackPanel { Spacing = 3, Children =
             {
-                Note("При следующем запуске захвата"), nextAddress
+                Note("При следующем запуске прокси"), nextAddress
             }}, "Selection");
             preview.Bind(IsVisibleProperty, nextAddress.GetObservable(IsVisibleProperty));
             var help = Button("Как подключить телефон", () => main.OpenHelp(HelpTopic.Phone));
@@ -159,7 +159,7 @@ public sealed partial class MainWindow
         {
             bool running = main.session.Running;
             string active = main.NetworkProxyAddress ?? main.Address;
-            captureState.Text = running ? "●  Захват включён" : "Захват остановлен";
+            captureState.Text = running ? "●  Прокси активен" : ProxyStopped;
             captureState.Foreground = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
             currentAddress.Text = running ? active : "";
             currentAddress.IsVisible = running;
