@@ -13,7 +13,7 @@ namespace TraceDesk.Avalonia;
 
 public sealed partial class MainWindow
 {
-    private sealed record FilterTagEntry(Border Chip, string Caption, string Hint, bool Enabled, Action Toggle, Action Remove);
+    private sealed record FilterTagEntry(Border Chip, string Caption, string Hint, bool Enabled, Action Toggle, Action Remove, Action Edit);
     private readonly List<FilterTagEntry> filterTagEntries = [];
 
     private bool IsHiddenFilter(FilterTagEntry tag)
@@ -74,6 +74,12 @@ public sealed partial class MainWindow
             details.TextTrimming = TextTrimming.CharacterEllipsis;
             ToolTip.SetTip(details, entry.Hint);
             var content = new StackPanel { Background = Brushes.Transparent, Children = { name, details } };
+            content.DoubleTapped += (_, args) =>
+            {
+                args.Handled = true;
+                flyout.Hide();
+                entry.Edit();
+            };
             string action = entry.Enabled ? "Приостановить условие" : "Возобновить";
             var toggle = IconButton(entry.Enabled ? "Eye" : "EyeOff", action, () => Apply(entry.Toggle));
             AutomationProperties.SetName(toggle, $"{action} «{entry.Caption}» · {entry.Hint}");

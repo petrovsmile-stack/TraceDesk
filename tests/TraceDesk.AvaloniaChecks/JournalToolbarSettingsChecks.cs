@@ -22,8 +22,12 @@ internal static class JournalToolbarSettingsChecks
             new("Хост тестового контура", "Хост", "равно", "api.demo.test", true),
             new("Запрос со страницы заказов", "URL", "содержит", "itrd", false),
             new("Заполненный номер заказа", "URL", "содержит", "info", true)])] };
+        var sameName = new JournalFilterSet(0, 0, [
+            new("Первая", true, [new("order", "URL", "содержит", "/orders", true)]),
+            new("Вторая", true, [new("Plbyin", "Хост", "содержит", "demo.test", true),
+                new("order", "Путь", "содержит", "/orders/info", false)])]);
         var config = new { Filter = simple, FilterSets = new Dictionary<string, JournalFilterSet> {
-            ["Длинный набор"] = longSet } };
+            ["Длинный набор"] = longSet, ["Одинаковые метки"] = sameName } };
         File.WriteAllText(Path.Combine(profile, "journal-ui.json"), JsonSerializer.Serialize(config));
     }
 
@@ -72,6 +76,7 @@ internal static class JournalToolbarSettingsChecks
         var extra = Btn("HiddenFiltersButton");
         var journal = owner.FindControl<DataGrid>("Journal")!;
         var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
+        var tags = owner.FindControl<StackPanel>("FilterTags")!;
         double Top(Control c) => c.TranslatePoint(default, owner)!.Value.Y;
         void CheckResetPosition()
         {
@@ -81,6 +86,40 @@ internal static class JournalToolbarSettingsChecks
                 sets.TranslatePoint(new Point(sets.Bounds.Width, 0), owner)!.Value.X;
             Check(reset.IsEffectivelyVisible && gap is >= 0 and <= 4 && Math.Abs(Top(reset) - Top(sets)) <= 2,
                 "Reset is adjacent to the filter set dropdown");
+        }
+        Window DoubleClickTag(int i)
+        {
+            owner.Activate();
+            owner.UpdateLayout();
+            var chip = tags.Children[i];
+            var center = chip.TranslatePoint(new Rect(chip.Bounds.Size).Center, owner)!.Value;
+            var width = chip.Bounds.Width;
+            owner.MouseMove(center);
+            wait(() => chip.IsPointerOver);
+            owner.UpdateLayout();
+            Check(chip.Bounds.Width == width, "Hover actions keep the chip width stable");
+            for (int click = 0; click < 2; click++)
+            {
+                owner.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+                owner.MouseUp(center, MouseButton.Left, RawInputModifiers.None);
+            }
+            wait(() => owner.OwnedWindows.Any(w => w.IsVisible && w.Title == "Фильтры журнала"));
+            return owner.OwnedWindows.Single(w => w.IsVisible && w.Title == "Фильтры журнала");
+        }
+        void CheckTarget(int i, string text)
+        {
+            var editor = DoubleClickTag(i);
+            var value = editor.GetVisualDescendants().OfType<TextBox>().Single(t =>
+                AutomationProperties.GetName(t) == "Значение условия" && t.Text == text);
+            wait(() => value.IsFocused && value.CaretIndex == text.Length && value.SelectionStart == value.SelectionEnd);
+            var scroll = value.FindAncestorOfType<ScrollViewer>()!;
+            var y = value.TranslatePoint(default, scroll)!.Value.Y;
+            Check(y >= -1 && y + value.Bounds.Height <= scroll.Bounds.Height + 1,
+                $"Double-click focuses the visible value of row {i} ({text})");
+            if (i == 2) Shot(editor, "editor-" + (toolbar.Bounds.Height == 54 ? "inline" : "separate"));
+            value.Text = "discard";
+            Press(editor, "Отмена");
+            wait(() => !editor.IsVisible);
         }
         owner.Width = 1133;
         owner.Height = 650;
@@ -93,6 +132,12 @@ internal static class JournalToolbarSettingsChecks
             $"Legacy profile defaults to one row and three complete filters in {region.Bounds.Width} DIP");
         CheckResetPosition();
         Shot(owner, "toolbar-inline");
+        CheckTarget(2, "/orders/info");
+        var quickEditor = DoubleClickTag(1);
+        wait(() => quickEditor.GetVisualDescendants().OfType<ToggleButton>().Any(b => b.IsFocused &&
+            AutomationProperties.GetName(b) == "5xx"));
+        Press(quickEditor, "Отмена");
+        wait(() => !quickEditor.IsVisible);
         search.Text = "orders";
         Click(strip.GetVisualDescendants().OfType<Button>().Single(b =>
             AutomationProperties.GetName(b)?.StartsWith("Приостановить условие «5xx»") == true));
@@ -137,6 +182,16 @@ internal static class JournalToolbarSettingsChecks
             && more.Items.OfType<MenuItem>().Any(item => item.Header is "Представление журнала" && item.Items.Count == 3),
             "Hidden commands are reachable through More");
         more.Hide();
+        Invoke(Command("FilterSetsButton", "Одинаковые метки"));
+        owner.Height = 485;
+        wait(() => owner.ClientSize.Height <= 486);
+        wait(() => tags.Children.Count == 3 && tags.Children[2].Bounds.Width > 0 && counter.Text == "2");
+        CheckTarget(2, "/orders/info");
+        CheckTarget(0, "/orders");
+        CheckTarget(1, "demo.test");
+        owner.Height = 650;
+        wait(() => owner.ClientSize.Height >= 649);
+        Check(counter.Text == "2", "Double-clicking a paused duplicate tag does not enable or remove conditions");
         dialog = SettingsChecks.Open(owner, "SettingsJournal");
         Click(Get<Button>(dialog, "ToolbarDefaults"));
         Check(Switch("Steps").IsChecked == true && Switch("View").IsChecked == true, "Defaults affect the current mode");

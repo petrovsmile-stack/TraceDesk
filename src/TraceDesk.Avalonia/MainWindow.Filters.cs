@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using System.Text.Json;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
@@ -114,7 +115,8 @@ public sealed partial class MainWindow
                 var condition = conditions[index];
                 if (string.IsNullOrWhiteSpace(condition.Value)) continue;
                 AddFilterTag(condition.TagCaption, condition.Enabled, $"{groupCaption}: {condition.Description}",
-                    () => ChangeCondition(group, index, remove: true), () => ChangeCondition(group, index, remove: false));
+                    () => ChangeCondition(group, index, remove: true), () => ChangeCondition(group, index, remove: false),
+                    (group, index));
             }
         }
         FilterTagStrip.IsVisible = FilterTags.Children.Count != 0;
@@ -268,24 +270,48 @@ public sealed partial class MainWindow
         e.Handled = true;
     }
 
-    private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action toggle)
+    private void AddFilterTag(string caption, bool enabled, string hint, Action remove, Action toggle,
+        (int Group, int Row)? condition = null)
     {
-        var text = new TextBlock { Text = caption, MaxWidth = 140,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextDecorations = enabled ? null : pausedFilterStrikethrough };
-        text.Bind(TextBlock.FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SecondaryFontSize"));
-        ToolTip.SetTip(text, hint);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+        const double actionWidth = 22;
+        TextBlock Caption(double maxWidth)
+        {
+            var label = new TextBlock { Text = caption, MaxWidth = maxWidth,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextDecorations = enabled ? null : pausedFilterStrikethrough };
+            label.Bind(TextBlock.FontSizeProperty, new global::Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("SecondaryFontSize"));
+            ToolTip.SetTip(label, hint);
+            return label;
+        }
+        var text = Caption(140);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(-4, 0),
             VerticalAlignment = VerticalAlignment.Center, Classes = { "filterTagActions" } };
         var chip = new Border { Child = new Grid { Children = { text, actions } }, Classes = { "appliedFilter" } };
         chip.Classes.Set("active", enabled);
+        void Edit() => OpenFilterEditor(CurrentFilter(), condition, condition == null ? caption : null);
+        chip.DoubleTapped += (_, e) =>
+        {
+            if (e.Source is Visual source && source.GetSelfAndVisualAncestors().OfType<Button>().Any()) return;
+            e.Handled = true;
+            Edit();
+        };
         AutomationProperties.SetName(chip, $"{caption} · {hint}" + (enabled ? "" : " · на паузе"));
         actions.Bind(StackPanel.BackgroundProperty, chip.GetObservable(Border.BackgroundProperty));
         actions.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
             enabled ? "Приостановить условие" : "Возобновить", toggle, toggles: true));
+        // Even a short chip needs a double-click target between the two hover actions.
+        double targetWidth = condition == null ? 21 : 32;
+        var middle = Caption(targetWidth);
+        middle.MinWidth = targetWidth;
+        middle.TextAlignment = TextAlignment.Center;
+        // Fit the hover layer into the idle label instead of reserving two icon widths per tag.
+        text.SizeChanged += (_, e) => middle.MaxWidth = Math.Max(targetWidth,
+            e.NewSize.Width - actions.Margin.Left - actions.Margin.Right - 2 * actionWidth);
+        actions.Children.Add(middle);
         actions.Children.Add(TagAction("Close", "Убрать условие", remove, toggles: false));
-        filterTagEntries.Add(new(chip, caption, hint, enabled, toggle, remove));
+        filterTagEntries.Add(new(chip, caption, hint, enabled, toggle, remove, Edit));
         FilterTags.Children.Add(chip);
 
         Button TagAction(string kind, string action, Action update, bool toggles)
@@ -301,7 +327,7 @@ public sealed partial class MainWindow
                 if (FilterTags.Children.Count > 0 &&
                     FilterTags.Children[Math.Min(index, FilterTags.Children.Count - 1)] is Border { Child: Grid neighbour } &&
                     neighbour.Children[1] is StackPanel neighbourActions &&
-                    neighbourActions.Children[toggles ? 0 : 1] is Button actionButton)
+                    neighbourActions.Children[toggles ? 0 : 2] is Button actionButton)
                     target = actionButton;
                 target.Focus(focusMethod);
             });
@@ -319,6 +345,7 @@ public sealed partial class MainWindow
             }, RoutingStrategies.Tunnel);
             button.AddHandler(KeyDownEvent, (_, _) => focusMethod = NavigationMethod.Tab, RoutingStrategies.Tunnel);
             button.Content = new IconGlyph { Kind = kind, Width = 13, Height = 13 };
+            button.Width = button.MinWidth = actionWidth;
             button.Classes.Add("filterTag");
             AutomationProperties.SetName(button, $"{action} «{caption}» · {hint}");
             ToolTip.SetTip(button, $"{action} · {hint}");
@@ -335,7 +362,7 @@ public sealed partial class MainWindow
         var groups = filterGroups.Select((item, index) => index == groupIndex ? group with { Conditions = updated } : item).ToArray();
         if (!remove && updated[conditionIndex].HasInvalidDuration)
         {
-            OpenFilterEditor(CurrentFilter() with { Groups = groups });
+            OpenFilterEditor(CurrentFilter() with { Groups = groups }, (groupIndex, conditionIndex));
             return;
         }
         filterGroups = remove && updated.Length == 0 && string.IsNullOrWhiteSpace(group.Name)

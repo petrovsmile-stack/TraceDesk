@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 using static TraceDesk.Avalonia.JournalFilters;
@@ -50,7 +51,7 @@ public sealed partial class MainWindow
     private static ToggleButton FilterChip(string label, string ink, string hint)
     {
         var text = Label(label);
-        var chip = new QuickFilterChip { Content = text, Classes = { "quickFilter" } };
+        var chip = new QuickFilterChip { Content = text, Tag = label, Classes = { "quickFilter" } };
         IDisposable? foreground = null;
         ContextMenu? pausedMenu = null;
         void UpdateState()
@@ -105,7 +106,7 @@ public sealed partial class MainWindow
 
     private void EditAdvancedFilters(object? sender, RoutedEventArgs e) => OpenFilterEditor(CurrentFilter());
 
-    private async void OpenFilterEditor(JournalFilterSet initial)
+    private async void OpenFilterEditor(JournalFilterSet initial, (int Group, int Row)? condition = null, string? quick = null)
     {
         if (viewedReproductionStep != null || OwnedWindows.Any(w => w.IsVisible && w.IsDialog)) return;
         var window = new Window
@@ -498,6 +499,19 @@ public sealed partial class MainWindow
         content.SizeChanged += (_, e) => ArrangeEditor(e.NewSize.Width);
         ArrangeEditor(window.Width);
         Load(initial);
+        Control? target = null;
+        if (condition is { } location) target = cards[location.Group].ValueAt(location.Row);
+        else if (quick != null)
+            target = quick == FilterMethods[initial.Method] ? method : quickChips.FirstOrDefault(chip => Equals(chip.Tag, quick));
+        if (target != null)
+            window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                if (!window.IsVisible || !target.IsEffectivelyVisible) return;
+                target.Focus(NavigationMethod.Tab);
+                if (target is TextBox value)
+                    value.SelectionStart = value.SelectionEnd = value.CaretIndex = value.Text?.Length ?? 0;
+                target.BringIntoView();
+            }, DispatcherPriority.Loaded);
         try
         {
             if (await WindowChrome.ShowDialog<bool>(window, this, "Filter"))
@@ -535,6 +549,7 @@ public sealed partial class MainWindow
             all.IsChecked == true, conditions.Select(row => row.Read()).ToArray());
         private bool HasConditionEdits => conditions.Count != 1 || conditions[0].Read() != BlankCondition();
         internal bool HasEdits => groupName.Length > 0 || all.IsChecked == true || HasConditionEdits;
+        internal TextBox ValueAt(int index) => conditions[index].Value;
         internal void FocusFirstValue()
         {
             if (conditions.Count > 0) conditions[0].Value.Focus();
