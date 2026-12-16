@@ -133,15 +133,16 @@ internal static partial class JournalColorChecks
         var rowMenu = OpenRowMenu();
         var entries = rowMenu.ItemsView.OfType<MenuItem>().ToArray();
         Check(entries.Select(item => item.Header).SequenceEqual([
-            "Копировать", "Добавить в сравнение", "Повторить запрос", "Изменить и повторить…", "Обработка трафика",
+            "Копировать", "Добавить в фильтры", "Добавить в сравнение",
+            "Повторить запрос", "Изменить и повторить…", "Обработка трафика",
             "Закрепить запрос", "Добавить комментарий…", "Настроить алиас…", "Подсветка записей",
             "HTTPS для хоста", "Удаление из журнала", "Экспортировать в HAR…"]), "the single-entry menu follows the approved action order");
         Check(entries[0].ItemsView.OfType<MenuItem>().Select(item => item.Header).SequenceEqual([
             "URL", "Включать Authorization и Cookie в cURL", "cURL для PowerShell", "cURL для Bash"]),
             "the copy submenu groups URL and both cURL variants");
-        Check(entries[7] is { Icon: IconGlyph { Kind: "Tag" }, InputGesture.Key: Key.F2 }
-            && entries[3].Icon is IconGlyph { Kind: "Edit" }, "alias is a separate F2 action with a tag icon");
-        Check(entries[9].ItemsView.OfType<MenuItem>().Any(item => item.Header is "Просмотр HTTPS" &&
+        Check(entries[8] is { Icon: IconGlyph { Kind: "Tag" }, InputGesture.Key: Key.F2 }
+            && entries[4].Icon is IconGlyph { Kind: "Edit" }, "alias is a separate F2 action with a tag icon");
+        Check(entries[10].ItemsView.OfType<MenuItem>().Any(item => item.Header is "Просмотр HTTPS" &&
             item.ToggleType == MenuItemToggleType.CheckBox), "the HTTPS host inspection action displays its state as a checkbox");
         rowMenu.Close();
 

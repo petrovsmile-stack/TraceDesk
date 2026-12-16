@@ -5,8 +5,10 @@ namespace TraceDesk.Avalonia;
 
 internal static class JournalFilters
 {
-    internal static readonly string[] FilterFields = ["URL", "Хост", "Путь", "Метод", "Статус", "Алиас",
-        "Тело запроса", "Тело ответа", "Заголовки запроса", "Заголовки ответа", DurationFilterField, "Всё"];
+    private static readonly string[] SearchFields = ["URL", "Хост", "Путь", "Метод", "Статус", "Алиас",
+        "Тело запроса", "Тело ответа", "Заголовки запроса", "Заголовки ответа", "Комментарий", "Примечание"];
+    internal static readonly string[] FilterFields = [.. SearchFields, DurationFilterField, "Параметры запроса",
+        "Приложение", "Инструменты", "TLS", "Размер ответа", "Размер запроса", "Время", "№", "Всё"];
     internal static readonly string[] FilterOperators = ["содержит", "не содержит", "равно", "не равно"];
     internal const string DurationFilterField = "Длительность";
     internal static readonly (string Symbol, string Operator)[] DurationComparisons =
@@ -21,6 +23,43 @@ internal static class JournalFilters
         [JournalResourceType.Image] = ("Img", "Изображения")
     };
     internal static readonly string[] FilterProtocols = ["HTTP", "HTTPS", "WS"];
+
+    internal static string CellValue(Exchange row, string? column) => column switch
+    {
+        "Время" => JournalFormat.FormatTime(row.Started),
+        "Метод" => row.Request.Method,
+        "Статус" => row.JournalStatus,
+        "Хост" => row.Host,
+        "Алиас" => row.Alias.Length == 0 ? row.Path : row.Alias,
+        "Параметры запроса" => row.RequestParameters,
+        "Инструменты" => row.AppliedTools,
+        "◷" => JournalFormat.FormatDuration(row.DurationMs),
+        "Размер ответа" => JournalFormat.FormatBytes(row.ResponseBytes),
+        "Размер запроса" => JournalFormat.FormatBytes(row.RequestBytes),
+        "№" => row.Id.ToString(),
+        "Путь" => row.Path,
+        "TLS" => row.Encrypted ? "TLS" : "—",
+        "Приложение" => row.Source.DisplayName,
+        "Примечание" => row.Note,
+        "Комментарий" => row.Comment,
+        "URL" or "Обзор" or null => row.JournalAddress,
+        _ => ""
+    };
+
+    internal static JournalCondition? CellCondition(Exchange row, string column, string selection)
+    {
+        string value = CellValue(row, column);
+        bool fragment = selection.Length > 0 && selection != value;
+        if (column == "◷")
+            return row.DurationMs < 0 || fragment ? null :
+                new("", DurationFilterField, "равно", row.DurationMs.ToString(CultureInfo.InvariantCulture), true);
+
+        string field = column == "Алиас" && row.Alias.Length == 0 ? "Путь" : column;
+        string text = fragment ? selection : value;
+        return string.IsNullOrWhiteSpace(text) || !FilterFields.Contains(field) ? null :
+            new("", field, fragment ? "содержит" : "равно", text, true);
+    }
+
     private static string ProtocolOf(Exchange entry)
     {
         string url = entry.Request.Url;
@@ -47,7 +86,7 @@ internal static class JournalFilters
         internal string TagCaption => !string.IsNullOrWhiteSpace(Name) ? Name :
             Field == DurationFilterField ? $"{OperatorLabel} {DurationTagValue}" : Value;
         internal bool ReadsPayload => Active && Field is "Тело запроса" or "Тело ответа" or
-            "Заголовки запроса" or "Заголовки ответа" or "Всё";
+            "Заголовки запроса" or "Заголовки ответа" or "Параметры запроса" or "Всё";
         internal bool Matches(Exchange row)
         {
             if (Field == DurationFilterField)
@@ -69,15 +108,14 @@ internal static class JournalFilters
                 : value.Contains(Value, StringComparison.OrdinalIgnoreCase);
             bool FieldMatches(string field) => field switch
             {
-                "URL" => exact ? Test(row.Request.Url) : row.UrlContains(Value),
-                "Хост" => Test(row.Host), "Путь" => Test(row.Path), "Метод" => Test(row.Request.Method),
-                "Статус" => Test(row.JournalStatus), "Алиас" => Test(row.Alias),
+                "URL" => (exact ? Test(row.Request.Url) : row.UrlContains(Value)) || row.IsTlsFailure && Test(row.JournalAddress),
+                "Алиас" => Test(row.Alias),
                 "Тело запроса" => Test(row.Request.Text), "Тело ответа" => Test(row.Response.Text),
                 "Заголовки запроса" => Test(Headers(row.Request)), "Заголовки ответа" => Test(Headers(row.Response)),
-                _ => false
+                _ => Test(CellValue(row, field))
             };
             static string Headers(Packet packet) => string.Join("\n", packet.Headers.Select(h => $"{h.Name}: {h.Value}"));
-            bool match = Field == "Всё" ? FilterFields.Any(FieldMatches) || Test(row.Comment) || Test(row.Note) : FieldMatches(Field);
+            bool match = Field == "Всё" ? SearchFields.Any(FieldMatches) : FieldMatches(Field);
             return Operator is "не равно" or "не содержит" ? !match : match;
         }
     }

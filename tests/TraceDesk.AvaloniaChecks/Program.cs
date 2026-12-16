@@ -269,6 +269,11 @@ try
         CheckJournalSelectionActions(owner);
         return;
     }
+    if (args is ["--verify-journal-cells"] or ["--verify-journal-cells", _])
+    {
+        JournalCellChecks.Run(owner, Field<TraceSession>(owner, "session"), Wait, args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-comparison"] or ["--verify-comparison", _])
     {
         CheckComparisonMatch(owner, args.Length == 2 ? args[1] : null);

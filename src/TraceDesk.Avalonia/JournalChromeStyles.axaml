@@ -25,7 +25,7 @@
       </Style>
     </ControlTheme>
     <ControlTheme x:Key="JournalEndpointCellTheme" TargetType="DataGridCell" BasedOn="{StaticResource JournalCellTheme}">
-      <Setter Property="Background" Value="{Binding (local:JournalColorPaint.CellBackground), RelativeSource={RelativeSource Self}}" />
+      <Setter Property="Background" Value="{Binding (local:JournalColorPaint.CellBackground), RelativeSource={RelativeSource Self}, TargetNullValue={x:Static Brushes.Transparent}}" />
     </ControlTheme>
     <ControlTheme x:Key="JournalColorQuickToggleTheme" TargetType="ToggleButton">
       <Setter Property="Foreground" Value="{DynamicResource Ink}" />
@@ -140,6 +140,16 @@
   </Style>
   <Style Selector="DataGrid.compactJournal DataGridCell">
     <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="TextBox.journalValue">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource JournalText}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="SelectionForegroundBrush" Value="{DynamicResource OnAccent}" />
   </Style>
   <Style Selector="DataGrid.compactJournal DataGridColumnHeader">
     <Setter Property="MinHeight" Value="0" />

@@ -60,6 +60,28 @@ public sealed partial class MainWindow
         SaveJournalConfiguration();
     }
 
+    private void AddJournalCondition(JournalCondition condition)
+    {
+        if (viewedReproductionStep != null) return;
+        for (int i = 0; i < filterGroups.Length; i++)
+        {
+            var group = filterGroups[i];
+            int index = Array.FindIndex(group.Conditions, item => item.Field == condition.Field &&
+                item.Operator == condition.Operator && item.Value.Equals(condition.Value, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) continue;
+            if (!group.Conditions[index].Enabled) ChangeCondition(i, index, remove: false);
+            return;
+        }
+
+        // Keep existing OR groups intact and never mutate a saved set shared with the editor.
+        if (!matchAnyFilterGroup && filterGroups.LastOrDefault() is { RequireAll: true } last)
+            filterGroups = [.. filterGroups[..^1], last with { Conditions = [.. last.Conditions, condition] }];
+        else
+            filterGroups = [.. filterGroups, new("", true, [condition])];
+        FinishFilterChange();
+        Dispatcher.UIThread.Post(() => FilterTags.Children.LastOrDefault()?.BringIntoView(), DispatcherPriority.Loaded);
+    }
+
     private void UpdateFilterLabel()
     {
         UpdateFilterSetsButtonHint();
@@ -304,7 +326,8 @@ public sealed partial class MainWindow
             OpenFilterEditor(CurrentFilter() with { Groups = groups });
             return;
         }
-        filterGroups = groups;
+        filterGroups = remove && updated.Length == 0 && string.IsNullOrWhiteSpace(group.Name)
+            ? groups.Where((_, index) => index != groupIndex).ToArray() : groups;
         FinishFilterChange();
     }
 

@@ -39,6 +39,7 @@ public sealed partial class MainWindow
 
     private void StartJournalActions()
     {
+        StartJournalCellSelection();
         Journal.LoadingRow += (_, e) =>
         {
             UpdateJournalColorVisual(e.Row);
@@ -63,13 +64,14 @@ public sealed partial class MainWindow
             if (journalHeaderContext)
                 menu.ItemsSource = new[] { Command("Настроить столбцы…", () => EditJournalColumns(null, new RoutedEventArgs()), "Columns") };
             else if (rows.Length == 0) e.Cancel = true;
-            else menu.ItemsSource = JournalCommands(rows);
+            else menu.ItemsSource = JournalCommands(rows, journalMenuColumn ?? Journal.CurrentColumn);
+            journalMenuColumn = null;
             journalHeaderContext = false;
         };
         return menu;
     }
 
-    private Control[] JournalCommands(Exchange[] rows)
+    private Control[] JournalCommands(Exchange[] rows, DataGridColumn? column)
     {
         MenuItem Delete(string title) => ShortcutItem("delete", Command(title, () => RemoveJournalRows(rows), "Clear"));
         MenuItem Export() => Command(rows.Length == 1 ? "Экспортировать в HAR…" : "Экспортировать выбранные запросы в HAR",
@@ -124,7 +126,11 @@ public sealed partial class MainWindow
         if (!TryJournalColor(entry.Color, out _) && AutomaticJournalColor(entry) is { } rule)
             highlights.Add(Command($"Открыть правило «{rule.Name}»…", () => EditJournalColorRules(selected: rule.Id), icon: "Palette"));
 
-        var items = new List<Control> { copy, new Separator(), Compare() };
+        var items = new List<Control> { copy };
+        if (presentationColumn == null && column?.Header is string field && CellFilterCommand(entry, field, "") is { } filter)
+            items.Add(filter);
+        items.Add(new Separator());
+        items.Add(Compare());
         if (comparisonPage?.Left is { } first && first.Id != entry.Id)
             items.Add(Command($"Сравнить с #{first.Id}", () => ComparePair(first, entry), "Compare"));
         items.AddRange([repeat, editReplay, tools, new Separator(),
@@ -176,34 +182,6 @@ public sealed partial class MainWindow
         return Submenu(title, "Palette", items);
     }
 
-    private string SelectedCell()
-    {
-        if (Journal.SelectedItem is not Exchange entry) return "";
-        return CellValue(entry, Journal.CurrentColumn);
-    }
-
-    private static string CellValue(Exchange entry, DataGridColumn? column) =>
-        (column?.Header as string) switch
-        {
-            "Время" => entry.Started.ToLocalTime().ToString("HH:mm:ss.fff"),
-            "Метод" => entry.Request.Method,
-            "Статус" => entry.JournalStatus,
-            "Хост" => entry.Host,
-            "Алиас" => entry.Alias.Length == 0 ? entry.Path : entry.Alias,
-            "Параметры запроса" => entry.RequestParameters,
-            "Инструменты" => entry.AppliedTools,
-            "◷" => JournalFormat.FormatDuration(entry.DurationMs),
-            "Размер ответа" => JournalFormat.FormatBytes(entry.ResponseBytes),
-            "Размер запроса" => JournalFormat.FormatBytes(entry.RequestBytes),
-            "№" => entry.Id.ToString(),
-            "Путь" => entry.Path,
-            "TLS" => entry.Encrypted ? "TLS" : "—",
-            "Приложение" => entry.Source.DisplayName,
-            "Примечание" => entry.Note,
-            "Комментарий" => entry.Comment,
-            _ => entry.JournalAddress
-        };
-
     private void AnnotateEntry(Exchange row, bool pinned, string comment, string color)
     {
         session.Annotate(row, pinned, comment, color);
@@ -225,6 +203,7 @@ public sealed partial class MainWindow
     private async void JournalShortcuts(object? sender, KeyEventArgs e)
     {
         journalHeaderContext = false;
+        journalMenuColumn = null;
         if (e.Handled || Journal.SelectedItems.Count == 0 || e.Source is TextBox) return;
         if (Shortcut(e, "compare")) { e.Handled = true; CompareJournalSelection(fromShortcut: true); return; }
         if (Shortcut(e, "delete"))
@@ -237,11 +216,13 @@ public sealed partial class MainWindow
         if (e.Key == Key.C && e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control))
         {
             e.Handled = true;
-            await CopyText(SelectedCell());
+            await CopyText(JournalFilters.CellValue(row, Journal.CurrentColumn?.Header as string));
         }
         else if (Shortcut(e, "comment")) { e.Handled = true; await EditEntryComment(row); }
         else if (Shortcut(e, "alias")) { e.Handled = true; await EditEntryAlias(row); }
         else if (Shortcut(e, "replay") && row is { IsTlsFailure: false, IsTunnel: false, Socket: null }) { e.Handled = true; OpenRequestEditor(row); }
+        else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None && Journal.CurrentColumn is { } column)
+            e.Handled = SelectJournalValue(row, column);
     }
 
     private static string GlobalAliasKey(Exchange row) => $"{row.Request.Method} {row.Path}";
