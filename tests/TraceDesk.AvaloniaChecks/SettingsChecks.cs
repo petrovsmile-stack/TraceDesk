@@ -4,6 +4,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using TraceDesk.Avalonia;
@@ -196,6 +197,27 @@ internal static class SettingsChecks
         bodyLimit = Get<NumericUpDown>(dialog, "JournalLimitBodyMebibytes");
         wait(() => bodyLimit.GetVisualDescendants().OfType<TextBox>().Any(x => x.Bounds.Width > 0));
         Check(bodyLimit.Value == 1 && !ButtonByLabel(dialog, "Сохранить").IsEnabled, "Cancel discarded the body limit");
+        dialog.Activate();
+        var folder = dialog.GetVisualDescendants().OfType<SelectableTextBlock>().Single(x => x.Text == profile);
+        wait(() => folder.Bounds.Width > 0);
+        // Start above the glyphs, where the scroll viewer used to receive the press.
+        var start = folder.TranslatePoint(new Point(2, 1), dialog)!.Value;
+        var end = folder.TranslatePoint(new Point(84, 8), dialog)!.Value;
+        dialog.MouseMove(start);
+        dialog.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        dialog.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        dialog.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+        Check(folder.SelectedText is { Length: > 0 } part && part.Length < profile.Length && profile.Contains(part),
+            "Dragging selects part of the settings folder path");
+        dialog.KeyPress(Key.C, modifiers, PhysicalKey.C, "c");
+        dialog.KeyRelease(Key.C, modifiers, PhysicalKey.C, "c");
+        var copied = dialog.Clipboard!.TryGetTextAsync();
+        wait(() => copied.IsCompleted);
+        Check(copied.GetAwaiter().GetResult() == folder.SelectedText, "Copy uses just the selected part of the path");
+        dialog.KeyPress(Key.A, modifiers, PhysicalKey.A, "a");
+        dialog.KeyRelease(Key.A, modifiers, PhysicalKey.A, "a");
+        Check(folder.SelectedText == profile && !ButtonByLabel(dialog, "Сохранить").IsEnabled,
+            "Select all covers the full settings folder path without editing the draft");
         if (shots != null)
         {
             foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })

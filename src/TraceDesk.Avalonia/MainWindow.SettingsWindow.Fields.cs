@@ -70,7 +70,6 @@ public sealed partial class MainWindow
         private readonly NumericUpDown bodyMebibytes = SettingsNumber("JournalLimitBodyMebibytes", JournalLimits.MaxBodyMebibytes);
         private readonly TextBlock usage = Note("Проверяем заполнение журнала…");
         private readonly TextBlock limitWarning = Note();
-        private readonly TextBlock newFolder = Note();
         private string? pendingFolder;
         private bool persistLimits;
         private bool readingUsage;
@@ -169,6 +168,19 @@ public sealed partial class MainWindow
             nextAddress.IsVisible = !unavailable.IsVisible && IsValidSettingsNumber(port) && (!running || active != nextAddress.Text);
         }
 
+        private static SelectableTextBlock FolderPath(string? path = null)
+        {
+            var value = new SelectableTextBlock
+            {
+                Text = path, TextWrapping = TextWrapping.Wrap,
+                // Allow a drag to start in the gaps between glyphs and wrapped lines.
+                Background = Brushes.Transparent
+            };
+            value.Bind(SelectableTextBlock.SelectionBrushProperty, new DynamicResourceExtension("Accent"));
+            value.Bind(SelectableTextBlock.SelectionForegroundBrushProperty, new DynamicResourceExtension("OnAccent"));
+            return value;
+        }
+
         private SettingsSection CreateStorageSection()
         {
             requests.Value = main.session.JournalLimits.Requests;
@@ -190,6 +202,8 @@ public sealed partial class MainWindow
             var warningPanel = Panel(warningRow, "HighlightAmber");
             warningPanel.BorderThickness = default;
             warningPanel.Bind(IsVisibleProperty, limitWarning.GetObservable(IsVisibleProperty));
+            var newFolder = FolderPath();
+            newFolder.Bind(SelectableTextBlock.ForegroundProperty, new DynamicResourceExtension("Muted"));
             newFolder.IsVisible = false;
             var browse = Button("Выбрать папку…", null);
             var undo = Button("Отменить выбор", () =>
@@ -203,8 +217,15 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    var result = await this.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Папка ресурсов" });
-                    if (result.FirstOrDefault()?.TryGetLocalPath() is not { } path) return;
+                    var start = Directory.Exists(pendingFolder) ? pendingFolder : main.directory;
+                    using var location = await StorageProvider.TryGetFolderFromPathAsync(start);
+                    var result = await this.OpenFolderPickerAsync(new FolderPickerOpenOptions
+                    {
+                        Title = "Папка настроек и правил",
+                        SuggestedStartLocation = location
+                    });
+                    using var selected = result.FirstOrDefault();
+                    if (selected?.TryGetLocalPath() is not { } path) return;
                     var target = AvaloniaResourceLocation.ValidateTarget(main.profileDirectory, path);
                     pendingFolder = path;
                     newFolder.Text = "После перезапуска TraceDesk — " + target;
@@ -227,7 +248,7 @@ public sealed partial class MainWindow
                 SettingsPair(Field(BodyLimitLabel, bodyMebibytes),
                     Note($"От 1 до {JournalLimits.MaxBodyMebibytes} МиБ. Для новых записей лимит действует отдельно на запрос и ответ.")),
                 SettingsDivider(), SettingsHeading("Папка настроек и правил"),
-                new SelectableTextBlock { Text = main.directory, TextWrapping = TextWrapping.Wrap },
+                FolderPath(main.directory),
                 newFolder, Note("Папка изменится после перезапуска TraceDesk. Журнал останется на месте."),
                 new WrapPanel { ItemSpacing = 8, LineSpacing = 6, IsVisible = main.productionProfile, Children = { browse, undo } }
             }};
