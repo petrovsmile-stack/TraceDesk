@@ -201,6 +201,11 @@ try
         app.ApplyTheme(previousTheme);
         if (args.Length != 0) return;
     }
+    if (args is ["--verify-method-summary"] or ["--verify-method-summary", _])
+    {
+        MethodSummaryChecks.Run(owner, Field<TraceSession>(owner, "session"), Wait, args.Length > 1 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-traffic-workspaces"])
     {
         CheckTrafficWorkspaces(owner);
@@ -2782,6 +2787,11 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     Call(owner, "OpenTrafficSummary", null, new RoutedEventArgs());
     var panel = owner.FindControl<Panel>("ToolWorkspaces")!;
     Wait(() => panel.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.Contains("5xx 1") == true));
+    var summaryCategory = panel.GetVisualDescendants().OfType<ComboBox>()
+        .Single(box => AutomationProperties.GetName(box) == "Категория сводки");
+    Check(Equals(summaryCategory.SelectedItem, "Методы API"), "a secondary journal opens its summary on API methods");
+    summaryCategory.SelectedItem = "Долгие запросы";
+    Wait(() => panel.GetVisualDescendants().OfType<ListBox>().Any(box => box.Items.OfType<Exchange>().Contains(second)));
     var scope = panel.GetVisualDescendants().OfType<Expander>().Single();
     Check(((TextBlock)scope.Header!).Text!.Contains("two") &&
         panel.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text?.StartsWith("Телефон") == true),
