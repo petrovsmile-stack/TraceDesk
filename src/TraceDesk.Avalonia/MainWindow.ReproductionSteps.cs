@@ -22,29 +22,34 @@ public sealed partial class MainWindow
     private void OpenReproductionStepCommands(object? sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
+        AddReproductionStepCommands(menu.Items);
+        FlyoutBase.SetAttachedFlyout(ReproductionStepsButton, menu);
+        menu.ShowAt(ReproductionStepsButton);
+    }
+
+    private void AddReproductionStepCommands(ItemCollection items)
+    {
         if (reproductionStepDraft == null)
         {
             var selected = hosts.Concat(selectedPaths.Select(path => path.Host))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
             if (selected.Length == 0)
-                menu.Items.Add(Command("Начать шаг", () => BeginReproductionStep(null), "Play"));
+                items.Add(Command("Начать шаг", () => BeginReproductionStep(null), "Play"));
             else
             {
                 var start = new MenuItem { Header = "Начать шаг" };
                 start.Items.Add(Command("Все хосты", () => BeginReproductionStep(null), ""));
                 foreach (string host in selected)
                     start.Items.Add(Command(host, () => BeginReproductionStep(host), ""));
-                menu.Items.Add(start);
+                items.Add(start);
             }
-            menu.Items.Add(Command("Открыть шаг…", OpenReproductionStepList));
+            items.Add(Command("Открыть шаг…", OpenReproductionStepList));
         }
         else
         {
-            menu.Items.Add(Command(FinishReproductionStepLabel, SaveReproductionStep));
-            menu.Items.Add(Command("Отменить шаг", CancelStepDraft, "Close"));
+            items.Add(Command(FinishReproductionStepLabel, SaveReproductionStep));
+            items.Add(Command("Отменить шаг", CancelStepDraft, "Close"));
         }
-        FlyoutBase.SetAttachedFlyout(ReproductionStepsButton, menu);
-        menu.ShowAt(ReproductionStepsButton);
     }
 
     private void BeginReproductionStep(string? host)
@@ -157,7 +162,7 @@ public sealed partial class MainWindow
         FinishReproductionStepButton.Content = FinishReproductionStepLabel;
         CloseReproductionStepButton.IsVisible = viewing;
         ExportHarMenu.Header = viewing ? "Экспорт шага в HAR…" : "Экспорт всего журнала в HAR…";
-        JournalSearchRegion.IsEnabled = FilterTagStrip.IsEnabled = FilterButton.IsEnabled = FilterSetsButton.IsEnabled = !viewing;
+        JournalSearchRegion.IsEnabled = FilterTagRegion.IsEnabled = FilterButton.IsEnabled = FilterSetsButton.IsEnabled = !viewing;
         HostSearchRegion.IsEnabled = AllHostsButton.IsEnabled = HostChoices.IsEnabled = Devices.IsEnabled = Applications.IsEnabled = !viewing;
         if (viewedReproductionStep is { } step)
         {

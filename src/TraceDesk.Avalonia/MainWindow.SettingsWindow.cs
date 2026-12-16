@@ -84,7 +84,7 @@ public sealed partial class MainWindow
             MinHeight = 310;
             AutomationProperties.SetName(picker, "Раздел настроек");
             AddPage(SettingsPage.Connection, "Подключение", "Hosts", CreateConnectionSection(showHelp));
-            AddPage(SettingsPage.Journal, "Журнал", "Journal", main.CreateJournalSettingsSection());
+            AddPage(SettingsPage.Journal, "Журнал", "Journal", main.CreateJournalSettingsSection(RefreshDraft));
             AddPage(SettingsPage.Storage, "Хранение", "Storage", CreateStorageSection());
             AddPage(SettingsPage.Https, "HTTPS", "Lock", main.CreateHttpsSettingsSection(this));
             AddPage(SettingsPage.Shortcuts, "Горячие клавиши", "Keyboard", main.CreateShortcutsSettingsSection(RefreshDraft));
@@ -151,7 +151,11 @@ public sealed partial class MainWindow
                 if (current == SettingsPage.Storage) RefreshStorageUsage();
             };
             Opened += (_, _) => timer.Start();
-            Closed += (_, _) => timer.Stop();
+            Closed += (_, _) =>
+            {
+                timer.Stop();
+                main.EndToolbarPreview();
+            };
             initialized = true;
             Navigate(page);
         }

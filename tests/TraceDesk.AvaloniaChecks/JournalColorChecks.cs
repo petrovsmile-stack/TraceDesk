@@ -44,6 +44,11 @@ internal static partial class JournalColorChecks
         owner.UpdateLayout();
         var source = journal.ItemsSource;
         var quick = new QuickChecks(owner, profile, wait);
+        var toolbarSettings = SettingsChecks.Open(owner, "SettingsJournal");
+        foreach (var id in new[] { "Palette", "Colors", "Layout" })
+            Find<ToggleSwitch>(toolbarSettings, "ToolbarShow" + id).IsChecked = true;
+        Click(toolbarSettings.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Сохранить")));
+        wait(() => !toolbarSettings.IsVisible);
 
         void CheckPaletteButton(int activeRules, string mode, bool paused = false)
         {
@@ -56,8 +61,9 @@ internal static partial class JournalColorChecks
                 $"{mode}: the palette icon has no label or badge and keeps its tooltip and accessible name");
             var actions = (StackPanel)button.Parent!;
             var index = actions.Children.IndexOf(button);
-            Check(actions.Children[index - 1] is Button { Name: "ClearFiltersButton" }
-                && actions.Children[index + 1] is JournalColorToggles
+            var clear = Find<Button>(owner, "ClearFiltersButton");
+            Check(clear.TranslatePoint(new Point(clear.Bounds.Width, 0), owner)!.Value.X <= button.TranslatePoint(default, owner)!.Value.X
+                && actions.Children[index + 1] is Border { Name: "JournalColorTogglesRegion", Child: JournalColorToggles }
                 && actions.Children[index + 2] is Button { Name: "LayoutButton" },
                 "the palette stays after reset and directly before the quick stack");
         }

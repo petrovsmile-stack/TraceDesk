@@ -350,8 +350,9 @@ public sealed partial class MainWindow
         .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
-    private SettingsSection CreateJournalSettingsSection()
+    private SettingsSection CreateJournalSettingsSection(Action refreshDraft)
     {
+        var toolbar = CreateToolbarSettings(refreshDraft);
         var include = Input(string.Join(Environment.NewLine, journalConfig.IncludeHosts), "Список включённых хостов");
         var exclude = Input(string.Join(Environment.NewLine, journalConfig.ExcludeHosts), "Список исключённых хостов");
         var includeEnabled = new CheckBox { Content = "Включать в журнал", IsChecked = journalConfig.IncludeHostsEnabled };
@@ -375,10 +376,12 @@ public sealed partial class MainWindow
             Note("По одному хосту на строку. Если первый список пуст или отключён, в журнал попадут запросы ко всем хостам, кроме исключённых. Исключения имеют приоритет."),
             SettingsDivider(), Field(depthTitle, depth),
             Note("Чтобы включить поиск повторов, выберите «Вид → Показать интервалы повторов».\n" +
-                 "Период поиска отсчитывается назад от начала каждого запроса.")
+                 "Период поиска отсчитывается назад от начала каждого запроса."),
+            SettingsDivider(), toolbar
         }};
         string? initialInclude = include.Text, initialExclude = exclude.Text;
-        bool Dirty() => SettingsNumberChanged(depth, journalConfig.RepeatDepthMinutes) ||
+        bool Dirty() => CurrentToolbarSettings != journalConfig.Toolbar ||
+            SettingsNumberChanged(depth, journalConfig.RepeatDepthMinutes) ||
             includeEnabled.IsChecked != journalConfig.IncludeHostsEnabled || excludeEnabled.IsChecked != journalConfig.ExcludeHostsEnabled ||
             include.Text != initialInclude || exclude.Text != initialExclude;
 
@@ -388,7 +391,8 @@ public sealed partial class MainWindow
             {
                 IncludeHosts = SettingsHosts(include), ExcludeHosts = SettingsHosts(exclude),
                 IncludeHostsEnabled = includeEnabled.IsChecked == true, ExcludeHostsEnabled = excludeEnabled.IsChecked == true,
-                RepeatDepthMinutes = (int)depth.Value!.Value
+                RepeatDepthMinutes = (int)depth.Value!.Value,
+                Toolbar = CurrentToolbarSettings
             };
             bool depthChanged = next.RepeatDepthMinutes != journalConfig.RepeatDepthMinutes;
             WriteJournalConfiguration(next);

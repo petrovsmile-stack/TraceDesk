@@ -44,9 +44,14 @@ public sealed partial class MainWindow
     private void OpenJournalModes(object? sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
-        foreach (var (item, mode, _, icon) in JournalModes)
-            menu.Items.Add(Command((string)item.Header!, () => SetJournalMode(mode), icon));
+        AddJournalModes(menu.Items);
         menu.ShowAt(JournalModeButton);
+    }
+
+    private void AddJournalModes(ItemCollection items)
+    {
+        foreach (var (item, mode, _, icon) in JournalModes)
+            items.Add(Command((string)item.Header!, () => SetJournalMode(mode), icon));
     }
 
     private void SetJournalMode(JournalPresentation mode, bool save = true)

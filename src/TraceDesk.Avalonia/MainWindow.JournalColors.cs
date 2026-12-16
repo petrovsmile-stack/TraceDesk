@@ -255,7 +255,7 @@ public sealed partial class MainWindow
         var dialog = new JournalColorRulesWindow(journalConfig.RowColors, JournalColors, seed, selected, SaveJournalColorSettings);
         await WindowChrome.ShowDialog(dialog, this, "Palette");
         if (seed != null || selected != null) Journal.Focus();
-        else JournalColorButton.Focus();
+        else (JournalColorButton.IsVisible ? JournalColorButton : ToolbarMoreButton).Focus();
     }
 
     private string? ToggleJournalColorRule(Guid id)

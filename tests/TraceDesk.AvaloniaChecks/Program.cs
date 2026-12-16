@@ -115,6 +115,8 @@ if (args.Length == 0 || args is ["--verify-devices"])
 var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
 File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
 if (args is ["--verify-alias-rule-order"]) AliasRuleOrderChecks.Seed(directory.FullName);
+if (args is ["--verify-toolbar-settings"] or ["--verify-toolbar-settings", _])
+    JournalToolbarSettingsChecks.Seed(directory.FullName);
 var proxy = SystemProxyConnection.Create(directory.FullName);
 var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
@@ -241,6 +243,12 @@ try
         CheckHostUpdates(owner);
         CheckImportedFileSources(owner);
         CheckApplicationIcons(owner);
+        return;
+    }
+    if (args is ["--verify-toolbar-settings"] or ["--verify-toolbar-settings", _])
+    {
+        JournalToolbarSettingsChecks.Run(owner, directory.FullName, Field<TraceSession>(owner, "session"), Wait,
+            args.Length == 2 ? args[1] : null);
         return;
     }
     if (args is ["--verify-journal-toolbar"])

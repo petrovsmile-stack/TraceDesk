@@ -254,7 +254,7 @@
     </Border>
     <Border Grid.Row="2" x:Name="JournalToolbarBand" Background="{DynamicResource JournalToolbarSurface}"
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-      <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="6,0,14,0" ColumnSpacing="8"
+      <Grid x:Name="JournalToolbar" Classes="journalToolbar" Margin="6,0,14,0" ColumnSpacing="8" RowDefinitions="*,Auto"
             SizeChanged="UpdateJournalToolbarLayout">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
@@ -338,40 +338,56 @@
             </TextBox.InnerRightContent>
           </TextBox>
         </Grid>
-        <ScrollViewer Grid.Column="2" x:Name="FilterTagStrip" IsVisible="False" Background="Transparent"
-                      VerticalContentAlignment="Center"
-                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-          <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
-        </ScrollViewer>
+        <Grid x:Name="JournalFilterRegion" Grid.Column="2" ColumnDefinitions="Auto,*,Auto"
+              Height="{DynamicResource JournalSearchHeight}" VerticalAlignment="Center">
+          <Grid x:Name="FilterTagRegion" Grid.Column="1" ColumnDefinitions="Auto,*" Margin="0,0,8,0">
+            <ScrollViewer x:Name="FilterTagStrip" IsVisible="False" Background="Transparent"
+                          VerticalContentAlignment="Center"
+                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="FilterTags" Orientation="Horizontal" Spacing="6" />
+            </ScrollViewer>
+            <Button x:Name="HiddenFiltersButton" Grid.Column="1" Classes="tool command inline active"
+                    IsVisible="False" HorizontalAlignment="Left" Margin="6,0,0,0" MinWidth="32"
+                    Click="OpenHiddenFilters" AutomationProperties.Name="Остальные условия" ToolTip.Tip="Остальные условия" />
+          </Grid>
+          <StackPanel x:Name="FilterCommands" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <Button x:Name="FilterButton" Classes="tool command" Click="EditAdvancedFilters"
+                    ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <local:IconGlyph Kind="Filter" />
+                <TextBlock x:Name="FilterLabel" Text="Фильтры" VerticalAlignment="Center" />
+                <Border x:Name="FilterBadge" Classes="filterBadge" IsVisible="False">
+                  <TextBlock x:Name="FilterBadgeCount" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
+                </Border>
+              </StackPanel>
+            </Button>
+            <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
+                    AutomationProperties.Name="Применить набор…" ToolTip.Tip="Применить набор…">
+              <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+            </Button>
+            <Button x:Name="ClearFiltersButton" Classes="tool command"
+                    Click="ClearSimpleFilters" IsEnabled="False" AutomationProperties.Name="Сбросить условия" ToolTip.Tip="Сбросить условия">
+              <local:IconGlyph Kind="ClearFilter" />
+            </Button>
+          </StackPanel>
+        </Grid>
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button x:Name="FilterButton" Classes="tool command" Click="EditAdvancedFilters"
-                  ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
-            <StackPanel Orientation="Horizontal" Spacing="5">
-              <local:IconGlyph Kind="Filter" />
-              <TextBlock x:Name="FilterLabel" Text="Фильтры" VerticalAlignment="Center" />
-              <Border x:Name="FilterBadge" Classes="filterBadge" IsVisible="False">
-                <TextBlock x:Name="FilterBadgeCount" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
-              </Border>
-            </StackPanel>
-          </Button>
-          <Button x:Name="FilterSetsButton" Classes="tool command inline" Click="OpenFilterSets"
-                  AutomationProperties.Name="Применить набор…" ToolTip.Tip="Применить набор…">
-            <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
-          </Button>
-          <Button x:Name="ClearFiltersButton" Classes="tool command" Click="ClearSimpleFilters" IsEnabled="False"
-                  AutomationProperties.Name="Сбросить условия" ToolTip.Tip="Сбросить условия">
-            <local:IconGlyph Kind="ClearFilter" />
-          </Button>
           <Button x:Name="JournalColorButton" Classes="tool command" Click="OpenJournalColorRules"
                   AutomationProperties.Name="Цвет строк журнала" ToolTip.Tip="Цвет строк журнала">
             <local:IconGlyph Kind="Palette" />
           </Button>
-          <local:JournalColorToggles x:Name="JournalColorTogglesButton" IsVisible="False" />
+          <Border x:Name="JournalColorTogglesRegion">
+            <local:JournalColorToggles x:Name="JournalColorTogglesButton" IsVisible="False" />
+          </Border>
           <Button x:Name="LayoutButton" Classes="tool command" Click="ToggleLayout">
             <local:IconGlyph x:Name="LayoutIcon" Kind="LayoutRight" />
           </Button>
           <Button x:Name="JournalModeButton" Classes="tool command" Click="OpenJournalModes">
             <local:IconGlyph x:Name="JournalModeIcon" Kind="Columns" />
+          </Button>
+          <Button x:Name="ToolbarMoreButton" Classes="tool command" Click="OpenToolbarMore"
+                  AutomationProperties.Name="Ещё" ToolTip.Tip="Ещё">
+            <local:IconGlyph Kind="More" StrokeThickness="3" />
           </Button>
         </StackPanel>
       </Grid>

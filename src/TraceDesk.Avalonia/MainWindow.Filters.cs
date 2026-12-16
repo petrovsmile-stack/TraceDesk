@@ -91,6 +91,8 @@ public sealed partial class MainWindow
         FilterBadge.IsVisible = count > 0;
         FilterBadgeCount.Text = count.ToString();
         FilterButton.Classes.Set("active", count != 0);
+        FlyoutBase.GetAttachedFlyout(HiddenFiltersButton)?.Hide();
+        filterTagEntries.Clear();
         FilterTags.Children.Clear();
         if (selectedMethod > 0) AddQuickFilterTag(FilterMethods[selectedMethod], "Метод", () => selectedMethod = 0);
         foreach (var protocol in selectedProtocols) AddQuickFilterTag(protocol, "Протокол",
@@ -116,6 +118,9 @@ public sealed partial class MainWindow
             }
         }
         FilterTagStrip.IsVisible = FilterTags.Children.Count != 0;
+        if (FilterTagStrip.IsVisible)
+            Dispatcher.UIThread.Post(UpdateFilterOverflow, DispatcherPriority.Loaded);
+        else UpdateFilterOverflow();
         UpdateSearchCommands();
     }
 
@@ -153,7 +158,13 @@ public sealed partial class MainWindow
 
     private void StartFilterTagScrolling()
     {
-        FilterTagStrip.ScrollChanged += (_, _) => UpdateFilterTagFade();
+        FilterTags.SizeChanged += (_, _) => UpdateFilterOverflow();
+        HiddenFiltersButton.SizeChanged += (_, _) => UpdateFilterOverflow();
+        FilterTagStrip.ScrollChanged += (_, _) =>
+        {
+            UpdateFilterOverflow();
+            UpdateFilterTagFade();
+        };
         FilterTagStrip.SizeChanged += (_, _) => UpdateFilterTagFade();
         FilterTagStrip.AddHandler(PointerWheelChangedEvent, ScrollFilterTags, RoutingStrategies.Tunnel);
         FilterTagStrip.AddHandler(PointerPressedEvent, BeginFilterTagDrag, RoutingStrategies.Tunnel);
@@ -183,7 +194,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        double edge = Math.Min(16 / width, 0.5);
+        double edge = Math.Min(6 / width, 0.5);
         Color left = fadeLeft ? Colors.Transparent : Colors.White;
         Color right = fadeRight ? Colors.Transparent : Colors.White;
         if (FilterTagStrip.OpacityMask is LinearGradientBrush current &&
@@ -274,6 +285,7 @@ public sealed partial class MainWindow
         actions.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
             enabled ? "Приостановить условие" : "Возобновить", toggle, toggles: true));
         actions.Children.Add(TagAction("Close", "Убрать условие", remove, toggles: false));
+        filterTagEntries.Add(new(chip, caption, hint, enabled, toggle, remove));
         FilterTags.Children.Add(chip);
 
         Button TagAction(string kind, string action, Action update, bool toggles)
@@ -346,8 +358,15 @@ public sealed partial class MainWindow
         bool compact = IsJournalToolbarCompact;
         bool showField = !compact || !string.IsNullOrEmpty(UrlSearch.Text) || UrlSearch.IsKeyboardFocusWithin ||
             FlyoutBase.GetAttachedFlyout(UrlHistoryButton)?.IsOpen == true;
-        UrlSearch.Width = compact ? 120 : 270;
-        UrlSearch.Watermark = compact ? "Поиск" : "Поиск по URL, методу, статусу…";
+        UrlSearch.Width = JournalToolbar.Bounds.Width switch
+        {
+            _ when compact => 120,
+            _ when CurrentToolbarSettings.SeparateRow => 270,
+            > 0 and < 1080 => 160,
+            >= 1080 and < 1220 => 190,
+            _ => 270
+        };
+        UrlSearch.Watermark = UrlSearch.Width < 270 ? "Поиск" : "Поиск по URL, методу, статусу…";
         UrlSearchIcon.IsVisible = !compact;
         ClearUrlSearchButton.Classes.Set("compactSearchAction", compact);
         UrlHistoryButton.Classes.Set("compactSearchAction", compact);

@@ -22,6 +22,7 @@ public sealed partial class MainWindow
     private sealed record JournalColumnDraft(DataGridColumn Column, CheckBox Visible, TextBox Width);
     private sealed record JournalConfiguration
     {
+        public JournalToolbarSettings Toolbar { get; init; } = new();
         public JournalFilterSet Filter { get; init; } = new(0, 0, []);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string? AppliedFilterSetName { get; init; }
@@ -79,6 +80,8 @@ public sealed partial class MainWindow
             if (File.Exists(JournalConfigPath))
                 journalConfig = JsonSerializer.Deserialize<JournalConfiguration>(File.ReadAllText(JournalConfigPath)) ?? new();
         });
+        if (journalConfig.Toolbar is null)
+            journalConfig = journalConfig with { Toolbar = new() };
         if (journalConfig.RepeatDepthMinutes < 1)
             journalConfig = journalConfig with { RepeatDepthMinutes = DefaultRepeatDepthMinutes };
         ComparisonOptions = ComparisonOptions with

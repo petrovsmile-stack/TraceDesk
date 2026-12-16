@@ -149,12 +149,18 @@ public sealed partial class MainWindow : Window
         StartRuleTools();
         Journal.AddHandler(KeyDownEvent, JournalShortcuts, RoutingStrategies.Tunnel);
         StartFilterTagScrolling();
+        FilterTagRegion.SizeChanged += (_, _) => UpdateFilterOverflow();
+        CaptureLabel.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == FontSizeProperty) ApplyJournalToolbarLayout();
+        };
         UrlSearch.PropertyChanged += (_, e) =>
         {
             if (e.Property == IsKeyboardFocusWithinProperty) UpdateUrlSearchLayout();
         };
         StartJournalConfiguration();
         StartJournalColors();
+        ApplyJournalToolbarLayout();
         StartApiHints();
         AutoScroll.IsChecked = settings.AutoScroll;
         AutoScroll.IsCheckedChanged += (_, _) => { if (!switchingJournal) SavePreferences(); };
@@ -358,7 +364,8 @@ public sealed partial class MainWindow : Window
     private string? NetworkProxyAddress => session.Running && session.NetworkAddress is { } address
         ? $"{address}:{session.Port}" : null;
 
-    private bool IsJournalToolbarCompact => JournalToolbar.Bounds.Width is > 0 and < 980;
+    private bool IsJournalToolbarCompact => JournalToolbar.Bounds.Width > 0 &&
+        JournalToolbar.Bounds.Width < 980 + 16 * Math.Max(0, CaptureLabel.FontSize - 13);
 
     private bool compactFooter;
     private string footerCount = "";
@@ -408,9 +415,37 @@ public sealed partial class MainWindow : Window
         SizeLabel.Text = $"{used} / {footerSize.Limit:N0} МБ";
     }
 
-    private void UpdateJournalToolbarLayout(object? sender, SizeChangedEventArgs e)
+    private void UpdateJournalToolbarLayout(object? sender, SizeChangedEventArgs e) => ApplyJournalToolbarLayout();
+
+    private void ApplyJournalToolbarLayout()
     {
-        StepsLabel.IsVisible = CaptureLabel.IsVisible = FilterLabel.IsVisible = !IsJournalToolbarCompact;
+        var toolbar = CurrentToolbarSettings;
+        bool separate = toolbar.SeparateRow;
+        Grid.SetRow(JournalFilterRegion, separate ? 1 : 0);
+        Grid.SetColumn(JournalFilterRegion, separate ? 0 : 2);
+        Grid.SetColumnSpan(JournalFilterRegion, separate ? JournalToolbar.ColumnDefinitions.Count : 1);
+        Grid.SetColumn(FilterCommands, separate ? 0 : 2);
+        JournalFilterRegion.Margin = separate ? new Thickness(0, 0, 0, 6) : default;
+        FilterTagRegion.Margin = new Thickness(separate ? 8 : 0, 0, 8, 0);
+
+        // At high interface scales the minimum window can be narrower than the command groups.
+        // Keep the search, filter count and overflow button reachable. Extra commands remain in More.
+        double width = JournalToolbar.Bounds.Width;
+        bool showLeft = separate || width is <= 0 or >= 620;
+        bool showRight = width <= 0 || width >= (separate ? 620 : 760);
+        var buttons = toolbar.Buttons;
+        HostToggle.IsVisible = showLeft && buttons.Hosts;
+        ReproductionStepsButton.IsVisible = showLeft && buttons.Steps;
+        JournalColorButton.IsVisible = showRight && buttons.Palette;
+        if (JournalColorTogglesRegion.IsVisible && !(showRight && buttons.Colors))
+            JournalColorTogglesButton.Dismiss();
+        JournalColorTogglesRegion.IsVisible = showRight && buttons.Colors;
+        LayoutButton.IsVisible = showRight && buttons.Layout;
+        JournalModeButton.IsVisible = showRight && buttons.View;
+        bool compact = IsJournalToolbarCompact;
+        StepsLabel.IsVisible = separate && !compact;
+        CaptureLabel.IsVisible = !compact;
+        FilterLabel.IsVisible = separate || !compact;
         UpdateUrlSearchLayout();
     }
 
