@@ -181,9 +181,9 @@ try
         ApiCatalogChecks.Run(owner, directory.FullName);
         return;
     }
-    if (args is ["--verify-journal-autoscroll"])
+    if (args is ["--verify-journal-autoscroll"] or ["--verify-journal-autoscroll", _])
     {
-        CheckJournalAutoScrollSelection(owner);
+        CheckJournalAutoScrollSelection(owner, args.Length == 2 ? args[1] : null);
         return;
     }
     if (args is ["--verify-repeat-intervals"])
@@ -3742,7 +3742,7 @@ static void CheckExampleInsertion(MainWindow owner, Exchange entry)
     }
 }
 
-static void CheckJournalAutoScrollSelection(MainWindow owner)
+static void CheckJournalAutoScrollSelection(MainWindow owner, string? screenshots = null)
 {
     var session = Field<TraceSession>(owner, "session");
     session.Clear();
@@ -3754,10 +3754,11 @@ static void CheckJournalAutoScrollSelection(MainWindow owner)
     var title = owner.FindControl<TextBlock>("ExchangeTitle")!;
     var started = DateTimeOffset.Now;
 
-    void AddRows(int first, int count)
+    var pending = owner.FindControl<Button>("NewJournalRows")!;
+    void AddRows(int first, int count, string host = "journal-autoscroll.test")
     {
         session.Import(Enumerable.Range(first, count).Select(number => new JournalImport.Entry(
-            new Packet { Url = $"https://journal-autoscroll.test/{number}" },
+            new Packet { Url = $"https://{host}/{number}" },
             new Packet { Status = 200 }, started.AddSeconds(number), 0)));
         Call(owner, "RefreshJournal");
         owner.UpdateLayout();
@@ -3806,16 +3807,35 @@ static void CheckJournalAutoScrollSelection(MainWindow owner)
     AddRows(103, 1);
     Check(top.Length > 1 && VisibleRows().SequenceEqual(top) && journal.SelectedItem == null,
         "auto-scroll off keeps the same rows at the top without a selection");
+    Check(pending.IsVisible && pending.Content is "↑  1 новая запись", "one hidden request shows the jump button");
 
     var newest = journal.ItemsSource.Cast<Exchange>().First();
     journal.ScrollIntoView(newest, null);
     journal.SelectedItem = newest;
     owner.UpdateLayout();
+    Check(!pending.IsVisible, "scrolling to the newest row manually clears the button");
     top = VisibleRows();
     AddRows(104, 5);
     AddRows(109, 50);
     Check(top[0].Id == newest.Id && VisibleRows().SequenceEqual(top) && journal.SelectedItem == newest &&
         title.Text == $"#{newest.Id}", "new batches keep the top row, selection and inspector stationary");
+    Check(pending.IsVisible && pending.Content is "↑  55 новых записей", "hidden batches accumulate above the selection");
+    Wait(() => pending.Opacity == 0.88);
+    if (screenshots != null)
+    {
+        Directory.CreateDirectory(screenshots);
+        var app = (App)Application.Current!;
+        string original = app.CurrentThemeKey;
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            owner.UpdateLayout();
+            using var frame = owner.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(screenshots, $"journal-new-{theme}.png"));
+        }
+        app.ApplyTheme(original);
+        owner.UpdateLayout();
+    }
 
     var point = viewport.TranslatePoint(new Point(120, 50), owner)!.Value;
     owner.MouseWheel(point, new Vector(0, -1), RawInputModifiers.None);
@@ -3825,6 +3845,7 @@ static void CheckJournalAutoScrollSelection(MainWindow owner)
     Check(!manual.SequenceEqual(top) && VisibleRows().SequenceEqual(manual),
         "manual scrolling remains available and keeps the partial row offset on arrival");
     autoScroll.IsChecked = true;
+    Check(!pending.IsVisible, "enabling auto-scroll dismisses the new row count");
     AddRows(161, 1);
     Check(VisibleRows()[0].Id == journal.ItemsSource.Cast<Exchange>().First().Id && journal.SelectedItem == newest,
         "re-enabling auto-scroll follows new traffic without changing the selection");
@@ -3832,16 +3853,57 @@ static void CheckJournalAutoScrollSelection(MainWindow owner)
     session.Clear();
     Call(owner, "RefreshJournal");
     autoScroll.IsChecked = false;
-    AddRows(162, 2);
-    top = VisibleRows();
-    AddRows(164, 1);
-    Check(top.Length == 2 && VisibleRows().SequenceEqual(top), "a short journal also stays stationary");
-    journal.ScrollIntoView(journal.ItemsSource.Cast<Exchange>().First(), null);
+    AddRows(162, 1);
+    AddRows(163, 1);
+    AddRows(164, 2);
+    Check(VisibleRows().Length == 4 && !pending.IsVisible && VisibleRows()[0].Id == journal.ItemsSource.Cast<Exchange>().First().Id,
+        "after clear, successive batches fill unused space with the newest request first");
+    var oldest = journal.ItemsSource.Cast<Exchange>().Last();
+    AddRows(166, 50);
+    var filled = VisibleRows();
+    Check(filled.Length > 4 && filled[^1].Id == oldest.Id && pending.IsVisible &&
+        pending.Content is string text && text.StartsWith($"↑  {54 - filled.Length} "),
+        "an overflowing batch fills the grid and counts only rows above the viewport");
+    journal.SelectedItem = oldest;
     owner.UpdateLayout();
-    Wait(() => VisibleRows() is [_, _, { Y: > 0 }] && viewport.Bounds.Height >= 3 * journal.RowHeight);
-    top = VisibleRows();
-    AddRows(165, 1);
-    Check(VisibleRows().SequenceEqual(top), "a short journal stays stationary after scrolling back to the top");
+    pending.Focus();
+    owner.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    owner.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    owner.UpdateLayout();
+    Check(!pending.IsVisible && autoScroll.IsChecked == false && journal.SelectedItem == oldest &&
+        VisibleRows()[0].Id == journal.ItemsSource.Cast<Exchange>().First().Id,
+        "jumping to new requests preserves selection and leaves auto-scroll off");
+    var search = owner.FindControl<TextBox>("UrlSearch")!;
+    var beforeSearch = journal.ItemsSource;
+    search.Text = "journal-autoscroll.test";
+    Wait(() => journal.ItemsSource != beforeSearch);
+    owner.UpdateLayout();
+    AddRows(216, 1, "other.test");
+    AddRows(217, 2);
+    Check(pending.IsVisible && pending.Content is "↑  2 новые записи", "only matching requests count");
+    session.Clear();
+    Call(owner, "RefreshJournal");
+    owner.UpdateLayout();
+    Check(!pending.IsVisible, "clear also resets the new request count");
+    beforeSearch = journal.ItemsSource;
+    search.Text = "";
+    Wait(() => journal.ItemsSource != beforeSearch);
+    AddRows(219, 1);
+    AddRows(220, 1);
+    int capacity = (int)Math.Ceiling(viewport.Bounds.Height / VisibleRows()[1].Y);
+    for (int i = 2; i < capacity; i++) AddRows(219 + i, 1);
+    var stationary = VisibleRows();
+    Check(stationary.Length == capacity && stationary[0].Y == 0 && !pending.IsVisible,
+        "single arrivals fill the journal before the new request button appears");
+    for (int i = 0; i < 4; i++) AddRows(219 + capacity + i, 1);
+    Check(VisibleRows().SequenceEqual(stationary) && pending.IsVisible && pending.Content is "↑  4 новые записи",
+        "single arrivals preserve the filled page and count each hidden request");
+    var click = pending.TranslatePoint(new Point(pending.Bounds.Width / 2, pending.Bounds.Height / 2), owner)!.Value;
+    owner.MouseDown(click, MouseButton.Left);
+    owner.MouseUp(click, MouseButton.Left);
+    owner.UpdateLayout();
+    Check(!pending.IsVisible && VisibleRows()[0].Id == journal.ItemsSource.Cast<Exchange>().First().Id,
+        "clicking the counter shows the newest request");
     autoScroll.IsChecked = true;
 }
 

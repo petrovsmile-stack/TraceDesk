@@ -163,7 +163,12 @@ public sealed partial class MainWindow : Window
         ApplyJournalToolbarLayout();
         StartApiHints();
         AutoScroll.IsChecked = settings.AutoScroll;
-        AutoScroll.IsCheckedChanged += (_, _) => { if (!switchingJournal) SavePreferences(); };
+        AutoScroll.IsCheckedChanged += (_, _) =>
+        {
+            ClearNewJournalRows();
+            if (!switchingJournal) SavePreferences();
+        };
+        Journal.Sorting += (_, _) => ClearNewJournalRows();
         UpdateWrap();
         UpdateCaptureStatus();
 
@@ -496,17 +501,21 @@ public sealed partial class MainWindow : Window
             foreach (long id in changes.Removed)
                 if (entries.Remove(id, out var item))
                 {
+                    unseenJournalRows.Remove(id);
                     ForgetJournalColor(id);
                     filterUpdates?.Add(id);
                     visibleEntries.RemoveSorted(item);
                     sourcesChanged |= TrackSource(item, -1);
                 }
+            HashSet<long>? replacements = null;
             int processed = 0;
             foreach (var item in changes.Added)
             {
                 filterUpdates?.Add(item.Id);
                 if (entries.TryGetValue(item.Id, out var previous))
                 {
+                    (replacements ??= []).Add(item.Id);
+                    unseenJournalRows.Remove(item.Id);
                     ForgetJournalColor(item.Id);
                     visibleEntries.RemoveSorted(previous);
                     sourcesChanged |= TrackSource(previous, -1);
@@ -552,7 +561,7 @@ public sealed partial class MainWindow : Window
                 {
                     var matching = await Task.Run(() => MatchRows(changes.Added, matches, operation.Token), operation.Token);
                     if (operation.IsCancellationRequested || closing) return;
-                    InsertJournalRows(matching);
+                    InsertJournalRows(matching, replacements);
                 }
                 catch (OperationCanceledException) when (operation.IsCancellationRequested) { return; }
                 catch (Exception ex) { Feedback.Text = ex.Message; }
@@ -560,7 +569,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                InsertJournalRows(changes.Added.Where(matches));
+                InsertJournalRows(changes.Added.Where(matches), replacements);
             }
             UpdateCounts();
             if (changes.Added.Length != 0) ScrollToLatestEntry();
@@ -568,7 +577,7 @@ public sealed partial class MainWindow : Window
         finally { refreshing = false; }
     }
 
-    private void InsertJournalRows(IEnumerable<Exchange> rows)
+    private void InsertJournalRows(IEnumerable<Exchange> rows, HashSet<long>? replacements)
     {
         using var additions = rows.GetEnumerator();
         if (!additions.MoveNext()) return;
@@ -581,12 +590,18 @@ public sealed partial class MainWindow : Window
         preservingJournalSelection = primary != null || AutoScroll.IsChecked != true;
         try
         {
-            do visibleEntries.InsertSorted(additions.Current);
+            do
+            {
+                var row = additions.Current;
+                visibleEntries.InsertSorted(row);
+                if (page is { } before && replacements?.Contains(row.Id) != true)
+                    TrackNewJournalRow(before, row);
+            }
             while (additions.MoveNext());
 
             if (!preservingJournalSelection) return;
             if (!ReferenceEquals(Journal.SelectedItem, primary)) Journal.SelectedItem = primary;
-            if (page is { } top) RestoreJournalTop(top);
+            if (page is { AtTop: true } top) RestoreJournalTop(top);
             if (Journal.SelectedItems.Count != selected.Length)
             {
                 var retained = Journal.SelectedItems.OfType<Exchange>().ToHashSet();
@@ -689,6 +704,7 @@ public sealed partial class MainWindow : Window
             var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
             var restore = pendingJournalRestore;
             var sort = restore?.Sort ?? Journal.CollectionView?.SortDescriptions.ToArray() ?? [];
+            ClearNewJournalRows();
             visibleEntries = view;
             PublishJournalScope(scope);
             reproductionStepViewReady = viewedReproductionStep != null;
