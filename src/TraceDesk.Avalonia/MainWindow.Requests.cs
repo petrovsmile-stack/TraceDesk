@@ -34,12 +34,12 @@ public sealed partial class MainWindow
         else Feedback.Text = $"Запись #{sent.Id} скрыта текущим фильтром или не сохранена в журнале.";
     }
 
-    private async Task RepeatRequest(Exchange entry, bool credentials)
+    private async Task RepeatRequest(Exchange entry)
     {
         try
         {
             if (entry.RequestTruncated) { OpenRequestEditor(entry); return; }
-            ShowSentExchange(await session.SendAsync(CaptureTools.Replay(entry, credentials), entry.Id));
+            ShowSentExchange(await session.SendAsync(CaptureTools.Replay(entry, keepAuth: true), entry.Id));
         }
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
@@ -56,8 +56,6 @@ public sealed partial class MainWindow
             if (missingBody) starting.Body = [];
             var method = Input(starting.Method, "Метод");
             var url = Input(starting.Url, "Полный URL");
-            var credentials = new CheckBox { Content = "Сохранить исходные Authorization и Cookie" };
-            credentials.IsVisible = source != null;
             var headers = new HeaderEditor(starting.Headers.Where(h => source == null || !CaptureTools.IsCredential(h.Name)));
             var parameters = new HeaderEditor([], "параметра", preserveNames: true);
             List<Header> shownParameters = [];
@@ -93,7 +91,7 @@ public sealed partial class MainWindow
             var request = new Grid { ColumnDefinitions = new("100,*"), ColumnSpacing = 6 };
             Add(request, Field("Метод", method), 0);
             Add(request, Field("Полный URL", url), 0, 1);
-            var form = new StackPanel { Spacing = 5, Children = { request, credentials } };
+            var form = new StackPanel { Spacing = 5, Children = { request } };
             var send = Button("Отправить", () => { }, primary: true);
             var close = Button("Закрыть", () => owner.CloseWorkspace(this));
             RowDefinitions = new("Auto,*,Auto");
@@ -134,9 +132,6 @@ public sealed partial class MainWindow
                         return new Header(WebUtility.UrlDecode(pair[0]), WebUtility.UrlDecode(pair.ElementAtOrDefault(1) ?? ""));
                     }).ToList() : [];
                 parameters.Reset(shownParameters);
-                bool same = source != null && CaptureTools.SameOrigin(source.Request.Url, url.Text ?? "");
-                credentials.IsEnabled = same && starting.Headers.Any(h => CaptureTools.IsCredential(h.Name));
-                if (!credentials.IsEnabled) credentials.IsChecked = false;
             }
             // TextChanged runs after updatingUrl is cleared and would cancel the active cell edit.
             url.TextChanging += (_, _) => RefreshParameters();
@@ -174,8 +169,8 @@ public sealed partial class MainWindow
                     foreach (var header in outgoing) TransportWire.ValidateHeader(header);
                     if (source != null && !CaptureTools.SameOrigin(source.Request.Url, target.AbsoluteUri))
                         outgoing.RemoveAll(h => CaptureTools.IsCredential(h.Name) || h.Name.Equals("Host", StringComparison.OrdinalIgnoreCase));
-                    else if (credentials.IsChecked == true)
-                        outgoing.AddRange(starting.Headers.Where(h => CaptureTools.IsCredential(h.Name) &&
+                    else if (source != null)
+                        outgoing.AddRange(starting.Headers.FindAll(h => CaptureTools.IsCredential(h.Name) &&
                             !outgoing.Any(existing => existing.Name.Equals(h.Name, StringComparison.OrdinalIgnoreCase))));
                     var payload = EditedBody(body, starting.Body);
                     if (body.Text.Length != 0 && outgoing.Any(h => h.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) &&

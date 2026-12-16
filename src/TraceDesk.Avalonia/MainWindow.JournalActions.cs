@@ -89,13 +89,12 @@ public sealed partial class MainWindow
         var entry = rows[0];
         bool http = CanSeedRule(entry) && entry.Socket == null && entry.Request.Method != "WSS";
         bool truncated = http && entry.RequestTruncated;
-        bool hasCredentials = http && entry.Request.Headers.Any(header => CaptureTools.IsCredential(header.Name));
-        MenuItem CredentialOption(string title, bool enabled) => new()
+        var curlAuth = new MenuItem
         {
-            Header = title, ToggleType = MenuItemToggleType.CheckBox,
-            StaysOpenOnClick = true, IsEnabled = enabled && hasCredentials
+            Header = "Включать Authorization и Cookie в cURL", ToggleType = MenuItemToggleType.CheckBox,
+            StaysOpenOnClick = true,
+            IsEnabled = http && !truncated && entry.Request.Headers.Any(header => CaptureTools.IsCredential(header.Name))
         };
-        var curlAuth = CredentialOption("Включать Authorization и Cookie в cURL", !truncated);
         MenuItem CurlCommand(string title, Func<Exchange, bool, string> format)
         {
             var item = Command(title, () => CopyCurl(format), icon: "Script");
@@ -110,9 +109,7 @@ public sealed partial class MainWindow
         var copy = Submenu("Копировать", "Copy",
             Command(entry.IsTlsFailure ? "Адрес соединения" : "URL", () => CopyText(entry.JournalAddress), icon: "Copy"), new Separator(), curlAuth,
             CurlCommand("cURL для PowerShell", CaptureTools.Curl), CurlCommand("cURL для Bash", CaptureTools.CurlBash));
-        var repeatAuth = CredentialOption("Сохранить исходные Authorization и Cookie", true);
-        var repeat = Submenu("Повторить запрос", "Restore", repeatAuth,
-            Command("Отправить", () => RepeatRequest(entry, repeatAuth.IsChecked), icon: "Send"));
+        var repeat = Command("Повторить запрос", () => RepeatRequest(entry), icon: "Restore");
         repeat.IsEnabled = http;
         var editReplay = ShortcutItem("replay", Command("Изменить и повторить…", () => OpenRequestEditor(entry), "Edit"));
         editReplay.IsEnabled = http;

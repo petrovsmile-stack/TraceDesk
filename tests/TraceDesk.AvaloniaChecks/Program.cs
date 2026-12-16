@@ -195,6 +195,7 @@ try
         string previousTheme = app.CurrentThemeKey;
         app.ApplyTheme("Studio");
         CheckRequestEditor(owner, replay: true);
+        CheckJournalReplay(owner);
         app.ApplyTheme("Harbor");
         CheckRequestEditor(owner, replay: false);
         app.ApplyTheme(previousTheme);
@@ -2655,6 +2656,72 @@ static void CheckRequestEditor(MainWindow owner, bool replay)
     Check(parameters.Values()[1] == new Header("currencyName", "EUR"),
         "editing the full URL refreshes the parameter table");
     Call(owner, "CloseWorkspace", page);
+}
+
+static void CheckJournalReplay(MainWindow owner)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var journal = owner.FindControl<DataGrid>("Journal")!;
+    Header[] credentials = [new("Authorization", "Bearer fixture"), new("Cookie", "sid=fixture"), new("cookie", "lang=ru")];
+    var original = new Packet { Url = TraceSession.SampleUrl + "?replay=original", Headers = [.. credentials] };
+    session.Start(0);
+    try
+    {
+        var capture = session.SendAsync(original);
+        Wait(() => capture.IsCompleted);
+        var source = capture.GetAwaiter().GetResult();
+        Call(owner, "RefreshJournal");
+        var method = journal.Columns.Single(column => Equals(column.Header, "Метод"));
+        Wait(() => method.GetCellContent(source)?.Bounds.Width > 0);
+        var cell = method.GetCellContent(source)!;
+        var point = cell.TranslatePoint(new Rect(cell.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(point);
+        owner.MouseDown(point, MouseButton.Right, RawInputModifiers.None);
+        owner.MouseUp(point, MouseButton.Right, RawInputModifiers.None);
+        var menu = journal.ContextMenu!;
+        Wait(() => menu.IsOpen);
+        var repeat = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, "Повторить запрос"));
+        var edit = menu.ItemsView.OfType<MenuItem>().Single(item => Equals(item.Header, "Изменить и повторить…"));
+        Check(repeat.IsEnabled && repeat.ItemsView.Count == 0 && repeat.ToggleType == MenuItemToggleType.None,
+            "repeat is a direct journal action");
+        repeat.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        Wait(() => journal.SelectedItem is Exchange row && row.ParentId == source.Id);
+        Check(((Exchange)journal.SelectedItem!).Request.Headers.SequenceEqual(credentials),
+            "one click replays Authorization and all cookies");
+
+        List<Header> SendEdited(long parentId, string query)
+        {
+            var page = Field<Control>(owner, "activeWorkspace");
+            Wait(() => page.GetVisualDescendants().OfType<TabControl>().Any());
+            Check(!page.GetVisualDescendants().OfType<CheckBox>().Any(box => box.Content is string text && text.Contains("Authorization")),
+                "edit and replay needs no credential checkbox");
+            var url = page.GetVisualDescendants().OfType<TextBox>().Single(box => AutomationProperties.GetName(box) == "Полный URL");
+            url.Text = TraceSession.SampleUrl + "?replay=" + query;
+            var send = page.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Отправить"));
+            send.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Wait(() => send.IsEnabled);
+            var edited = session.Snapshot().Single(row => row.ParentId == parentId && row.Request.Url == url.Text);
+            Call(owner, "CloseWorkspace", page);
+            return edited.Request.Headers;
+        }
+
+        edit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Check(SendEdited(source.Id, "edited").SequenceEqual(credentials), "editing the URL query keeps Authorization and all cookies");
+
+        var other = new Exchange { Id = 42, Request = new() { Url = "http://other.test/items", Headers = [.. credentials] } };
+        Call(owner, "OpenRequestEditor", other);
+        Check(!SendEdited(other.Id, "changed-host").Any(h => CaptureTools.IsCredential(h.Name)),
+            "editing the host does not forward the original credentials");
+    }
+    finally
+    {
+        var stop = session.StopAsync();
+        Wait(() => stop.IsCompleted);
+        stop.GetAwaiter().GetResult();
+        session.Remove(session.Snapshot().Where(row => row.Request.Url.StartsWith(TraceSession.SampleUrl + "?replay=")).Select(row => row.Id));
+        Call(owner, "RefreshJournal");
+    }
 }
 
 static void CheckTrafficWorkspaces(MainWindow owner)
