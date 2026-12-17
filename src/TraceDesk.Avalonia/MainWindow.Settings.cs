@@ -550,7 +550,7 @@ public sealed partial class MainWindow
 
     private sealed record NetworkProxyChoice(string? Address, string Label)
     {
-        public override string ToString() => Label;
+        public override string ToString() => Address == null ? Label : $"{Label} · {Address}";
     }
 
     private enum SettingsPage { Connection, Journal, Storage, Https, Shortcuts, Mcp }

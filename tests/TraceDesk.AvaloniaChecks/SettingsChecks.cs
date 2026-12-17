@@ -68,6 +68,57 @@ internal static class SettingsChecks
         var dialog = owner.OwnedWindows.Single();
         Check(!settings.IsSubMenuOpen && Get<NumericUpDown>(dialog, "ProxyPort") != null &&
             !Get<Button>(dialog, "SettingsMcp").IsEnabled, "One click opens Connection and MCP is unavailable without its service");
+        var network = Get<ComboBox>(dialog, "NetworkProxyAddress");
+        var timing = Get<ComboBox>(dialog, "CaptureTimingMode");
+        var proxyPort = Get<NumericUpDown>(dialog, "ProxyPort");
+        var copyAddress = dialog.GetVisualDescendants().OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == "Скопировать текущий адрес прокси");
+        Check(!copyAddress.IsEffectivelyVisible, "A stopped proxy has no address to copy");
+        session.Start(0);
+        try
+        {
+            timing.SelectedIndex = (int)TimingMode.Diagnostic;
+            proxyPort.Value = session.Port;
+            dialog.UpdateLayout();
+            Check(network.Bounds.Width > 0 && network.Bounds.Size == timing.Bounds.Size &&
+                network.Bounds.Height == proxyPort.Bounds.Height && network.Bounds.Height == 36 &&
+                network.TranslatePoint(default, dialog)!.Value.X == timing.TranslatePoint(default, dialog)!.Value.X,
+                "Connection selectors align with each other and match the port height");
+            Check(network.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "127.0.0.1") &&
+                timing.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "DNS, TCP, TLS"),
+                "The closed selectors show the selected IP and diagnostic protocols separately");
+            if (shots != null)
+            {
+                string entryTheme = app.CurrentThemeKey;
+                dialog.MouseMove(timing.TranslatePoint(new Rect(timing.Bounds.Size).Center, dialog)!.Value);
+                foreach (var theme in new[] { "Studio", "Paper", "Midnight", "Harbor" })
+                {
+                    app.ApplyTheme(theme);
+                    using var frame = dialog.CaptureRenderedFrame()!;
+                    frame.Save(Path.Combine(shots, $"connection-{theme}.png"));
+                }
+                app.ApplyTheme(entryTheme);
+            }
+            proxyPort.Value = session.Port == 18124 ? 18125 : 18124;
+            Check(copyAddress.IsEffectivelyVisible, "Running proxy shows the copy action");
+            Click(copyAddress);
+            var address = dialog.Clipboard!.TryGetTextAsync();
+            wait(() => address.IsCompleted);
+            Check(address.GetAwaiter().GetResult() == $"127.0.0.1:{session.Port}", "Copy uses the live address even with a pending port");
+        }
+        finally
+        {
+            var stopping = session.StopAsync();
+            wait(() => stopping.IsCompleted);
+            stopping.GetAwaiter().GetResult();
+        }
+        timing.Focus(NavigationMethod.Tab);
+        dialog.KeyPress(Key.F4, RawInputModifiers.None, PhysicalKey.F4, null);
+        wait(() => timing.IsDropDownOpen);
+        dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        wait(() => !timing.IsDropDownOpen);
+        Check(dialog.IsVisible && timing.SelectedIndex == (int)TimingMode.Diagnostic,
+            "Escape closes the timing list without discarding the draft or closing Settings");
         Click(Get<Button>(dialog, "SettingsHttps"));
         Press(dialog, "Отмена");
         wait(() => !dialog.IsVisible);
@@ -96,10 +147,30 @@ internal static class SettingsChecks
         dialog.Width = 560;
         dialog.Height = 420;
         var scroll = Get<ScrollViewer>(dialog, "SettingsScroll");
-        wait(() => Get<ComboBox>(dialog, "SettingsPagePicker").IsVisible && scroll.Extent.Height > scroll.Viewport.Height);
+        wait(() => dialog.ClientSize == new Size(560, 420) && Get<ComboBox>(dialog, "SettingsPagePicker").IsVisible &&
+            scroll.Extent.Height > scroll.Viewport.Height);
+        network = Get<ComboBox>(dialog, "NetworkProxyAddress");
+        timing = Get<ComboBox>(dialog, "CaptureTimingMode");
+        proxyPort = Get<NumericUpDown>(dialog, "ProxyPort");
+        Check(network.Bounds.Width == proxyPort.Bounds.Width && timing.Bounds.Width == network.Bounds.Width,
+            "Both selectors use the full row when the port stacks below the network address");
         var save = ButtonByLabel(dialog, "Сохранить");
         Check(save.TranslatePoint(new Point(0, save.Bounds.Height), dialog)!.Value.Y <= dialog.ClientSize.Height,
             "The footer stays in the viewport at large scale");
+        timing.SelectedIndex = (int)TimingMode.Diagnostic;
+        dialog.UpdateLayout();
+        var diagnostic = timing.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Диагностика соединений");
+        var detail = timing.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "DNS, TCP, TLS");
+        Check(detail.Bounds.Top >= diagnostic.Bounds.Bottom && diagnostic.Bounds.Height > 0,
+            $"The protocol list moves below the label when the scaled value is too wide ({detail.Bounds}, {diagnostic.Bounds})");
+        if (shots != null)
+        {
+            // Leave room above the input for the caption on its border.
+            scroll.Offset = new Vector(0, timing.TranslatePoint(default, scroll)!.Value.Y - 24);
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, "connection-narrow.png"));
+        }
+        timing.SelectedIndex = (int)session.Timings;
         var picker = Get<ComboBox>(dialog, "SettingsPagePicker");
         picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(x => Equals(x.Content, "Хранение"));
         var bodyLimit = Get<NumericUpDown>(dialog, "JournalLimitBodyMebibytes");

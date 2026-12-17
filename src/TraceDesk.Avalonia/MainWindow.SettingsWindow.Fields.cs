@@ -1,5 +1,7 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
@@ -60,7 +62,7 @@ public sealed partial class MainWindow
     {
         private readonly NumericUpDown port = SettingsNumber("ProxyPort", 65535);
         private readonly ComboBox network = new() { Name = "NetworkProxyAddress" };
-        private readonly TextBlock captureState = Label("");
+        private readonly TextBlock captureState = Note();
         private readonly TextBlock currentAddress = AddressLabel("SettingsCurrentAddress");
         private readonly TextBlock nextAddress = AddressLabel("SettingsNextAddress");
         private readonly TextBlock unavailable = Note("Этот интерфейс недоступен. Выберите другой адрес для подключения по сети.");
@@ -85,6 +87,50 @@ public sealed partial class MainWindow
 
         private string? DraftAddress => (network.SelectedItem as NetworkProxyChoice)?.Address;
 
+        private static Grid ConnectionField(string title, Control field)
+        {
+            AutomationProperties.SetName(field, title);
+            field.Classes.Add("connectionField");
+            field.HorizontalAlignment = HorizontalAlignment.Stretch;
+            field.Margin = new Thickness(0, -9, 0, 0);
+            var grid = new Grid { RowDefinitions = new("Auto,Auto"), Classes = { "connectionInput" } };
+            Add(grid, field, 1);
+            // Cover only the top border below the caption so the field fill remains visible.
+            var gap = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8) };
+            gap.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Surface"));
+            var label = new TextBlock
+            {
+                Text = title, Margin = new Thickness(5, 0), Classes = { "connectionCaption" }, TextWrapping = TextWrapping.Wrap
+            };
+            var caption = new Panel
+            {
+                IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(9, 0),
+                Children = { gap, label }
+            };
+            Add(grid, caption, 0);
+            return grid;
+        }
+
+        private static Control ConnectionValue(string title, string? detail = null)
+        {
+            var label = new TextBlock
+            {
+                Text = title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            if (detail == null) return label;
+            var hint = new TextBlock { Text = detail, VerticalAlignment = VerticalAlignment.Center, Classes = { "connectionDetail" } };
+            DockPanel.SetDock(hint, Dock.Right);
+            var row = new DockPanel { HorizontalSpacing = 8, Children = { hint, label } };
+            row.SizeChanged += (_, e) =>
+            {
+                bool stacked = e.NewSize.Width < hint.DesiredSize.Width + label.FontSize * 13 + row.HorizontalSpacing;
+                DockPanel.SetDock(hint, stacked ? Dock.Bottom : Dock.Right);
+                label.TextWrapping = stacked ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            };
+            return row;
+        }
+
         private SettingsSection CreateConnectionSection(bool showHelp)
         {
             port.Value = main.settings.Port;
@@ -95,30 +141,45 @@ public sealed partial class MainWindow
                     .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
                     .SelectMany(nic => nic.GetIPProperties().UnicastAddresses.Select(item => item.Address)
                         .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
-                        .Select(ip => new NetworkProxyChoice(ip.ToString(), $"{nic.Name} · {ip}")))
+                        .Select(ip => new NetworkProxyChoice(ip.ToString(), nic.Name)))
                     .OrderBy(item => item.Label).DistinctBy(item => item.Address));
             }
             catch (NetworkInformationException ex) { unavailable.Text = ex.Message; }
             if (main.settings.NetworkAddress is { } saved && addresses.All(choice => choice.Address != saved))
             {
                 unavailable.Tag = saved;
-                addresses.Add(new(saved, $"{saved} · интерфейс недоступен"));
+                addresses.Add(new(saved, "Интерфейс недоступен"));
             }
+            network.SelectionBoxItemTemplate = new FuncDataTemplate<NetworkProxyChoice>((choice, _) =>
+                choice == null ? null : ConnectionValue(choice.Label, choice.Address ?? IPAddress.Loopback.ToString()));
             network.ItemsSource = addresses;
             network.SelectedItem = addresses.First(choice => choice.Address == main.settings.NetworkAddress);
+            const string diagnostic = "Диагностика соединений";
+            const string protocols = "DNS, TCP, TLS";
+            const string diagnosticOption = $"{diagnostic} ({protocols})";
             var timing = new ComboBox
             {
                 Name = "CaptureTimingMode",
-                ItemsSource = new[] { "Выключены", "Базовые", "Диагностика соединений (DNS, TCP, TLS)" },
+                ItemsSource = new[] { "Выключены", "Базовые", diagnosticOption },
+                SelectionBoxItemTemplate = new FuncDataTemplate<string>((value, _) =>
+                    value == diagnosticOption ? ConnectionValue(diagnostic, protocols) : ConnectionValue(value!)),
                 SelectedIndex = (int)main.session.Timings
             };
+            var networkField = ConnectionField("Доступ по локальной сети", network);
+            var portField = ConnectionField("Порт прослушивания", port);
+            portField.MinWidth = 158;
+            var timingField = ConnectionField("Тайминги новых запросов", timing);
+            timingField.HorizontalAlignment = HorizontalAlignment.Left;
+            network.SizeChanged += (_, e) => timingField.Width = e.NewSize.Width;
             captureState.FontWeight = FontWeight.SemiBold;
-            var copy = IconButton("Copy", "Скопировать текущий адрес прокси", async () =>
+            var copy = IconButton("CopyThin", "Скопировать текущий адрес прокси", async () =>
             {
                 if (main.session.Running) await main.CopyText(main.NetworkProxyAddress ?? main.Address);
-            });
-            copy.Bind(IsVisibleProperty, currentAddress.GetObservable(IsVisibleProperty));
-            var live = new WrapPanel { ItemSpacing = 12, LineSpacing = 4, Children = { captureState, currentAddress, copy } };
+            }, 20);
+            copy.Classes.Add("copyAddress");
+            var address = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { currentAddress, copy } };
+            address.Bind(IsVisibleProperty, currentAddress.GetObservable(IsVisibleProperty));
+            var live = new WrapPanel { ItemSpacing = 12, LineSpacing = 4, Children = { captureState, address } };
             var preview = Panel(new StackPanel { Spacing = 3, Children =
             {
                 Note("При следующем запуске прокси"), nextAddress
@@ -133,9 +194,9 @@ public sealed partial class MainWindow
                 Spacing = 13, Children =
                 {
                     live, SettingsDivider(),
-                    SettingsPair(Field("Доступ по локальной сети", network), Field("Порт прослушивания", port), "*,158"),
+                    SettingsPair(networkField, portField, "*,Auto"),
                     unavailable, preview, help, SettingsDivider(),
-                    Field("Тайминги новых запросов", timing), Note("Изменения применятся к новым запросам после сохранения.")
+                    timingField, Note("Изменения применятся к новым запросам после сохранения.")
                 }
             };
             return new(pane,
@@ -160,7 +221,7 @@ public sealed partial class MainWindow
             bool running = main.session.Running;
             string active = main.NetworkProxyAddress ?? main.Address;
             captureState.Text = running ? "●  Прокси активен" : ProxyStopped;
-            captureState.Foreground = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
+            captureState.Classes.Set("activeProxy", running);
             currentAddress.Text = running ? active : "";
             currentAddress.IsVisible = running;
             unavailable.IsVisible = unavailable.Tag != null && Equals(DraftAddress, unavailable.Tag);
