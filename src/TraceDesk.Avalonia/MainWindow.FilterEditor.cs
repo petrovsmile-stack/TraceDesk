@@ -415,8 +415,7 @@ public sealed partial class MainWindow
         var detach = Button("Оставить условия без набора", null);
         detach.Classes.Add("filterLink");
         ToolTip.SetTip(detach, "Продолжить с текущими фильтрами без привязки к сохранённому набору.");
-        var presetActions = Button("⋯", null);
-        AutomationProperties.SetName(presetActions, "Действия с набором");
+        var presetActions = IconButton("More", "Действия с набором", () => { });
         var presets = FilterPresets(window, Read, () => draftPreset, name => draftPreset = name, Load, Changed, savePreset, presetStatus,
             source, detach, presetActions, out var presetPicker, out var clearPreset, out var refreshSavedPreset);
         refreshPreset = refreshSavedPreset;

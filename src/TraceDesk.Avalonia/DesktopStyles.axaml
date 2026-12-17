@@ -320,6 +320,44 @@
   <Style Selector="Button.copyAddress > local|IconGlyph">
     <Setter Property="StrokeThickness" Value="1.6" />
   </Style>
+  <Style Selector="RadioButton.iconChoice">
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="Card" MinHeight="44" Padding="12,7" CornerRadius="9" BorderThickness="1"
+                BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <Border x:Name="Dot" Width="16" Height="16" CornerRadius="8" BorderThickness="1.5"
+                    BorderBrush="{DynamicResource Muted}" VerticalAlignment="Center" />
+            <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                              HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RadioButton.iconChoice:pointerover /template/ Border#Card">
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Muted}" />
+  </Style>
+  <Style Selector="RadioButton.iconChoice:checked /template/ Border#Card">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="RadioButton.iconChoice:checked /template/ Border#Dot">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderThickness" Value="5" />
+    <Setter Property="Background" Value="{DynamicResource OnAccent}" />
+  </Style>
+  <Style Selector="RadioButton.iconChoice:checked">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="RadioButton.iconChoice:focus-visible /template/ Border#Card">
+    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+    <Setter Property="BoxShadow" Value="0 0 0 1 #80808080" />
+  </Style>
   <Style Selector="RadioButton.view">
     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
     <Setter Property="Padding" Value="8,3" />

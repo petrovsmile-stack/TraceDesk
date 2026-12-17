@@ -149,8 +149,8 @@ internal static partial class JournalColorChecks
             var initialColumnIndex = alias.DisplayIndex;
             alias.DisplayIndex = 0;
             owner.UpdateLayout();
-            var pinnedStroke = (Avalonia.Controls.Shapes.Path)((Grid)alias.GetCellContent(Row(winner)!)!).Children[0];
-            Check(Solid(pinnedStroke.Stroke) == Resource("Ink"), "text mode does not change the pin icon color");
+            var pin = (IconGlyph)((Grid)alias.GetCellContent(Row(winner)!)!).Children[0];
+            Check(pin.Kind == "PinnedRow" && Solid(pin.Foreground) == Resource("Ink"), "text mode does not change the pin icon color");
             alias.DisplayIndex = initialColumnIndex;
             foreach (var column in columns) column.IsVisible = false;
             owner.UpdateLayout();

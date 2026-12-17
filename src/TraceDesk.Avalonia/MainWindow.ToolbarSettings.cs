@@ -60,8 +60,8 @@ public sealed partial class MainWindow
     {
         var panel = new StackPanel { Name = "JournalToolbarSettings", Spacing = 6 };
         var placement = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 8 };
-        var inline = Mode("ToolbarInline", "В панели", false);
-        var separate = Mode("ToolbarSeparate", "Отдельной строкой", true);
+        var inline = Mode("ToolbarInline", "В панели");
+        var separate = Mode("ToolbarSeparate", "Отдельной строкой");
         Add(placement, inline, 0);
         Add(placement, separate, 0, 1);
         var reset = Button("По умолчанию", null);
@@ -147,15 +147,9 @@ public sealed partial class MainWindow
             return toggle;
         }
 
-        static RadioButton Mode(string id, string title, bool separate)
+        static RadioButton Mode(string id, string title)
         {
-            var diagram = new PathIcon
-            {
-                Width = 27, Height = 18, Data = StreamGeometry.Parse(
-                    "M0 0H30V20H0Z M1.5 1.5V18.5H28.5V1.5Z M4 15H20V16.5H4Z " +
-                    (separate ? "M4 4H26V5.5H4Z M4 9H10V12H4Z M12 9H18V12H12Z M20 9H26V12H20Z" :
-                        "M4 4H11V6H4Z M13 4H19V7H13Z M21 4H26V7H21Z M4 10H26V11.5H4Z"))
-            };
+            var diagram = new IconGlyph { Kind = id, Width = 27, Height = 18 };
             var text = Label(title);
             text.TextWrapping = TextWrapping.Wrap;
             var content = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center };

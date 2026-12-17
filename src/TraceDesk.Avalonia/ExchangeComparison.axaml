@@ -124,8 +124,7 @@
     <WrapPanel x:Name="ComparisonToolbar" Margin="0,5" ItemSpacing="7" LineSpacing="4">
       <Button x:Name="ChooseRequests" Classes="tool" Click="ToggleCandidates" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="6">
-          <Path x:Name="ChooseIcon" Width="11" Height="11" VerticalAlignment="Center" Stretch="Uniform"
-                Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M5,9 L12,16 19,9" />
+          <local:IconGlyph x:Name="ChooseIcon" Kind="ChevronDown" Width="11" Height="11" Foreground="{DynamicResource Ink}" StrokeThickness="2.5" />
           <TextBlock x:Name="ChooseCaption" Text="Выбрать запросы" />
         </StackPanel>
       </Button>
@@ -148,9 +147,14 @@
       <Border Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
               CornerRadius="6" Padding="2" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" AutomationProperties.Name="Расположение сравнения">
-          <RadioButton x:Name="SideBySide" Classes="view" Content="Рядом" GroupName="comparison-layout" IsChecked="True" Click="LayoutChanged" />
-          <RadioButton x:Name="InlineLayout" Classes="view" Content="Inline" GroupName="comparison-layout" Click="LayoutChanged"
-                       ToolTip.Tip="Показать изменения в одной колонке" />
+          <RadioButton x:Name="SideBySide" Classes="view" GroupName="comparison-layout" IsChecked="True" Click="LayoutChanged"
+                       ToolTip.Tip="В две колонки" AutomationProperties.Name="В две колонки">
+            <local:IconGlyph Kind="TwoColumns" Width="18" Height="18" />
+          </RadioButton>
+          <RadioButton x:Name="InlineLayout" Classes="view" GroupName="comparison-layout" Click="LayoutChanged"
+                       ToolTip.Tip="В одну колонку" AutomationProperties.Name="В одну колонку">
+            <local:IconGlyph Kind="OneColumn" Width="18" Height="18" />
+          </RadioButton>
         </StackPanel>
       </Border>
       <Button x:Name="ComparisonSettings" Classes="tool" VerticalAlignment="Center" AutomationProperties.Name="Настройки сравнения">
@@ -174,19 +178,22 @@
           </MenuFlyout>
         </Button.Flyout>
         <StackPanel Orientation="Horizontal" Spacing="6">
-          <Path Width="13" Height="13" VerticalAlignment="Center" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
-                Data="M3,6 H9 M13,6 H21 M3,12 H15 M19,12 H21 M3,18 H6 M10,18 H21 M9,4 V8 H13 V4 Z M15,10 V14 H19 V10 Z M6,16 V20 H10 V16 Z" />
+          <local:IconGlyph Kind="Settings" Width="13" Height="13" Foreground="{DynamicResource Ink}" StrokeThickness="2.2" />
           <TextBlock x:Name="SettingsCaption" Text="Настройки" />
         </StackPanel>
       </Button>
       <Border x:Name="DifferenceNavigation" Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Line}"
               BorderThickness="1" CornerRadius="6" Padding="2" VerticalAlignment="Center" IsVisible="False">
       <StackPanel Orientation="Horizontal" Spacing="4" AutomationProperties.Name="Навигация по отличиям">
-        <Button x:Name="PreviousDifference" Classes="tool diffAction" Content="↑" Click="MoveDifference"
-              AutomationProperties.Name="Предыдущее отличие" ToolTip.Tip="Предыдущее отличие (S)" />
+        <Button x:Name="PreviousDifference" Classes="tool diffAction" Click="MoveDifference"
+              AutomationProperties.Name="Предыдущее отличие" ToolTip.Tip="Предыдущее отличие (S)">
+          <local:IconGlyph Kind="ArrowUp" Width="13" Height="13" />
+        </Button>
         <TextBlock x:Name="DifferencePosition" VerticalAlignment="Center" />
-        <Button x:Name="NextDifference" Classes="tool diffAction" Content="↓" Click="MoveDifference"
-              AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)" />
+        <Button x:Name="NextDifference" Classes="tool diffAction" Click="MoveDifference"
+              AutomationProperties.Name="Следующее отличие" ToolTip.Tip="Следующее отличие (J)">
+          <local:IconGlyph Kind="ArrowDown" Width="13" Height="13" />
+        </Button>
       </StackPanel>
       </Border>
       <Border x:Name="SummaryBadge" VerticalAlignment="Center">
@@ -203,8 +210,7 @@
         <DockPanel Margin="6,2">
           <Button x:Name="LeftSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
                   AutomationProperties.Name="Поиск слева">
-            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
-                  Data="M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 M14.8,14.8 L21,21" />
+            <local:IconGlyph Kind="Search" Width="13" Height="13" Foreground="{DynamicResource Ink}" StrokeThickness="2.2" />
           </Button>
           <TextBlock x:Name="LeftDetails" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </DockPanel>
@@ -215,8 +221,7 @@
         <DockPanel Margin="6,2">
           <Button x:Name="RightSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
                   AutomationProperties.Name="Поиск справа">
-            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
-                  Data="M16.5,10 A6.5,6.5 0 1 1 3.5,10 A6.5,6.5 0 1 1 16.5,10 M14.8,14.8 L21,21" />
+            <local:IconGlyph Kind="Search" Width="13" Height="13" Foreground="{DynamicResource Ink}" StrokeThickness="2.2" />
           </Button>
           <TextBlock x:Name="RightDetails" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </DockPanel>
@@ -226,8 +231,7 @@
         <DockPanel Margin="6,2">
           <Button x:Name="InlineSearchButton" DockPanel.Dock="Right" Classes="tool diffAction" Click="OpenSearch"
                   AutomationProperties.Name="Поиск в сравнении">
-            <Path Width="13" Height="13" Stretch="Uniform" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
-                  Data="M6.5,10 A4.5,4.5 0 1 1 6.5,1 A4.5,4.5 0 1 1 6.5,10 M9.6,9.6 L12,12" />
+            <local:IconGlyph Kind="InlineSearch" Width="13" Height="13" Foreground="{DynamicResource Ink}" />
           </Button>
           <TextBlock x:Name="InlineDetails" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
         </DockPanel>
@@ -239,7 +243,7 @@
       <local:DiffText x:Name="RightEditor" Grid.Column="2" RightSide="True" AutomationProperties.Name="Текст справа"
                       VerticalScrollBarVisibility="Hidden" />
       <local:DiffText x:Name="InlineEditor" Grid.ColumnSpan="3" Inline="True" IsVisible="False"
-                      AutomationProperties.Name="Текст сравнения Inline" VerticalScrollBarVisibility="Hidden" />
+                      AutomationProperties.Name="Текст сравнения в одной колонке" VerticalScrollBarVisibility="Hidden" />
       <ScrollBar x:Name="ComparisonScrollBar" Grid.Column="3" Orientation="Vertical" Maximum="1"
                  IsVisible="False" AutomationProperties.Name="Прокрутка сравнения" />
       <local:DiffOverview x:Name="Overview" Grid.Column="4" Margin="3,0,0,0" Cursor="Hand" Focusable="True"
@@ -251,8 +255,10 @@
         <Grid ColumnDefinitions="*,Auto" Background="{DynamicResource SurfaceAlt}">
           <TextBlock x:Name="FieldInspectorTitle" Margin="8,4" VerticalAlignment="Center" FontWeight="SemiBold"
                      TextTrimming="CharacterEllipsis" />
-          <Button Grid.Column="1" Classes="tool diffAction" Content="×" Click="CloseFieldInspector"
-                  AutomationProperties.Name="Закрыть сравнение по полям" ToolTip.Tip="Закрыть сравнение по полям" />
+          <Button Grid.Column="1" Classes="tool diffAction" Click="CloseFieldInspector"
+                  AutomationProperties.Name="Закрыть сравнение по полям" ToolTip.Tip="Закрыть сравнение по полям">
+            <local:IconGlyph Kind="Close" Width="13" Height="13" />
+          </Button>
         </Grid>
         <Grid x:Name="FieldColumns" Grid.Row="1" ColumnDefinitions="26*,37*,37*" Background="{DynamicResource Canvas}">
           <TextBlock Text="Поле" Margin="8,3" />

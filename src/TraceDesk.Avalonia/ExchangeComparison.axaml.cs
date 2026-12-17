@@ -4,7 +4,6 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
-using Avalonia.Media;
 using TraceDesk.Core;
 
 namespace TraceDesk.Avalonia;
@@ -38,8 +37,6 @@ public sealed partial class ExchangeComparison : UserControl
 {
     private enum SummaryKind { Message, Match, Reordered, Error }
 
-    private static readonly Geometry Expand = Geometry.Parse("M5,9 L12,16 19,9");
-    private static readonly Geometry Collapse = Geometry.Parse("M5,16 L12,9 19,16");
     private readonly ObservableCollection<ComparisonCandidate> candidates = [];
     private readonly Dictionary<long, ComparisonCandidate> candidatesById = [];
     private readonly Dictionary<long, object?> retainedDetails = [];
@@ -87,7 +84,7 @@ public sealed partial class ExchangeComparison : UserControl
         IgnoreJsonOrder.IsChecked = options.IgnoreJsonOrder ?? false;
         (options.Inline ? InlineLayout : SideBySide).IsChecked = true;
         IgnoreWhitespace.IsChecked = options.IgnoreWhitespace;
-        (options.SoftHighlight ? SoftHighlight : UnderlinedHighlight).IsChecked = true;
+        SelectFragmentHighlight(options.SoftHighlight);
         InspectJsonFields.IsChecked = options.InspectJsonFields;
         ShowLayout();
         this.owner = owner;
@@ -153,7 +150,7 @@ public sealed partial class ExchangeComparison : UserControl
         row.MinHeight = show ? 75 : 0;
         row.Height = show ? candidateHeight : new GridLength(0);
         ChooseCaption.Text = show ? "Скрыть список" : "Выбрать запросы";
-        ChooseIcon.Data = show ? Collapse : Expand;
+        ChooseIcon.Kind = show ? "ChevronUp" : "ChevronDown";
         ChooseRequests.IsEnabled = candidates.Count != 0;
     }
 
@@ -218,13 +215,16 @@ public sealed partial class ExchangeComparison : UserControl
         Refresh();
     }
 
+    private void SelectFragmentHighlight(bool soft)
+    {
+        SoftHighlight.IsChecked = soft;
+        UnderlinedHighlight.IsChecked = !soft;
+    }
+
     private void AppearanceChanged(object? sender, RoutedEventArgs e)
     {
         if (sender == SoftHighlight || sender == UnderlinedHighlight)
-        {
-            SoftHighlight.IsChecked = sender == SoftHighlight;
-            UnderlinedHighlight.IsChecked = sender == UnderlinedHighlight;
-        }
+            SelectFragmentHighlight(sender == SoftHighlight);
         RememberOptions();
         owner?.SaveComparisonAppearance();
         ApplyComparisonAppearance();

@@ -85,6 +85,7 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(picker, "Раздел настроек");
             AddPage(SettingsPage.Connection, "Подключение", "Hosts", CreateConnectionSection(showHelp));
             AddPage(SettingsPage.Journal, "Журнал", "Journal", main.CreateJournalSettingsSection(RefreshDraft));
+            AddPage(SettingsPage.Appearance, "Оформление", "Palette", CreateAppearanceSection());
             AddPage(SettingsPage.Storage, "Хранение", "Storage", CreateStorageSection());
             AddPage(SettingsPage.Https, "HTTPS", "Lock", main.CreateHttpsSettingsSection(this));
             AddPage(SettingsPage.Shortcuts, "Горячие клавиши", "Keyboard", main.CreateShortcutsSettingsSection(RefreshDraft));

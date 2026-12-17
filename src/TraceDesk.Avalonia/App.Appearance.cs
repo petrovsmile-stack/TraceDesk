@@ -6,11 +6,18 @@ using Avalonia.Media;
 namespace TraceDesk.Avalonia;
 
 internal sealed record AppearanceSettings(string Font = "Системный", string CodeFont = "Системный",
-    int FontSize = 13, int Scale = 100, bool Compact = false)
+    int FontSize = 13, int Scale = 100, bool Compact = false, IconStyle IconStyle = IconStyle.Outline)
 {
     internal static readonly int[] FontSizes = [11, 12, 13, 14, 15, 16, 18, 20];
     internal static readonly int[] Scales = [80, 90, 100, 110, 125, 150];
     internal const string SystemFont = "Системный";
+
+    internal AppearanceSettings Normalize() => this with
+    {
+        FontSize = FontSizes.Contains(FontSize) ? FontSize : 13,
+        Scale = Scales.Contains(Scale) ? Scale : 100,
+        IconStyle = Enum.IsDefined(IconStyle) ? IconStyle : IconStyle.Outline
+    };
 
     internal static bool IsInstalled(string name) =>
         FontManager.Current.SystemFonts.Any(font => string.Equals(font.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -47,14 +54,16 @@ public sealed partial class App
 
     internal void ApplyAppearance(AppearanceSettings settings)
     {
-        int size = AppearanceSettings.FontSizes.Contains(settings.FontSize) ? settings.FontSize : 13;
+        settings = settings.Normalize();
+        int size = settings.FontSize;
+        Resources["IconStyle"] = settings.IconStyle;
         Resources["UiFont"] = ResolveFont(settings.Font, code: false);
         Resources["CodeFont"] = ResolveFont(settings.CodeFont, code: true);
         Resources["UiFontSize"] = (double)size;
         SetJournalMetrics(size, settings.Compact);
         Resources["SecondaryFontSize"] = Math.Max(11d, size - 1);
         Resources["CodeFontSize"] = (double)size;
-        interfaceScale = AppearanceSettings.Scales.Contains(settings.Scale) ? settings.Scale / 100d : 1;
+        interfaceScale = settings.Scale / 100d;
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             foreach (var window in desktop.Windows) ScaleContent(window);
     }

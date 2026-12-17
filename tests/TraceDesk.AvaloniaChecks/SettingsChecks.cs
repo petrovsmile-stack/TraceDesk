@@ -22,23 +22,24 @@ internal static class SettingsChecks
         return dialog;
     }
 
+    internal static void Check(bool ok, string detail)
+    {
+        if (!ok) throw new InvalidOperationException(detail);
+    }
+
+    internal static T Get<T>(Window window, string name) where T : Control =>
+        window.GetVisualDescendants().OfType<T>().Single(x => x.Name == name);
+    internal static Button ButtonByLabel(Window window, string label) =>
+        window.GetVisualDescendants().OfType<Button>().Single(x => Equals(x.Content, label));
+    internal static void Click(Button button)
+    {
+        Check(button.IsEffectivelyEnabled, $"Disabled button {button.Name} {button.Content}");
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    internal static void Press(Window window, string label) => Click(ButtonByLabel(window, label));
+
     internal static void Run(MainWindow owner, string profile, TraceSession session, Action<Func<bool>> wait, string? shots)
     {
-        static void Check(bool ok, string detail)
-        {
-            if (!ok) throw new InvalidOperationException(detail);
-        }
-
-        static T Get<T>(Window window, string name) where T : Control =>
-            window.GetVisualDescendants().OfType<T>().Single(x => x.Name == name);
-        static Button ButtonByLabel(Window window, string label) =>
-            window.GetVisualDescendants().OfType<Button>().Single(x => Equals(x.Content, label));
-        static void Click(Button button)
-        {
-            Check(button.IsEffectivelyEnabled, $"Disabled button {button.Name} {button.Content}");
-            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        }
-        static void Press(Window window, string label) => Click(ButtonByLabel(window, label));
         static ModalScrim? Scrim(Window window) => window.GetVisualDescendants().OfType<ModalScrim>().SingleOrDefault();
 
         void CheckFocusedCaption(Window window, Control field, string suffix = "")

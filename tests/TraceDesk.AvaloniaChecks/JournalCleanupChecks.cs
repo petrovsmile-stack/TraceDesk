@@ -6,7 +6,6 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using CalendarIcon = Avalonia.Controls.Shapes.Path;
 using Avalonia.VisualTree;
 using System.Reflection;
 using TraceDesk.Avalonia;
@@ -140,7 +139,7 @@ internal static class JournalCleanupChecks
 
         var calendarButton = date.GetVisualDescendants().OfType<Button>().Single(part => part.Name == "PART_Button");
         if (AutomationProperties.GetName(calendarButton) != "Открыть календарь" ||
-            !calendarButton.GetVisualDescendants().OfType<CalendarIcon>().Any(icon => icon is { Data: not null, Bounds.Width: 16, Stroke: not null }) ||
+            !calendarButton.GetVisualDescendants().OfType<IconGlyph>().Any(icon => icon is { Kind: "Calendar", Bounds.Width: 16, Foreground: not null }) ||
             !dateInput.Focus(NavigationMethod.Tab))
             throw new Exception("The calendar uses a recognizable named icon and a keyboard-focusable input");
         PressKey(dialog, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);

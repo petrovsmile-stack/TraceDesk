@@ -2,7 +2,6 @@ using System.Text.Json;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -72,7 +71,6 @@ internal static class JournalPresentationChecks
             AutomationProperties.GetName(counts)!.StartsWith("Показать"), "Counter action follows the shared setting");
         counts.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(eye.Kind == "EyeOff", "Counter action returns to hide");
-        var density = window.FindControl<MenuItem>("CompactModeMenu")!;
         var title = window.FindControl<StackPanel>("CaptionBrand")!.Children.OfType<TextBlock>().Single();
         var toolbar = window.FindControl<Grid>("JournalToolbar")!;
         var editors = new[] { request, response }.Select(panel =>
@@ -81,7 +79,7 @@ internal static class JournalPresentationChecks
         var source = grid.ItemsSource;
         void ToggleDensity()
         {
-            density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            AppearanceChecks.ToggleCompact(window, wait);
             window.UpdateLayout();
             using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "journal-ui.json")));
             var saved = config.RootElement.GetProperty("Appearance").Deserialize<AppearanceSettings>()!;
@@ -112,8 +110,6 @@ internal static class JournalPresentationChecks
         window.UpdateLayout();
         CheckPalettes(false);
         ToggleDensity();
-        Check(density.ToggleType == MenuItemToggleType.None && (string)density.Header! == "Выключить компактный режим" &&
-            density.Icon is IconGlyph { Kind: "RoomyRows" }, "compact mode exposes the reverse action");
         CheckPalettes(true);
         grid.SelectedItem = rows.Single(x => x.Response.Status == 503);
         Check(!editors[0].ShowLineNumbers && editors[1].ShowLineNumbers,
@@ -124,8 +120,7 @@ internal static class JournalPresentationChecks
         Mode("Timeline");
         Check(grid.RowHeight == 24, "timeline follows compact row sizing");
         ToggleDensity();
-        Check((string)density.Header! == "Включить компактный режим" && density.Icon is IconGlyph { Kind: "CompactRows" }
-            && grid.RowHeight == 31, "default spacing is restored without changing the presentation");
+        Check(grid.RowHeight == 31, "default spacing is restored without changing the presentation");
         app.ApplyTheme("Sapphire");
         Mode("Feed");
         Check(grid.SelectedItem == selected && grid.RowHeight == 59 && grid.Columns.Count(c => c.IsVisible) == 1,

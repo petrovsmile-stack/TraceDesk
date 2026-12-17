@@ -89,7 +89,8 @@ public sealed partial class MainWindow
             SoftHighlight = journalConfig.SoftComparisonHighlight,
             InspectJsonFields = journalConfig.InspectComparisonJsonFields
         };
-        ApplyJournalAppearance();
+        journalConfig = journalConfig with { Appearance = journalConfig.Appearance?.Normalize() ?? new() };
+        if (Application.Current is App app) app.ApplyAppearance(journalConfig.Appearance);
         RequestInspector.ConfigureTabVisibility(journalConfig.RequestInspectorTabs, tabs =>
         {
             journalConfig = journalConfig with { RequestInspectorTabs = tabs };
@@ -169,6 +170,12 @@ public sealed partial class MainWindow
         bool commandKey = e.KeyModifiers != KeyModifiers.None ||
             (activeWorkspace == null && e.Source is not TextBox &&
              !RequestInspector.IsKeyboardFocusWithin && !ResponseInspector.IsKeyboardFocusWithin);
+        bool canToggleWrap = activeWorkspace switch
+        {
+            null => commandKey,
+            ExchangeComparison => e.KeyModifiers != KeyModifiers.None || e.Source is not TextBox,
+            _ => false
+        };
         if (e.Key == Key.F1 && e.KeyModifiers == KeyModifiers.None)
         {
             e.Handled = true;
@@ -179,11 +186,15 @@ public sealed partial class MainWindow
             e.Handled = true;
             OpenSettings(null, new RoutedEventArgs());
         }
-        else if (activeWorkspace == null && commandKey && (Shortcut(e, "filters") || Shortcut(e, "wrap")))
+        else if (activeWorkspace == null && commandKey && Shortcut(e, "filters"))
         {
             e.Handled = true;
-            if (Shortcut(e, "filters")) EditAdvancedFilters(null, new RoutedEventArgs());
-            else ToggleWrap(null, new RoutedEventArgs());
+            EditAdvancedFilters(null, new RoutedEventArgs());
+        }
+        else if (canToggleWrap && Shortcut(e, "wrap"))
+        {
+            e.Handled = true;
+            ToggleWrap(null, new RoutedEventArgs());
         }
         else if (activeWorkspace == null && e.Key is Key.F or Key.K &&
             e.KeyModifiers == (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control) &&
@@ -494,66 +505,12 @@ public sealed partial class MainWindow
         comparisonPage?.UpdatePalette(refreshCandidates: true);
     }
 
-    private void ApplyJournalAppearance()
-    {
-        var appearance = journalConfig.Appearance;
-        if (global::Avalonia.Application.Current is App app) app.ApplyAppearance(appearance);
-        CompactModeMenu.Header = appearance.Compact ? "Выключить компактный режим" : "Включить компактный режим";
-        IconGlyph.SetMenuIcon(CompactModeMenu, appearance.Compact ? "RoomyRows" : "CompactRows");
-    }
-
-    private void ToggleCompactMode(object? sender, RoutedEventArgs e)
-    {
-        var appearance = journalConfig.Appearance;
-        journalConfig = journalConfig with { Appearance = appearance with { Compact = !appearance.Compact } };
-        ApplyJournalAppearance();
-        SaveJournalConfiguration();
-    }
-
-    private async void EditAppearance(object? sender, RoutedEventArgs e)
-    {
-        var current = journalConfig.Appearance;
-        var font = Choices(AppearanceSettings.Fonts(code: false), current.Font, "Шрифт интерфейса");
-        var codeFont = Choices(AppearanceSettings.Fonts(code: true), current.CodeFont, "Шрифт текста запросов");
-        var sizes = AppearanceSettings.FontSizes;
-        var scales = AppearanceSettings.Scales;
-        var size = Choices(sizes.Select(value => value.ToString()).ToArray(), current.FontSize.ToString(), "Размер шрифта");
-        var scale = Choices(scales.Select(value => $"{value} %").ToArray(), $"{current.Scale} %", "Масштаб интерфейса");
-        var missingFont = Note();
-        void UpdateFontNote()
-        {
-            var missing = new[] { font.SelectedItem, codeFont.SelectedItem }.OfType<string>()
-                .Where(name => name != AppearanceSettings.SystemFont && !AppearanceSettings.IsInstalled(name)).Distinct().ToArray();
-            missingFont.IsVisible = missing.Length > 0;
-            missingFont.Text = $"Установите {string.Join(", ", missing)} в системе. Пока используется шрифт по умолчанию.";
-        }
-        font.SelectionChanged += (_, _) => UpdateFontNote();
-        codeFont.SelectionChanged += (_, _) => UpdateFontNote();
-        UpdateFontNote();
-        var panel = new StackPanel
-        {
-            Width = 330, Spacing = 9,
-            Children = { Field("Шрифт интерфейса", font), Field("Шрифт текста запросов", codeFont), missingFont,
-                Field("Размер шрифта", size), Field("Масштаб интерфейса", scale) }
-        };
-        if (!await Dialog("Шрифт и масштаб", panel, "Применить", draft: () =>
-            (font.SelectedIndex, codeFont.SelectedIndex, size.SelectedIndex, scale.SelectedIndex))) return;
-        var appearance = current with
-        {
-            Font = (string)font.SelectedItem!, CodeFont = (string)codeFont.SelectedItem!,
-            FontSize = sizes[size.SelectedIndex], Scale = scales[scale.SelectedIndex]
-        };
-        journalConfig = journalConfig with { Appearance = appearance };
-        SaveJournalConfiguration();
-        ApplyJournalAppearance();
-    }
-
     private sealed record NetworkProxyChoice(string? Address, string Label)
     {
         public override string ToString() => Address == null ? Label : $"{Label} · {Address}";
     }
 
-    private enum SettingsPage { Connection, Journal, Storage, Https, Shortcuts, Mcp }
+    private enum SettingsPage { Connection, Journal, Appearance, Storage, Https, Shortcuts, Mcp }
 
     private async void OpenSettings(object? sender, RoutedEventArgs e) => await ShowSettingsWindow(lastSettingsPage);
     private async void EditJournalSettings(object? sender, RoutedEventArgs e) => await ShowSettingsWindow(SettingsPage.Journal);

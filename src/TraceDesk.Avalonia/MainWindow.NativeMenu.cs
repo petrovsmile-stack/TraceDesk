@@ -44,14 +44,19 @@ public sealed partial class MainWindow
             native.Bind(NativeMenuItem.HeaderProperty,
                 source.GetObservable(MenuItem.HeaderProperty, header => (header as string)?.TrimStart('_')));
             native.Bind(NativeMenuItem.IsCheckedProperty, source.GetObservable(MenuItem.IsCheckedProperty));
-            if (source.Name is nameof(WrapMenu) or nameof(CompactModeMenu))
+            if (source.Name == nameof(WrapMenu))
             {
-                // The native menu takes bitmaps, not Avalonia controls. Reuse both states.
-                var (enable, disable) = source.Name == nameof(WrapMenu) ? ("Wrap", "Unwrap") : ("CompactRows", "RoomyRows");
-                var enableIcon = RenderMenuIcon(enable);
-                var disableIcon = RenderMenuIcon(disable);
-                native.Bind(NativeMenuItem.IconProperty,
-                    source.GetObservable(IconGlyph.MenuIconProperty, kind => kind == disable ? disableIcon : enableIcon));
+                // Native menus take bitmaps. Cache both actions for each style as it is used.
+                var icons = new Dictionary<(string, IconStyle), Bitmap>();
+                Bitmap ResolveIcon(string kind)
+                {
+                    var style = (IconStyle)Application.Current!.Resources["IconStyle"]!;
+                    if (!icons.TryGetValue((kind, style), out var icon))
+                        icons[(kind, style)] = icon = RenderMenuIcon(kind, style);
+                    return icon;
+                }
+                native.Bind(NativeMenuItem.IconProperty, source.GetObservable(IconGlyph.MenuIconProperty, ResolveIcon));
+                menu.Opening += (_, _) => native.SetCurrentValue(NativeMenuItem.IconProperty, ResolveIcon(IconGlyph.GetMenuIcon(source)));
             }
 
             if (source.Items.Count > 0)
@@ -68,10 +73,10 @@ public sealed partial class MainWindow
         return menu;
     }
 
-    private static Bitmap RenderMenuIcon(string kind)
+    private static Bitmap RenderMenuIcon(string kind, IconStyle style)
     {
         var bitmap = new RenderTargetBitmap(new PixelSize(16, 16));
-        var icon = new IconGlyph { Kind = kind, Foreground = Brushes.Gray };
+        var icon = new IconGlyph { Kind = kind, IconStyle = style, Foreground = Brushes.Gray };
         icon.Measure(new Size(16, 16));
         icon.Arrange(new Rect(0, 0, 16, 16));
         bitmap.Render(icon);

@@ -21,8 +21,7 @@
     </DataTemplate>
     <DataTemplate x:Key="JournalAliasWithRepeatInterval" x:DataType="core:Exchange">
       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
-        <Path Width="11" Height="11" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource Ink}"
-              Data="M8,3 H16 M9,3 V10 L6,13 V15 H18 V13 L15,10 V3 M12,15 V22"
+        <local:IconGlyph Kind="PinnedRow" Width="13" Height="13" Foreground="{DynamicResource Ink}" IsHitTestVisible="True"
               VerticalAlignment="Center" IsVisible="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Pinned}"
               ToolTip.Tip="Запрос закреплён" />
         <Grid Grid.Column="1" ColumnDefinitions="*,Auto">
@@ -182,9 +181,6 @@
               </Style>
             </MenuItem.Styles>
           </MenuItem>
-          <MenuItem Header="Шрифт и масштаб…" local:IconGlyph.MenuIcon="Typography" Click="EditAppearance" />
-          <MenuItem x:Name="CompactModeMenu" Click="ToggleCompactMode"
-                    AutomationProperties.HelpText="Изменить высоту строк журнала, панели инструментов и размер заголовка." />
           <MenuItem x:Name="WrapMenu" Click="ToggleWrap" />
           <Separator />
           <MenuItem Header="Добавить вкладку журнала" local:IconGlyph.MenuIcon="Add" Click="AddJournalTab" />
@@ -265,18 +261,17 @@
         <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
           <Button x:Name="HostToggle" Classes="tool command hostPanel" Click="ToggleSidebar" Margin="0,0,11,0"
                   ToolTip.Tip="Скрыть панель хостов" AutomationProperties.Name="Скрыть панель хостов">
-            <local:IconGlyph x:Name="HostToggleIcon" Kind="SidebarOpen" Width="28" Height="28"
-                             StrokeThickness="1.3" Foreground="{DynamicResource Muted}" />
+            <local:IconGlyph x:Name="HostToggleIcon" Kind="SidebarOpen" Foreground="{DynamicResource Muted}" />
           </Button>
           <Border Padding="1">
             <StackPanel Orientation="Horizontal">
               <Button x:Name="CaptureButton" Classes="tool command captureMain" Click="ToggleCapture">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Panel Width="16" Height="16" VerticalAlignment="Center">
-                    <local:IconGlyph x:Name="CaptureIcon" Kind="Play" Width="14" Height="14"
+                  <Panel VerticalAlignment="Center">
+                    <local:IconGlyph x:Name="CaptureIcon" Kind="Play" Classes="mainAction"
                                      HorizontalAlignment="Center" Foreground="{DynamicResource Live}" />
-                    <Border x:Name="CaptureStopIcon" Width="10" Height="10" CornerRadius="2" IsVisible="False"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource Error}" />
+                    <local:IconGlyph x:Name="CaptureStopIcon" Kind="CaptureStop" Classes="mainAction" IsVisible="False"
+                                     HorizontalAlignment="Center" Foreground="{DynamicResource Error}" />
                   </Panel>
                   <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
                   <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
@@ -295,7 +290,7 @@
             <StackPanel Orientation="Horizontal">
               <Button x:Name="ClearJournalButton" Classes="tool command captureMain" Click="ClearJournal"
                       ToolTip.Tip="Очистить весь журнал" AutomationProperties.Name="Очистить весь журнал">
-                <local:IconGlyph Kind="Clear" />
+                <local:IconGlyph Kind="Clear" Classes="fullHeight" />
               </Button>
               <Border Width="1" Height="17" VerticalAlignment="Center" Background="{DynamicResource Line}" />
               <Button x:Name="JournalCleanupOptionsButton" Classes="tool command captureOptions" Click="OpenJournalCleanup"
@@ -307,7 +302,7 @@
           <Button x:Name="ReproductionStepsButton" Classes="tool command" Click="OpenReproductionStepCommands"
                   ToolTip.Tip="Шаги воспроизведения" AutomationProperties.Name="Шаги воспроизведения">
             <StackPanel Orientation="Horizontal" Spacing="6">
-              <local:IconGlyph Kind="Steps" />
+              <local:IconGlyph Kind="Steps" Classes="fullHeight" />
               <TextBlock x:Name="StepsLabel" VerticalAlignment="Center" Text="Шаги" />
             </StackPanel>
           </Button>
@@ -354,7 +349,7 @@
             <Button x:Name="FilterButton" Classes="tool command" Click="EditAdvancedFilters"
                     ToolTip.Tip="Фильтры журнала" AutomationProperties.Name="Фильтры журнала">
               <StackPanel Orientation="Horizontal" Spacing="5">
-                <local:IconGlyph Kind="Filter" />
+                <local:IconGlyph Kind="Filter" Classes="mainAction" />
                 <TextBlock x:Name="FilterLabel" Text="Фильтры" VerticalAlignment="Center" />
                 <Border x:Name="FilterBadge" Classes="filterBadge" IsVisible="False">
                   <TextBlock x:Name="FilterBadgeCount" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" />
@@ -374,7 +369,7 @@
         <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
           <Button x:Name="JournalColorButton" Classes="tool command" Click="OpenJournalColorRules"
                   AutomationProperties.Name="Цвет строк журнала" ToolTip.Tip="Цвет строк журнала">
-            <local:IconGlyph Kind="Palette" />
+            <local:IconGlyph Kind="Palette" Classes="fullHeight" />
           </Button>
           <Border x:Name="JournalColorTogglesRegion">
             <local:JournalColorToggles x:Name="JournalColorTogglesButton" IsVisible="False" />
@@ -545,8 +540,7 @@
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="core:Exchange">
                       <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
-                        <Path Width="11" Height="11" Stretch="Uniform" StrokeThickness="1.5" Stroke="{DynamicResource Ink}"
-                              Data="M8,3 H16 M9,3 V10 L6,13 V15 H18 V13 L15,10 V3 M12,15 V22"
+                        <local:IconGlyph Kind="PinnedRow" Width="13" Height="13" Foreground="{DynamicResource Ink}" IsHitTestVisible="True"
                               VerticalAlignment="Center" IsVisible="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Pinned}"
                               ToolTip.Tip="Запрос закреплён" />
                         <TextBlock Grid.Column="1" Text="{Binding Converter={StaticResource JournalFormat}, ConverterParameter=Alias}"

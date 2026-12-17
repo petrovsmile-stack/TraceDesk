@@ -119,10 +119,8 @@ public sealed partial class MainWindow : Window
             }));
             item.Click += (_, _) => Run(() =>
             {
-                app.ApplyTheme(theme.Key);
-                File.WriteAllText(Path.Combine(directory, "theme.txt"), theme.Key);
-                UpdateCaptureStatus();
-                comparisonPage?.UpdatePalette();
+                WriteTheme(theme.Key);
+                ApplyTheme(theme.Key);
             });
             return item;
         }).ToArray();

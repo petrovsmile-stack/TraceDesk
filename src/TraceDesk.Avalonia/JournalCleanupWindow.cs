@@ -9,7 +9,6 @@ using Avalonia.Data.Converters;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
-using CalendarIcon = Avalonia.Controls.Shapes.Path;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
@@ -67,6 +66,13 @@ internal sealed class JournalCleanupWindow : Window
         return new StackPanel { Spacing = 6, Children = { Note(label), frame } };
     }
 
+    private static IconGlyph PickerIcon(string kind)
+    {
+        var icon = new IconGlyph { Kind = kind, Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Center };
+        icon.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("Muted"));
+        return icon;
+    }
+
     private static void StylePickerButton(Button button, Control content)
     {
         button.Content = content;
@@ -122,15 +128,7 @@ internal sealed class JournalCleanupWindow : Window
                 };
             }
             if (e.NameScope.Find<Button>("PART_Button") is not { } button) return;
-            var icon = new CalendarIcon
-            {
-                Data = Geometry.Parse("M3,5 H15 V16 H3 Z M3,9 H15 M6,2 V7 M12,2 V7"),
-                Width = 16, Height = 16, Stretch = Stretch.Uniform, StrokeThickness = 1.5,
-                StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round, IsHitTestVisible = false,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            icon.Bind(CalendarIcon.StrokeProperty, new DynamicResourceExtension("Muted"));
-            StylePickerButton(button, icon);
+            StylePickerButton(button, PickerIcon("Calendar"));
             button.Width = 32;
             button.Height = double.NaN;
             AutomationProperties.SetName(button, "Открыть календарь");
@@ -149,8 +147,7 @@ internal sealed class JournalCleanupWindow : Window
             {
                 Source = time, Converter = new FuncValueConverter<TimeSpan?, string>(clock => clock?.ToString(@"hh\:mm\:ss") ?? "Выберите время")
             });
-            var icon = new IconGlyph { Kind = "Clock", Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Center };
-            icon.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("Muted"));
+            var icon = PickerIcon("Clock");
             Grid.SetColumn(icon, 1);
             StylePickerButton(button, new Grid { ColumnDefinitions = new("*,32"), Children = { value, icon } });
             button.HorizontalAlignment = HorizontalAlignment.Stretch;

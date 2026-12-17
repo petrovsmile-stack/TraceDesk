@@ -168,16 +168,20 @@ public sealed partial class ExchangeComparison
         search.Strip.Children.Add(search.Input);
         Grid.SetColumn(search.Position, 1);
         search.Strip.Children.Add(search.Position);
-        search.Previous = SearchButton("↑", $"Предыдущее совпадение {side}", 2, () => MoveSearch(search, -1));
-        search.Next = SearchButton("↓", $"Следующее совпадение {side}", 3, () => MoveSearch(search, 1));
-        SearchButton("×", $"Закрыть поиск {side}", 4, () => CloseSearch(search));
+        search.Previous = SearchButton("ArrowUp", $"Предыдущее совпадение {side}", 2, () => MoveSearch(search, -1));
+        search.Next = SearchButton("ArrowDown", $"Следующее совпадение {side}", 3, () => MoveSearch(search, 1));
+        SearchButton("Close", $"Закрыть поиск {side}", 4, () => CloseSearch(search));
         search.Previous.IsEnabled = search.Next.IsEnabled = false;
         pane.Children.Add(search.Strip);
         return search;
 
         Button SearchButton(string glyph, string title, int column, Action action)
         {
-            var button = new Button { Content = glyph, Classes = { "tool", "diffAction" } };
+            var button = new Button
+            {
+                Content = new IconGlyph { Kind = glyph, Width = 13, Height = 13 },
+                Classes = { "tool", "diffAction" }
+            };
             AutomationProperties.SetName(button, title);
             ToolTip.SetTip(button, title);
             Grid.SetColumn(button, column);

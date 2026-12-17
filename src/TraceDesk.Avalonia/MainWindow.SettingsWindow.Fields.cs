@@ -252,14 +252,12 @@ public sealed partial class MainWindow
             bodyMebibytes.Value = main.session.JournalLimits.BodyMebibytes;
             limitWarning.Name = "JournalLimitWarning";
             limitWarning.Bind(TextBlock.ForegroundProperty, new DynamicResourceExtension("Ink"));
-            var triangle = new global::Avalonia.Controls.Shapes.Path
+            var triangle = new IconGlyph
             {
-                Data = Geometry.Parse("M12,3 L22,21 H2 Z M12,9 V14 M12,17 V17.4"),
-                Width = 17, Height = 17, Stretch = Stretch.Uniform, StrokeThickness = 1.65,
-                StrokeJoin = PenLineJoin.Round, StrokeLineCap = PenLineCap.Round,
+                Kind = "Warning", Width = 17, Height = 17,
                 VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0)
             };
-            triangle.Bind(global::Avalonia.Controls.Shapes.Shape.StrokeProperty, new DynamicResourceExtension("Ink"));
+            triangle.Bind(IconGlyph.ForegroundProperty, new DynamicResourceExtension("Ink"));
             var warningRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10 };
             Add(warningRow, triangle, 0);
             Add(warningRow, limitWarning, 0, 1);

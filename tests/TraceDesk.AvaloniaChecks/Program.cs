@@ -115,6 +115,9 @@ if (args.Length == 0 || args is ["--verify-devices"])
 var directory = Directory.CreateTempSubdirectory("tracedesk-ui-check-");
 File.WriteAllText(Path.Combine(directory.FullName, "window.json"), """{"Port":18123}""");
 if (args is ["--verify-alias-rule-order"]) AliasRuleOrderChecks.Seed(directory.FullName);
+if (args is ["--verify-journal-toolbar"] or ["--verify-journal-toolbar", _])
+    File.WriteAllText(Path.Combine(directory.FullName, "journal-ui.json"),
+        """{"Toolbar":{"Inline":{"Hosts":true,"Steps":true,"Palette":true,"Colors":true,"Layout":true,"View":true}}}""");
 if (args is ["--verify-toolbar-settings"] or ["--verify-toolbar-settings", _])
     JournalToolbarSettingsChecks.Seed(directory.FullName);
 var proxy = SystemProxyConnection.Create(directory.FullName);
@@ -143,6 +146,11 @@ try
             args.Length == 2 ? args[1] : null);
         return;
     }
+    if (args is ["--verify-appearance"] or ["--verify-appearance", _])
+    {
+        AppearanceChecks.Run(owner, directory.FullName, Wait, args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-settings"] or ["--verify-settings", _])
     {
         SettingsChecks.Run(owner, directory.FullName, Field<TraceSession>(owner, "session"), Wait,
@@ -151,6 +159,7 @@ try
         CheckThemeMenu(owner);
         CheckNativeCaptionMenu(owner);
         CheckShortcutRecording(owner);
+        AppearanceChecks.Run(owner, directory.FullName, Wait, args.Length == 2 ? args[1] : null);
         return;
     }
     if (args is ["--verify-phone-help"])
@@ -251,9 +260,9 @@ try
             args.Length == 2 ? args[1] : null);
         return;
     }
-    if (args is ["--verify-journal-toolbar"])
+    if (args is ["--verify-journal-toolbar"] or ["--verify-journal-toolbar", _])
     {
-        CheckCaptureIcons(owner);
+        CheckCaptureIcons(owner, args.Length == 2 ? args[1] : null);
         CheckJournalToolbarSizing(owner);
         CheckJournalFilterAppearance(owner);
         CheckJournalFilterEditor(owner);
@@ -285,13 +294,14 @@ try
     if (args is ["--verify-comparison"] or ["--verify-comparison", _])
     {
         CheckComparisonMatch(owner, args.Length == 2 ? args[1] : null);
+        CheckComparisonSettings(owner);
         CheckComparisonFieldInspector(owner);
         CheckComparison(owner);
         CheckComparisonComments(owner);
         CheckComparisonInlineChanges(owner);
         CheckJsonComparisonAlignment(owner, ignoreOrder: false);
         CheckJsonComparisonAlignment(owner, ignoreOrder: true);
-        CheckInlineComparison(owner);
+        CheckInlineComparison(owner, args.Length == 2 ? args[1] : null);
         CheckComparisonScroll(owner);
         return;
     }
@@ -412,6 +422,7 @@ try
     CheckDurationEditor(owner);
     CheckJournalSelectionActions(owner);
     CheckComparisonMatch(owner);
+    CheckComparisonSettings(owner);
     CheckComparison(owner);
     CheckComparisonComments(owner);
     CheckComparisonInlineChanges(owner);
@@ -517,13 +528,13 @@ static void CheckJournalFilterAppearance(MainWindow owner)
     }
 }
 
-static void CheckCaptureIcons(MainWindow owner)
+static void CheckCaptureIcons(MainWindow owner, string? shots)
 {
     var app = (App)Application.Current!;
     app.ApplyTheme("Signal");
     var session = Field<TraceSession>(owner, "session");
     var play = owner.FindControl<IconGlyph>("CaptureIcon")!;
-    var stop = owner.FindControl<Border>("CaptureStopIcon")!;
+    var stop = owner.FindControl<IconGlyph>("CaptureStopIcon")!;
     var capture = owner.FindControl<Button>("CaptureButton")!;
     var label = owner.FindControl<TextBlock>("CaptureLabel")!;
     var status = owner.FindControl<TextBlock>("CaptureState")!;
@@ -537,6 +548,7 @@ static void CheckCaptureIcons(MainWindow owner)
     Check(play.Kind == "Play" && play.Foreground is ISolidColorBrush startBrush &&
         startBrush.Color == ((ISolidColorBrush)resources["Live"]!).Color && !stop.IsEffectivelyVisible,
         "capture start uses a green play icon");
+    CheckToolbarArtwork("start");
 
     double wideWidth = owner.Width;
     double labeledWidth = capture.Bounds.Width;
@@ -558,7 +570,7 @@ static void CheckCaptureIcons(MainWindow owner)
         session.Start(0);
         Call(owner, "UpdateCaptureStatus");
         Check(stop.IsEffectivelyVisible && !play.IsEffectivelyVisible && stop.Width == stop.Height &&
-            stop.CornerRadius.TopLeft > 0 && stop.Background is ISolidColorBrush stopBrush &&
+            stop.Kind == "CaptureStop" && stop.Foreground is ISolidColorBrush stopBrush &&
             stopBrush.Color == ((ISolidColorBrush)resources["Error"]!).Color,
             "capture stop uses a red rounded square");
         Check(!label.IsEffectivelyVisible && !chevron.IsEffectivelyVisible &&
@@ -569,6 +581,9 @@ static void CheckCaptureIcons(MainWindow owner)
         owner.Width = wideWidth;
         Wait(() => label.IsEffectivelyVisible);
         Check(label.Text == "Остановить прокси", "widening the toolbar restores the current capture label");
+        app.ApplyTheme("Studio");
+        CheckToolbarArtwork("stop");
+        app.ApplyTheme("Signal");
     }
     finally
     {
@@ -580,6 +595,46 @@ static void CheckCaptureIcons(MainWindow owner)
     }
     Check(status.Text == "Прокси остановлен" && label.Text == "Запустить прокси",
         "stopping restores the inactive proxy status and start action");
+
+    void CheckToolbarArtwork(string state)
+    {
+        var band = owner.FindControl<Border>("JournalToolbarBand")!;
+        var initial = app.Resources["IconStyle"];
+        try
+        {
+            foreach (var style in Enum.GetValues<IconStyle>())
+            {
+                app.Resources["IconStyle"] = style;
+                owner.UpdateLayout();
+                if (shots != null)
+                {
+                    Directory.CreateDirectory(shots);
+                    using var frame = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(band.Bounds.Size, 1));
+                    frame.Render(band);
+                    frame.Save(Path.Combine(shots, $"toolbar-{style}-{state}.png"));
+                }
+                var heights = new List<int>();
+                foreach (var glyph in band.GetVisualDescendants().OfType<IconGlyph>().Where(g => g.IsEffectivelyVisible &&
+                    g.Kind is "SidebarOpen" or "Play" or "CaptureStop" or "Clear" or "Steps" or "Filter" or
+                        "ClearFilter" or "Palette" or "LayoutRight" or "LayoutBottom" or "Columns"))
+                {
+                    // Measure the actual vector artwork at 100%, excluding faint antialiasing.
+                    using var frame = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(glyph.Bounds.Size, 1));
+                    frame.Render(glyph);
+                    using var buffer = new MemoryStream();
+                    frame.Save(buffer);
+                    using var pixels = SkiaSharp.SKBitmap.Decode(buffer.ToArray());
+                    int height = Enumerable.Range(0, pixels.Height).Count(y =>
+                        Enumerable.Range(0, pixels.Width).Any(x => pixels.GetPixel(x, y).Alpha >= 72));
+                    Console.WriteLine($"{style} {glyph.Kind}: {height}px");
+                    heights.Add(height);
+                }
+                Check(heights.Count == 9 && heights.All(h => h is >= 15 and <= 16),
+                    $"{style} toolbar actions have a consistent visible height ({state})");
+            }
+        }
+        finally { app.Resources["IconStyle"] = initial; }
+    }
 }
 
 static void CheckJournalToolbarSizing(MainWindow owner)
@@ -587,9 +642,8 @@ static void CheckJournalToolbarSizing(MainWindow owner)
     owner.UpdateLayout();
     var toolbar = owner.FindControl<Grid>("JournalToolbar")!;
     var search = owner.FindControl<TextBox>("UrlSearch")!;
-    var density = owner.FindControl<MenuItem>("CompactModeMenu")!;
     Check(toolbar.Bounds.Height == 54 && search.Bounds.Height == 32, "the default toolbar uses Studio spacing");
-    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    AppearanceChecks.ToggleCompact(owner, Wait);
     owner.UpdateLayout();
     var actions = toolbar.GetVisualDescendants().OfType<Control>()
         .Where(c => c.IsEffectivelyVisible && (c is Button or TextBox or IconGlyph || c.Name is "CaptureLabel" or "FilterLabel"));
@@ -622,7 +676,7 @@ static void CheckJournalToolbarSizing(MainWindow owner)
         Check(bitmap.GetPixel((int)edge.X, (int)edge.Y) == background,
             $"{name} blends into the idle toolbar");
     }
-    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    AppearanceChecks.ToggleCompact(owner, Wait);
     owner.UpdateLayout();
     Check(toolbar.Bounds.Height == 54, "turning compact mode off restores the default toolbar");
 }
@@ -1814,10 +1868,9 @@ static void CheckCompactMainCaption(MainWindow owner)
     owner.Height = 480;
     buttons.SetCurrentValue(Visual.IsVisibleProperty, true);
     owner.UpdateLayout();
-    var density = owner.FindControl<MenuItem>("CompactModeMenu")!;
     Check(label.FontSize == 18 && mark.Bounds.Size == new Size(14, 14) && menu.Bounds.Right < buttons.Bounds.Left,
         "the default Studio title leaves room for the menu at the minimum width");
-    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    AppearanceChecks.ToggleCompact(owner, Wait);
     owner.UpdateLayout();
     Check(mark.Bounds.Size == new Size(12, 12) && mark.Padding == new Thickness(1) &&
         mark.CornerRadius == new CornerRadius(3) && mark.Child is IconGlyph wave &&
@@ -1828,7 +1881,7 @@ static void CheckCompactMainCaption(MainWindow owner)
             b.Bounds.Size == new Size(44, 35) && b.Content is IconGlyph glyph && glyph.Bounds.Size == new Size(13, 13)) &&
         menu.Bounds.Right < buttons.Bounds.Left,
         "the 830-DIP main caption fits its menu, drag region and three window actions in 35 DIP");
-    density.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    AppearanceChecks.ToggleCompact(owner, Wait);
     foreach (int percent in new[] { 125, 150, 100 })
     {
         app.ApplyAppearance(new AppearanceSettings(Scale: percent));
@@ -1889,13 +1942,9 @@ static void CheckNativeCaptionMenu(MainWindow owner)
         "native View updates the wrap action and icon and displays its shortcut without a checkmark");
     wrap.Command.Execute(null);
 
-    var compact = Find(view, "Включить компактный режим");
-    var compactIcon = compact.Icon;
-    compact.Command!.Execute(null);
-    Check(compact.ToggleType == NativeMenuItemToggleType.None && compact.Header == "Выключить компактный режим" &&
-        compactIcon != null && compact.Icon != null && compact.Icon != compactIcon,
-        "native View updates the compact mode action and icon without a checkmark");
-    compact.Command.Execute(null);
+    Check(view.Items.OfType<NativeMenuItem>().All(item => item.Header is not
+        ("Включить компактный режим" or "Выключить компактный режим" or "Шрифт и масштаб…")),
+        "native View leaves typography and density to Settings");
 
     var layout = owner.FindControl<MenuItem>("LayoutMenu")!;
     string layoutLabel = (string)layout.Header!;
@@ -1923,7 +1972,8 @@ static void CheckNativeCaptionMenu(MainWindow owner)
     hostCounts.Command.Execute(null);
     owner.UpdateLayout();
     Point Center(Control control) => control.TranslatePoint(new Rect(control.Bounds.Size).Center, owner)!.Value;
-    Check(toggle.Bounds.Size == new Size(28, 28) && glyph.Bounds.Size == toggle.Bounds.Size &&
+    Check(toggle.Bounds.Size == new Size(28, 28) && glyph.Bounds.Size == new Size(20, 20) &&
+        Center(glyph) == Center(toggle) &&
         toggle.Bounds.Height == captureGroup.Bounds.Height && Center(toggle).Y == Center(captureGroup).Y &&
         toggle.TranslatePoint(default, toolbarBand)?.X == 6 && captureGroup.TranslatePoint(default, toolbarBand)?.X == 48,
         "the host icon sits closer to the left edge while the capture group keeps its position");
@@ -1951,7 +2001,7 @@ static void CheckNativeCaptionMenu(MainWindow owner)
         var background = openIcon[0];
         Check(openIcon[1] == background && openIcon[^2] == background &&
             closedIcon[1] == background && closedIcon[^2] == background &&
-            openIcon[4] != background && openIcon[^5] != background && !openIcon.SequenceEqual(closedIcon),
+            openIcon[6] != background && openIcon[^7] != background && !openIcon.SequenceEqual(closedIcon),
             $"the host icon changes arrow direction without adding a button border in {theme}");
     }
     app.ApplyTheme(themeKey);
@@ -1988,8 +2038,9 @@ static void CheckAppearanceMenu(MainWindow owner)
     var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "_Вид"));
     var wrap = owner.FindControl<MenuItem>("WrapMenu")!;
     Check(view.Items.Contains(wrap) && view.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Цвета длительности…")) &&
-        view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Шрифт и масштаб…")).Icon is IconGlyph { Kind: "Typography" },
-        "View contains wrap, duration colors and typography");
+        view.Items.Contains(owner.FindControl<MenuItem>("ThemeMenu")!) && view.Items.OfType<MenuItem>().All(item =>
+            item.Header is not ("Включить компактный режим" or "Выключить компактный режим" or "Шрифт и масштаб…")),
+        "View keeps wrap, duration colors and themes, leaving typography and density to Settings");
     Check(menu.Items.Contains(settings) && Equals(settings.Header, "_Настройки") && settings.Icon == null &&
         settings.Items.Count == 0, "Settings is a text-only action with no submenu");
     Check(settings.BorderThickness == view.BorderThickness && settings.Margin == view.Margin && settings.Padding == view.Padding,
@@ -1997,7 +2048,8 @@ static void CheckAppearanceMenu(MainWindow owner)
     Check(file.Items.OfType<MenuItem>().Take(2).Select(item => item.Header).SequenceEqual([
         "Загрузить HAR…", "Импорт из Proxyman…"]), "File groups imports together");
     Check(view.Items.Concat(file.Items).OfType<MenuItem>().All(item =>
-        item.Icon is IconGlyph glyph && ToolbarIcons.Paths.ContainsKey(glyph.Kind)), "each View and File command has an icon");
+        item.Icon is IconGlyph glyph && Enum.GetValues<IconStyle>().All(style => IconArtwork.HasIcon(glyph.Kind, style))),
+        "each View and File command has both icon styles");
     Check(wrap.ToggleType == MenuItemToggleType.None && Equals(wrap.InputGesture, owner.WrapShortcut),
         "wrap uses its configured gesture and no checkmark");
     var original = wrap.Header;
@@ -2016,8 +2068,8 @@ static void CheckAppearanceMenu(MainWindow owner)
         Check(Equals(background.BorderBrush, app.Resources["Line"]), $"open menu uses active palette ({theme})");
     }
     file.IsSubMenuOpen = false;
-    Call(owner, "EditAppearance", null, new RoutedEventArgs());
-    var dialog = owner.OwnedWindows.Single(w => w.Title == "Шрифт и масштаб");
+    var dialog = SettingsChecks.Open(owner, "SettingsAppearance");
+    dialog.UpdateLayout();
     var fonts = dialog.GetVisualDescendants().OfType<ComboBox>().Where(c => c.Items.Contains("Системный")).ToArray();
     Check(fonts.Length == 2 && fonts.All(c => c.Items.Contains("DejaVu Sans Mono") && c.Items.Contains("Monaco")),
         "both font selectors offer DejaVu Sans Mono and Monaco");
@@ -4253,7 +4305,7 @@ static void CheckJsonComparisonAlignment(MainWindow owner, bool ignoreOrder)
     }
 }
 
-static void CheckInlineComparison(MainWindow owner)
+static void CheckInlineComparison(MainWindow owner, string? screenshots = null)
 {
     var onboarding = new ComparedLine(1, "setting: " + new string('x', 240) + " / same end", 1, "setting: new value / same end");
     var longChange = InlineComparison.Build([onboarding], default)[onboarding].Single();
@@ -4297,8 +4349,27 @@ static void CheckInlineComparison(MainWindow owner)
         var overview = compare.FindControl<DiffOverview>("Overview")!;
         Wait(() => overview.Count > 1);
         var layout = compare.FindControl<RadioButton>("InlineLayout")!;
-        layout.IsChecked = true;
-        layout.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var split = compare.FindControl<RadioButton>("SideBySide")!;
+        void SelectLayout(RadioButton button, string kind, string label)
+        {
+            window.UpdateLayout();
+            Check(button.Content is IconGlyph icon && icon.Kind == kind && icon.Foreground != null &&
+                AutomationProperties.GetName(button) == label && Equals(ToolTip.GetTip(button), label),
+                $"comparison layout icon has a tooltip and accessible name: {label}");
+            var center = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
+            window.MouseMove(center);
+            window.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(center, MouseButton.Left, RawInputModifiers.None);
+            Check(button.IsChecked == true && split.IsChecked != layout.IsChecked,
+                $"clicking the icon selects only {label}");
+            if (screenshots != null)
+            {
+                window.MouseMove(new Point(20, 200));
+                using var frame = window.CaptureRenderedFrame()!;
+                frame.Save(Path.Combine(screenshots, $"comparison-{kind}.png"));
+            }
+        }
+        SelectLayout(layout, "OneColumn", "В одну колонку");
         Wait(() => editor.IsEffectivelyVisible && editor.Bounds.Width > window.Bounds.Width * .9 &&
             editor.Text.Contains("value needle new", StringComparison.Ordinal));
         Check(!left.IsEffectivelyVisible && editor.Rows.Any(row => row.IsFold),
@@ -4324,9 +4395,7 @@ static void CheckInlineComparison(MainWindow owner)
         Wait(() => pane.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "1 из 3"));
         Check(true, "Inline search finds removed and added text and counts a shared line once");
 
-        var split = compare.FindControl<RadioButton>("SideBySide")!;
-        split.IsChecked = true;
-        split.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SelectLayout(split, "TwoColumns", "В две колонки");
         Wait(() => left.IsEffectivelyVisible && left.Text.Contains("value needle old", StringComparison.Ordinal));
         Check(!editor.IsEffectivelyVisible && overview.Count == 1 && owner.ComparisonOptions.IgnoreWhitespace,
             "returning to side by side keeps the whitespace option and logical change count");
@@ -4741,6 +4810,50 @@ static void CheckComparison(MainWindow owner)
         Check(loads[^1] == 1, "expired candidate is reported when selected");
     }
     finally { compare.Stop(); window.Close(); }
+}
+
+static void CheckComparisonSettings(MainWindow owner)
+{
+    var originalOptions = owner.ComparisonOptions;
+    Exchange Entry(int id) => new()
+    {
+        Id = id,
+        Request = new Packet { Url = "https://example.test/compare" },
+        Response = new Packet { Status = 200, Text = $"version {id} {new string('x', 500)}" }
+    };
+    foreach (var (inline, useSoft) in new[] { (true, true), (false, false) })
+    {
+        owner.ComparisonOptions = new(Inline: inline, SoftHighlight: useSoft);
+        Call(owner, "ComparePair", Entry(1), Entry(2));
+        var compare = Field<ExchangeComparison>(owner, "comparisonPage");
+        try
+        {
+            var soft = compare.FindControl<MenuItem>("SoftHighlight")!;
+            var underlined = compare.FindControl<MenuItem>("UnderlinedHighlight")!;
+            Check(soft.IsChecked == useSoft && underlined.IsChecked == !useSoft,
+                $"opening comparison marks only the saved fragment highlight (soft={useSoft})");
+
+            DiffText[] editors = inline ? [compare.FindControl<DiffText>("InlineEditor")!] :
+                [compare.FindControl<DiffText>("LeftEditor")!, compare.FindControl<DiffText>("RightEditor")!];
+            Wait(() => editors.All(editor => editor.IsEffectivelyVisible && editor.Text.Length > 0));
+            editors[0].TextArea.Focus();
+            bool originalWrap = editors[0].WordWrap;
+            foreach (bool wrap in new[] { !originalWrap, originalWrap })
+            {
+                owner.KeyPress(Key.Z, RawInputModifiers.Alt, PhysicalKey.Z, "z");
+                owner.KeyRelease(Key.Z, RawInputModifiers.Alt, PhysicalKey.Z, "z");
+                Wait(() => editors.All(editor => editor.WordWrap == wrap && editor.TextArea.TextView.VisualLinesValid &&
+                    editor.TextArea.TextView.VisualLines.Any(line => line.FirstDocumentLine.LineNumber == 1 &&
+                        (line.TextLines.Count > 1) == wrap)));
+                Check(true, $"Alt+Z reflows the active comparison (Inline={inline}, wrap={wrap})");
+            }
+        }
+        finally
+        {
+            Call(owner, "CloseWorkspace", compare);
+            owner.ComparisonOptions = originalOptions;
+        }
+    }
 }
 
 static void CheckComparisonComments(MainWindow owner)

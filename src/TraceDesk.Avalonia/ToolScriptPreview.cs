@@ -149,7 +149,7 @@ internal sealed class ToolScriptPreview
     }
 
     private static Control BodyBar(string label, ToolTextEditor editor, TextBlock status) => Row(Label(label),
-        Button("⌕", editor.Find), Button("Форматировать JSON", () =>
+        IconButton("Search", $"Поиск · {label}", editor.Find), Button("Форматировать JSON", () =>
         {
             try { FormatJson(editor); }
             catch (System.Text.Json.JsonException ex) { Message(status, ErrorText(ex), "Error"); }
