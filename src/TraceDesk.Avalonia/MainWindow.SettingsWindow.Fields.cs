@@ -95,8 +95,11 @@ public sealed partial class MainWindow
             field.Margin = new Thickness(0, -9, 0, 0);
             var grid = new Grid { RowDefinitions = new("Auto,Auto"), Classes = { "connectionInput" } };
             Add(grid, field, 1);
-            // Cover only the top border below the caption so the field fill remains visible.
-            var gap = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8) };
+            // The port's focus border thickens inside the field. Only tinted selectors
+            // need the caption background restricted to the single border line.
+            var gap = field is ComboBox
+                ? new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 8) }
+                : new Border();
             gap.Bind(Border.BackgroundProperty, new DynamicResourceExtension("Surface"));
             var label = new TextBlock
             {

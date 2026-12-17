@@ -41,6 +41,23 @@ internal static class SettingsChecks
         static void Press(Window window, string label) => Click(ButtonByLabel(window, label));
         static ModalScrim? Scrim(Window window) => window.GetVisualDescendants().OfType<ModalScrim>().SingleOrDefault();
 
+        void CheckFocusedCaption(Window window, Control field, string suffix = "")
+        {
+            using var frame = window.CaptureRenderedFrame()!;
+            if (shots != null) frame.Save(Path.Combine(shots, $"connection-focus-{field.Name}{suffix}.png"));
+            using var encoded = new MemoryStream();
+            frame.Save(encoded);
+            encoded.Position = 0;
+            using var pixels = SkiaSharp.SKBitmap.Decode(encoded);
+            // Sample the empty padding just before the caption, away from the text itself.
+            var origin = field.TranslatePoint(new Point(11, 0), window)!.Value;
+            int x = (int)origin.X, y = (int)origin.Y;
+            var surface = pixels.GetPixel(x, y - 3);
+            var fill = pixels.GetPixel(x, y + 4);
+            Check(Enumerable.Range(y, 2).All(row => pixels.GetPixel(x, row) == surface || pixels.GetPixel(x, row) == fill),
+                $"The focus border must not cross the caption of {field.Name}");
+        }
+
         var app = (App)Application.Current!;
         owner.Activate();
         owner.UpdateLayout();
@@ -192,7 +209,21 @@ internal static class SettingsChecks
         var editorPort = port.GetVisualDescendants().OfType<TextBox>().Single();
         dialog.Activate();
         wait(() => Get<ComboBox>(dialog, "NetworkProxyAddress").IsKeyboardFocusWithin);
+        foreach (var name in new[] { "CaptureTimingMode", "NetworkProxyAddress" })
+        {
+            var selector = Get<ComboBox>(dialog, name);
+            Check(selector.Focus(NavigationMethod.Tab), $"{name} receives keyboard focus");
+            CheckFocusedCaption(dialog, selector);
+        }
         Check(editorPort.Focus(), "Port editor receives focus");
+        CheckFocusedCaption(dialog, port);
+        if (shots != null)
+        {
+            string entryTheme = app.CurrentThemeKey;
+            app.ApplyTheme("Studio");
+            CheckFocusedCaption(dialog, port, "-Studio");
+            app.ApplyTheme(entryTheme);
+        }
         editorPort.SelectAll();
         dialog.KeyTextInput("80000");
         Check(port.Text == "80000" && save.IsEnabled, $"Invalid input updates the draft ({editorPort.Text}, {port.Text}, {port.Value}, {save.IsEnabled})");
