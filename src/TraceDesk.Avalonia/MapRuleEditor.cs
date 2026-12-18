@@ -30,17 +30,12 @@ internal sealed class MapRuleEditor : Grid
         Margin = new Thickness(12, 8, 12, 10);
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
         RowSpacing = 8;
-        var heading = Label(editing ? "Редактирование подмены" : "Новая подмена");
-        heading.FontSize = 19;
-        heading.FontWeight = FontWeight.SemiBold;
-        var fields = new ToolRuleFields(rule, rule.UrlExpression, rule.Pattern == null ? "Regex" : rule.MatchKind, script: false);
         var http = Input(rule.Status.ToString());
-        http.Width = 100;
-        http.HorizontalAlignment = HorizontalAlignment.Left;
+        var fields = new ToolRuleFields(rule, rule.UrlExpression, rule.Pattern == null ? "Regex" : rule.MatchKind,
+            editing ? "Редактирование подмены" : "Новая подмена", Field("HTTP-статус", http));
         var warning = new ToolDisabledWarning(engine, RuleTool.Maps, _ => fields.Enabled.IsChecked == true);
         fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
-        var metadata = new StackPanel { Spacing = 6, Children = { heading,
-            Field("HTTP-статус", http), fields.View, warning } };
+        var metadata = new StackPanel { Spacing = 6, Children = { fields.View, warning } };
         parameters.Content = metadata;
         Add(this, parameters, 0);
 
@@ -223,7 +218,7 @@ internal sealed class MapRuleEditor : Grid
             savedBody = body.Text;
             savedHeaders = headers.Draft().ToArray();
             RefreshSave();
-            heading.Text = "Редактирование подмены";
+            fields.SetHeading("Редактирование подмены");
             closeButton.Content = "Закрыть";
             saved(updated);
             Message(status, "Подмена сохранена.", "SocketOutgoing");

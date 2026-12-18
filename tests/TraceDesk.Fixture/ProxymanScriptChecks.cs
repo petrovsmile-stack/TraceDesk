@@ -14,7 +14,7 @@ internal static class ProxymanScriptChecks
             new("X-Sample", "one"), new("X-Sample", "two")] };
         var rule = new ScriptRule
         {
-            Format = ScriptRule.ProxymanFormat, Pattern = "http://localhost:12345/test?tag=*",
+            Format = ScriptRule.HooksFormat, Pattern = "http://localhost:12345/test?tag=*",
             MatchKind = "Mask", ProxymanCode = """
                 function onRequest(context, url, request) {
                     if (arguments.length !== 3 || context.matchingMethod !== "ANY" ||
@@ -41,12 +41,18 @@ internal static class ProxymanScriptChecks
         engine.Save(new RuleSet { Scripts = [rule] });
         string rulesPath = Path.Combine(directory, "rules.json");
         var oldProfile = JsonNode.Parse(File.ReadAllText(rulesPath))!.AsObject();
+        oldProfile["Scripts"]![0]!["Format"] = "Proxyman";
         oldProfile["ScriptHosts"] = new JsonArray("localhost");
         File.WriteAllText(rulesPath, oldProfile.ToJsonString());
         engine = new RuleEngine(directory);
         var loadedRules = engine.Read();
         var stored = loadedRules.Scripts.Single();
-        Check(stored.Format == rule.Format && stored.ProxymanCode == rule.ProxymanCode, "формат и код загружаются из старого профиля");
+        Check(stored.Format == ScriptRule.HooksFormat && stored.ProxymanCode == rule.ProxymanCode,
+            "скрипт Proxyman из старого профиля открывается в JavaScript Hooks");
+        engine.Save(loadedRules);
+        Check(JsonNode.Parse(File.ReadAllText(rulesPath))!["Scripts"]![0]!["Format"]!.GetValue<string>() == "JavaScriptHooks",
+            "при сохранении записывается новый идентификатор формата");
+        engine = new RuleEngine(directory);
         var preview = await RuleEngine.PreviewScriptAsync(stored, request, response);
         Check(preview.Request.Text == "tag=one&tag=two&tag=three" && preview.Request.Url == url + "&limit=3",
             "форма и повторяющиеся параметры" + Environment.NewLine + string.Join(Environment.NewLine, preview.Log));

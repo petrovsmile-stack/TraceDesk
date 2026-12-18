@@ -28,7 +28,7 @@ internal sealed class ToolScriptPreview
         var tabs = new TabControl
         {
             ItemsSource = new[] { requestTab, responseTab, Tab("Консоль", console) },
-            SelectedIndex = rule.Format == ScriptRule.ProxymanFormat || string.IsNullOrWhiteSpace(rule.RequestCode) ? 1 : 0
+            SelectedIndex = rule.Format == ScriptRule.HooksFormat || string.IsNullOrWhiteSpace(rule.RequestCode) ? 1 : 0
         };
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 8, Margin = new Thickness(12) };
         Add(root, Note(description + " · выполняется локально, без отправки запроса."), 0);

@@ -66,7 +66,7 @@ internal sealed record McpTool(string Name, string Description, McpTool.Schema I
         Tool("rule_update", "Patch a rule by kind and ID, using the revision from rules_list or rule_get.", ["kind!", "id!", "revision!", .. RuleFields]),
         Tool("rule_enable", "Enable or disable a rule. Enabling requires permission and an exact loopback target.", "kind!", "id!", "revision!", "enabled:boolean!"),
         Tool("rule_delete", "Delete a rule by kind, ID and current revision.", "kind!", "id!", "revision!"),
-        Tool("script_validate", "Check JavaScript syntax without running it. Format is TraceDesk or Proxyman.", "format", "proxymanCode", "requestCode", "responseCode"),
+        Tool("script_validate", "Check JavaScript syntax without running it. Use TraceDesk for requestCode/responseCode or JavaScriptHooks for Proxyman-compatible proxymanCode.", "format", "proxymanCode", "requestCode", "responseCode"),
         Tool("pause_list", "List exchanges waiting at breakpoints."),
         Tool("pause_get", "Read the paused message and its saved body in pages.", "id!", "offset:integer", "limitBytes:integer", "format", "includeSensitive:boolean"),
         Tool("pause_continue", "Continue a paused loopback exchange, optionally editing the message. Requires permission in TraceDesk.",

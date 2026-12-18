@@ -1,0 +1,126 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:TraceDesk.Avalonia" x:Class="TraceDesk.Avalonia.ToolRuleList"
+             Background="{DynamicResource Canvas}" Foreground="{DynamicResource Ink}" FontSize="{DynamicResource UiFontSize}">
+  <UserControl.Styles>
+    <Style Selector="ToggleButton#Power">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <StackPanel Orientation="Horizontal" Spacing="9" Background="Transparent">
+            <Border Name="Track" Width="32" Height="18" CornerRadius="9" BorderThickness="1" Padding="2" BorderBrush="{DynamicResource Muted}">
+              <Ellipse Name="Knob" Width="12" Height="12" HorizontalAlignment="Left" Fill="{DynamicResource Muted}"/>
+            </Border>
+            <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="{DynamicResource SourceHeadingSize}"/>
+          </StackPanel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ToggleButton#Power:checked /template/ Border#Track">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+    </Style>
+    <Style Selector="ToggleButton#Power:checked /template/ Ellipse#Knob">
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="Fill" Value="{DynamicResource OnAccent}"/>
+    </Style>
+    <Style Selector="Button.tool">
+      <Setter Property="Padding" Value="11,0"/>
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+      <Setter Property="Opacity" Value="0.65"/>
+    </Style>
+    <Style Selector="Button.tool StackPanel">
+      <Setter Property="Spacing" Value="7"/>
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Height" Value="37"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Panel>
+            <ContentPresenter Name="PART_ContentPresenter" Background="Transparent" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" HorizontalContentAlignment="Stretch"/>
+            <Border Width="3" Name="Marker" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+            <Border Name="RowDivider" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource Line}" IsHitTestVisible="False"/>
+          </Panel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBoxItem:nth-last-child(1) /template/ Border#RowDivider">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Grid.ruleRow">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+    </Style>
+    <Style Selector="ListBoxItem:pointerover Grid.ruleRow">
+      <Setter Property="Background" Value="{DynamicResource Hover}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected Grid.ruleRow">
+      <Setter Property="Background" Value="{DynamicResource Selection}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ Border#Marker">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/>
+    </Style>
+    <Style Selector="Grid.head TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" VerticalAlignment="Top">
+    <Border Padding="14,8" Background="{DynamicResource Surface}" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Line}">
+      <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+        <ToggleButton Name="Power" MinWidth="247" Margin="0,0,17,0" Height="32"/>
+        <Border Grid.Column="1" Name="HintFrame" BorderBrush="{DynamicResource Line}" VerticalAlignment="Center">
+          <TextBlock Name="Hint" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+        </Border>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" Name="Toolbar" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto" MinHeight="55" Margin="14,0">
+      <WrapPanel VerticalAlignment="Center">
+        <TextBlock Name="Heading" FontSize="16" FontWeight="SemiBold" Margin="0,0,13,0"/>
+        <TextBlock Name="CountLabel" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+      </WrapPanel>
+      <WrapPanel Grid.Column="1" Name="Actions" VerticalAlignment="Center" ItemSpacing="7" LineSpacing="6"/>
+    </Grid>
+    <Border Grid.Row="2" Margin="14,0" CornerRadius="6" Padding="1" Background="{DynamicResource Line}">
+      <Border CornerRadius="5" ClipToBounds="True" Background="{DynamicResource Surface}">
+        <ScrollViewer Name="TableScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+          <Grid MinWidth="704" Width="{Binding #TableScroll.Bounds.Width}" RowDefinitions="32,*">
+            <Border Background="{DynamicResource SurfaceAlt}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+              <Grid Classes="head" Name="Head">
+                <TextBlock Text="Применять" HorizontalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Margin="12,0" Text="Название правила"/>
+                <TextBlock Grid.Column="2" Margin="12,0" Text="Метод"/>
+                <TextBlock Name="AddressHeader" Grid.Column="3" Margin="12,0" Text="URL запроса"/>
+                <TextBlock Name="DetailHeader" Grid.Column="4" Margin="0,0,17,0" HorizontalAlignment="Right"/>
+              </Grid>
+            </Border>
+            <ListBox Grid.Row="1" Name="Rows" Background="Transparent"
+                     Padding="0" Margin="0" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+            <StackPanel Grid.Row="1" Name="Empty" Margin="20,35,20,42" HorizontalAlignment="Center">
+              <local:IconGlyph Name="EmptyIcon" Width="27" Height="27" Foreground="{DynamicResource Accent}"/>
+              <TextBlock Text="Правил пока нет" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="15" Margin="0,8,0,5"/>
+              <TextBlock Name="EmptyHint" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource Muted}"/>
+            </StackPanel>
+          </Grid>
+        </ScrollViewer>
+      </Border>
+    </Border>
+    <Grid Grid.Row="3" ColumnDefinitions="Auto,*" Name="Priority" Margin="16,10" ColumnSpacing="7">
+      <local:IconGlyph Kind="Info" Foreground="{DynamicResource Muted}" Width="15" Height="15"/>
+      <TextBlock Name="PriorityHint" Grid.Column="1" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+    </Grid>
+    <TextBlock Grid.Row="4" Name="Status" Margin="14,4" TextWrapping="Wrap" Foreground="{DynamicResource Error}" IsVisible="False"/>
+  </Grid>
+</UserControl>

@@ -222,7 +222,7 @@ internal sealed class ProxymanProfile
                 rule = bp;
                 break;
             case "Scripting":
-                var script = new ScriptRule { Pattern = expression, MatchKind = "Regex", Format = ScriptRule.ProxymanFormat,
+                var script = new ScriptRule { Pattern = expression, MatchKind = "Regex", Format = ScriptRule.HooksFormat,
                     ProxymanCode = Encoding.UTF8.GetString(Asset("scripts", Str(e, "filePath"))).TrimStart('\uFEFF'),
                     ProxymanRequest = Flag(e, "isEnableRequest") ?? true, ProxymanResponse = Flag(e, "isEnableResponse") ?? true };
                 Scripts.Add(script);

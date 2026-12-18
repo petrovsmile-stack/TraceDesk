@@ -4,6 +4,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using TraceDesk.Core;
 using static TraceDesk.Avalonia.ToolEditorUi;
 
@@ -11,13 +12,22 @@ namespace TraceDesk.Avalonia;
 
 internal sealed class ToolRuleFields
 {
+    internal const string NewMatchKind = "Mask";
+    internal static StackPanel Selector(string label, ComboBox combo)
+    {
+        combo.Bind(ComboBox.BorderBrushProperty, new DynamicResourceExtension("InputLine"));
+        combo.MinHeight = 31;
+        return Field(label, combo);
+    }
+
     private readonly TextBox name;
     private readonly TextBox url;
     private readonly ComboBox method;
     private readonly ComboBox mode;
     private readonly StackPanel options = new() { Spacing = 7 };
     private readonly TextBlock summary = Label("");
-    private readonly TextBlock title = Label("Правило сопоставления");
+    private readonly TextBlock title = Label("");
+    internal void SetHeading(string text) => title.Text = text;
     private readonly Button toggle;
     internal CheckBox Enabled { get; }
     internal Control View { get; }
@@ -29,8 +39,11 @@ internal sealed class ToolRuleFields
     internal (string Name, string Url, string Method, string Match, bool Enabled) Draft =>
         (Name, Url, MethodValue, MatchKind, Enabled.IsChecked == true);
 
-    internal ToolRuleFields(Rule rule, string expression, string matchKind, bool script)
+    internal ToolRuleFields(Rule rule, string expression, string matchKind, string? heading = null,
+        Control? setting = null, TextBox? legacyHost = null)
     {
+        bool script = rule is ScriptRule;
+        bool dialog = rule is DelayRule or BreakpointRule;
         toggle = Button("Настроить правило", () => ShowOptions(!options.IsVisible));
         toggle.Margin = new Thickness(0, 0, 8, 0);
         toggle.IsVisible = summary.IsVisible = false;
@@ -41,44 +54,60 @@ internal sealed class ToolRuleFields
         method.MinWidth = 80;
         mode = Choices(MatchLabels, MatchLabels[Math.Max(0, Array.IndexOf(MatchModes, matchKind))], "Режим URL");
         Enabled = new CheckBox { Content = "Правило включено", IsChecked = rule.Enabled, VerticalAlignment = VerticalAlignment.Center };
-        var fields = new Grid { ColumnDefinitions = new ColumnDefinitions(script ? "*,2*" : "*,Auto"), ColumnSpacing = 10 };
-        if (script)
+        SetHeading(heading ?? "Условия срабатывания");
+        title.FontWeight = global::Avalonia.Media.FontWeight.SemiBold;
+        title.FontSize = 15;
+        DockPanel.SetDock(Enabled, Dock.Right);
+        DockPanel.SetDock(toggle, Dock.Right);
+        DockPanel.SetDock(title, Dock.Left);
+        var header = new DockPanel { Children = { Enabled, toggle, title, summary } };
+        var nameField = Field(script ? "Название" : "Название правила", name);
+        var selectors = new Grid { ColumnSpacing = 12 };
+        if (dialog) options.Children.Add(nameField);
+        else AddField(nameField, GridLength.Star);
+        AddField(Selector("Метод", method), new GridLength(dialog ? 110 : 98));
+        if (legacyHost != null) AddField(Field("Хост", legacyHost), GridLength.Star);
+        else AddField(Selector("Режим URL", mode), dialog ? new GridLength(1.35, GridUnitType.Star) : GridLength.Auto);
+        if (setting != null) AddField(setting, dialog ? GridLength.Star : new GridLength(116));
+        void AddField(Control field, GridLength width)
         {
-            Add(fields, Field("Название", name), 0);
-            Add(fields, Field("URL", url), 0, 1);
+            int column = selectors.ColumnDefinitions.Count;
+            selectors.ColumnDefinitions.Add(new ColumnDefinition(width));
+            Add(selectors, field, 0, column);
         }
-        else
-        {
-            Add(fields, Field("Название правила", name), 0);
-            Add(fields, Enabled, 0, 1);
-        }
+        mode.MinWidth = 212;
+        options.Children.Add(selectors);
+        options.Children.Add(Field(legacyHost == null ? "URL" : "Путь", url));
         var hint = Note();
-        void SetHint() => hint.Text = MatchKind switch
+        void SetHint()
         {
-            "Mask" => "Маска по всему URL. * — любое число символов, ? — один символ.",
-            "Regex" => "Регулярное выражение для полного URL.",
-            _ => "Полный URL, включая параметры после знака вопроса."
-        };
-        SetHint();
-        var selectors = Row(Label("Метод"), method, mode);
-        DockPanel.SetDock(selectors, Dock.Left);
-        var matching = new DockPanel { Children = { selectors, hint } };
-        hint.Margin = new Thickness(8, 0, 0, 0);
-        var form = new StackPanel { Spacing = 7 };
+            url.Watermark = MatchKind == "Mask" ? "https://api.example.com/orders/*" : "https://api.example.com/orders";
+            hint.Text = MatchKind switch
+            {
+                "Mask" => "В маске * заменяет любое число символов, а ? — один символ.",
+                "Regex" => "Регулярное выражение проверяется по полному URL.",
+                _ => "Укажите полный URL, включая параметры после знака вопроса."
+            };
+        }
+        if (legacyHost == null)
+        {
+            SetHint();
+            options.Children.Add(hint);
+        }
+        var form = new StackPanel { Spacing = 8, Children = { header, options } };
+        var panel = Panel(form, "Surface");
+        View = panel;
         if (script)
         {
-            title.FontWeight = global::Avalonia.Media.FontWeight.SemiBold;
-            DockPanel.SetDock(Enabled, Dock.Right);
-            DockPanel.SetDock(toggle, Dock.Right);
-            DockPanel.SetDock(title, Dock.Left);
-            form.Children.Add(new DockPanel { Children = { Enabled, toggle, title, summary } });
+            toggle.IsVisible = true;
+            Enabled.Content = "Включено";
+            AutomationProperties.SetName(Enabled, "Правило включено");
+            panel.Padding = new Thickness(8, 3);
+            summary.Margin = new Thickness(0, 0, 8, 0);
+            title.TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis;
             Changed += UpdateSummary;
+            ShowOptions(false);
         }
-        options.Children.Add(fields);
-        if (!script) options.Children.Add(Field("URL", url));
-        options.Children.Add(matching);
-        form.Children.Add(options);
-        View = script ? Panel(form) : form;
         mode.SelectionChanged += (_, _) => { SetHint(); Changed?.Invoke(); };
         method.SelectionChanged += (_, _) => Changed?.Invoke();
         name.TextChanging += (_, _) => Changed?.Invoke();
@@ -86,21 +115,17 @@ internal sealed class ToolRuleFields
         Enabled.IsCheckedChanged += (_, _) => Changed?.Invoke();
     }
 
-    internal void UseCompactHeader(bool builder)
-    {
-        toggle.IsVisible = builder;
-        Enabled.Content = builder ? "Включено" : "Правило включено";
-        AutomationProperties.SetName(Enabled, "Правило включено");
-        if (View is Border panel) panel.Padding = builder ? new Thickness(8, 3) : new Thickness(12, 9);
-        title.Text = builder ? "Условия срабатывания правила" : "Правило сопоставления";
-        ShowOptions(!builder);
-    }
-
     private void ShowOptions(bool expanded)
     {
         options.IsVisible = expanded;
         summary.IsVisible = !expanded;
-        title.IsVisible = expanded;
+        title.MaxWidth = expanded ? double.PositiveInfinity : 180;
+        title.Margin = new Thickness(0, 0, 12, 0);
+        if (expanded)
+        {
+            title.Text = "Условия срабатывания";
+            ToolTip.SetTip(title, null);
+        }
         toggle.Content = Row(new IconGlyph { Kind = "Settings" }, Label(expanded ? "Свернуть" : "Правило"));
         AutomationProperties.SetName(toggle, expanded ? "Свернуть" : "Настроить правило");
         ToolTip.SetTip(toggle, expanded ? "Свернуть настройки правила" : "Настроить правило");
@@ -110,8 +135,9 @@ internal sealed class ToolRuleFields
     private void UpdateSummary()
     {
         if (!summary.IsVisible) return;
-        string prefix = MatchKind == "Exact" ? "" : MatchLabels[mode.SelectedIndex] + "  ·  ";
-        summary.Text = $"{prefix}{MethodValue}  {Url}";
+        title.Text = Name;
+        ToolTip.SetTip(title, Name);
+        summary.Text = $"{MethodValue}  ·  {MatchLabels[mode.SelectedIndex]}  ·  {Url}";
         ToolTip.SetTip(summary, $"{Name}\n{MatchLabels[mode.SelectedIndex]}  ·  {MethodValue}  {Url}");
     }
 

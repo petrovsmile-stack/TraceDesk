@@ -49,6 +49,11 @@ internal static class McpChecks
                 Require(unmasked.GetRawText().Contains("Bearer fixture-only", StringComparison.Ordinal),
                     "Explicit permission and opt-in must allow the fixture header.");
 
+                foreach (string format in new[] { "JavaScriptHooks", "Proxyman" })
+                {
+                    await Call("script_validate", new { format, proxymanCode = "function onRequest(c, u, r) { return r; }" });
+                    await Call("script_validate", new { format, proxymanCode = "function onRequest(" }, error: true);
+                }
                 await Call("rule_create", new { kind = "map", pattern = "http://127.0.0.1/items", delayMs = 450 }, error: true);
                 var rule = await Call("rule_create", new { kind = "delay", pattern = "http://127.0.0.1/items", delayMs = 450 });
                 string ruleId = rule.GetProperty("rule").GetProperty("id").GetString()!;

@@ -164,10 +164,10 @@ internal static class SessionChecks
             Scripts =
             [
                 new() { Name = "native request", Pattern = origin + "/stream-check", RequestCode = "return message;", ResponseCode = " \n" },
-                new() { Name = "Proxyman request", Pattern = origin + "/partial-stream", Format = ScriptRule.ProxymanFormat,
+                new() { Name = "Proxyman request", Pattern = origin + "/partial-stream", Format = ScriptRule.HooksFormat,
                     ProxymanResponse = false, ProxymanCode = "function onRequest(context, url, request) { return request; }" },
                 new() { Pattern = origin + "/items?script=native", ResponseCode = "message.body = 'native response';" },
-                new() { Pattern = origin + "/items?script=proxyman", Format = ScriptRule.ProxymanFormat, ProxymanRequest = false,
+                new() { Pattern = origin + "/items?script=proxyman", Format = ScriptRule.HooksFormat, ProxymanRequest = false,
                     ProxymanCode = "function onResponse(context, url, request, response) { response.statusCode = 202; return response; }" }
             ]
         });

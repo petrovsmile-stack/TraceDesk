@@ -74,7 +74,7 @@ internal static class ScriptRunner
     private static string? CodeForStage(ScriptRule rule, string stage)
     {
         bool request = stage == "Request";
-        if (rule.Format != ScriptRule.ProxymanFormat) return request ? rule.RequestCode : rule.ResponseCode;
+        if (rule.Format != ScriptRule.HooksFormat) return request ? rule.RequestCode : rule.ResponseCode;
         return (request ? rule.ProxymanRequest : rule.ProxymanResponse) ? rule.ProxymanCode : null;
     }
 
@@ -86,7 +86,7 @@ internal static class ScriptRunner
         bool builder = rule.Format == ScriptRule.BuilderFormat;
         if (builder ? (stage == "Request" ? rule.RequestSteps : rule.ResponseSteps)?.Any(s => s is { Enabled: true }) != true
             : string.IsNullOrWhiteSpace(code)) return original;
-        bool proxyman = rule.Format == ScriptRule.ProxymanFormat;
+        bool hooks = rule.Format == ScriptRule.HooksFormat;
         (request ?? original).Clock?.Switch(stage == "Request" ? TimingStage.RequestScript : TimingStage.ResponseScript);
         token.ThrowIfCancellationRequested();
         try
@@ -97,11 +97,11 @@ internal static class ScriptRunner
                 note("Скрипт (" + stage + "): " + rule.Name);
                 return result;
             }
-            using var timeout = proxyman ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            using var timeout = hooks ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
             var executionToken = timeout?.Token ?? token;
             using var engine = new Engine(options =>
             {
-                options.TimeoutInterval(proxyman ? ProxymanScript.ExecutionLimit : TimeSpan.FromMilliseconds(350));
+                options.TimeoutInterval(hooks ? ProxymanScript.ExecutionLimit : TimeSpan.FromMilliseconds(350));
                 options.MaxStatements(30000);
                 options.LimitMemory(48 * 1024 * 1024);
                 options.LimitRecursion(48);
@@ -109,12 +109,12 @@ internal static class ScriptRunner
                 options.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(125);
                 options.CancellationToken(executionToken);
             });
-            var next = proxyman
+            var next = hooks
                 ? await ProxymanScript.RunAsync(engine, rule, request ?? original,
                     stage == "Response" ? original : null, log, timeout!).ConfigureAwait(false)
                 : RunNative(engine, code!, original, stage, request, token, log);
             if (next is null) return original;
-            if (proxyman) MessageEdits.Validate(next, original, stage);
+            if (hooks) MessageEdits.Validate(next, original, stage);
             if (rule.McpLoopbackOnly && stage == "Request" && !CaptureTools.IsLoopbackHost(new Uri(next.Url).IdnHost))
                 throw new InvalidOperationException("Правило, включённое через MCP, может направлять запросы только на loopback.");
             note("Скрипт (" + stage + "): " + rule.Name);

@@ -55,7 +55,7 @@ internal static class ScriptExamples
         void Select()
         {
             var example = choices[list.SelectedIndex];
-            target.Text = (compatible ? "Proxyman · " : "TraceDesk · ") + (example.Response ? "Ответ" : "Запрос");
+            target.Text = (compatible ? ScriptRuleEditor.HooksLabel : "TraceDesk") + (example.Response ? " · Ответ" : " · Запрос");
             code.Text = compatible ? example.CompatibleCode : example.NativeCode;
         }
         list.SelectionChanged += (_, _) => Select();

@@ -63,12 +63,17 @@ public sealed class MapRule : EndpointRule
 public sealed class ScriptRule : Rule
 {
     public const string NativeFormat = "TraceDesk";
-    public const string ProxymanFormat = "Proxyman";
+    public const string HooksFormat = "JavaScriptHooks";
     public const string BuilderFormat = "Builder";
 
     public string Pattern { get; set; } = "";
     public string MatchKind { get; set; } = "Exact";
-    public string Format { get; set; } = NativeFormat;
+    public string Format
+    {
+        get;
+        // Accept older profiles and MCP clients, but always persist the current format.
+        set => field = value == "Proxyman" ? HooksFormat : value;
+    } = NativeFormat;
     public string RequestCode { get; set; } = "";
     public string ResponseCode { get; set; } = "";
     // The local-only MCP permission also applies to destinations computed at runtime.
@@ -214,7 +219,7 @@ public sealed class RuleEngine
     {
         ValidateScriptFormat(rule);
         if (rule.Format == ScriptRule.BuilderFormat) return;
-        if (rule.Format == ScriptRule.ProxymanFormat)
+        if (rule.Format == ScriptRule.HooksFormat)
         {
             if (!string.IsNullOrWhiteSpace(rule.ProxymanCode))
                 CheckJavaScript(ProxymanScript.Wrap(rule.ProxymanCode));
@@ -258,7 +263,7 @@ public sealed class RuleEngine
     private static void ValidateScriptFormat(ScriptRule rule)
     {
         if (rule.Format == ScriptRule.BuilderFormat) ScriptBuilder.ValidateRule(rule);
-        else if (rule.Format is not (ScriptRule.NativeFormat or ScriptRule.ProxymanFormat))
+        else if (rule.Format is not (ScriptRule.NativeFormat or ScriptRule.HooksFormat))
             throw new ArgumentException("Неизвестный формат скрипта.");
     }
 

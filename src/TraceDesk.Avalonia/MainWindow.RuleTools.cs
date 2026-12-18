@@ -129,7 +129,7 @@ public sealed partial class MainWindow
             current = matching.FirstOrDefault(map => map.Enabled) ?? matching.FirstOrDefault();
         }
         bool editing = current != null;
-        var rule = current ?? new MapRule { Name = "Подмена", Pattern = "", Status = 200 };
+        var rule = current ?? new MapRule { Name = "Подмена", Pattern = "", MatchKind = ToolRuleFields.NewMatchKind, Status = 200 };
         if (!editing && entry != null)
         {
             selectedDetails = entry.RetainDetails();
@@ -164,20 +164,20 @@ public sealed partial class MainWindow
         var rule = current ?? new DelayRule
         {
             Name = entry == null ? "Задержка" : entry.Request.Method + " " + entry.Path,
-            Pattern = entry?.Request.Url ?? "", Method = entry?.Request.Method ?? "ANY", DelayMs = 1000
+            Pattern = entry?.Request.Url ?? "", MatchKind = ToolRuleFields.NewMatchKind,
+            Method = entry?.Request.Method ?? "ANY", DelayMs = 1000
         };
-        var fields = new ToolRuleFields(rule, rule.UrlExpression, rule.Pattern == null ? "Regex" : rule.MatchKind, script: false);
         var delay = Input(rule.DelayMs.ToString());
+        ToolTip.SetTip(delay, "Пауза перед передачей ответа сервера клиенту. При значении 0 ответ передаётся сразу.");
+        var fields = new ToolRuleFields(rule, rule.UrlExpression, rule.Pattern == null ? "Regex" : rule.MatchKind,
+            current == null ? "Новое правило задержки" : "Правило задержки", Field("Задержка ответа, мс", delay));
         var warning = new ToolDisabledWarning(engine, RuleTool.Delays, _ => fields.Enabled.IsChecked == true);
         fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
         var status = Note();
+        status.IsVisible = false;
         var form = new StackPanel
         {
-            Width = 530, Spacing = 6, Children =
-            {
-                fields.View, Field("Задержка ответа, мс", delay),
-                Note("Пауза перед передачей ответа сервера клиенту."), warning, status
-            }
+            Width = 624, Spacing = 8, Children = { fields.View, warning, status }
         };
         await Dialog("Задержка", form, "Сохранить", validate: () =>
         {
@@ -210,7 +210,7 @@ public sealed partial class MainWindow
                 RefreshRuleLists(RuleTool.Delays, updated.Id);
                 return true;
             }
-            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); return false; }
+            catch (Exception ex) when (IsEditableError(ex)) { status.IsVisible = true; Message(status, ErrorText(ex), "Error"); return false; }
         }, draft: current != null || entry == null ? () => (fields.Draft, delay.Text) : null);
     }
 
@@ -221,7 +221,7 @@ public sealed partial class MainWindow
         var rule = editing
             ? engine.Read().Scripts.Find(rule => rule.Id == current!.Id) ?? throw new InvalidOperationException("Правило удалено из списка скриптов.")
             : new ScriptRule { Name = "Новый скрипт", Pattern = entry?.Request.Url ?? TraceSession.SampleUrl,
-                Format = ScriptRule.BuilderFormat };
+                MatchKind = ToolRuleFields.NewMatchKind, Format = ScriptRule.BuilderFormat };
         if (!editing && entry != null)
         {
             rule.Name = entry.Request.Method + " " + entry.Path;
@@ -249,35 +249,25 @@ public sealed partial class MainWindow
     private async Task EditBreakpoint(BreakpointRule? current, Exchange? entry = null)
     {
         var engine = session.Rules;
-        var rule = current ?? new BreakpointRule { Name = "Брейкпоинт" };
-        if (current == null && entry != null && Uri.TryCreate(entry.Request.Url, UriKind.Absolute, out var address))
+        var rule = current ?? new BreakpointRule
         {
-            rule.Host = address.Authority;
-            rule.Path = address.AbsolutePath;
-            rule.Method = entry.Request.Method;
-            rule.Name = rule.Method + " " + rule.Path;
-        }
-        var name = Input(rule.Name);
-        var method = Method(rule.Method);
-        var host = Input(rule.Host);
-        var path = Input(rule.Path);
-        var pattern = Input(rule.Pattern ?? "");
+            Name = entry == null ? "Брейкпоинт" : entry.Request.Method + " " + entry.Path,
+            Pattern = entry?.Request.Url ?? "", MatchKind = ToolRuleFields.NewMatchKind,
+            Method = entry?.Request.Method ?? "ANY"
+        };
+        var host = rule.Pattern == null ? Input(rule.Host) : null;
         string[] stages = ["Request", "Response", "Both"];
         string[] stageNames = ["Запрос", "Ответ", "Оба"];
         var stage = Choices(stageNames, stageNames[Math.Max(0, Array.IndexOf(stages, rule.Stage))], "Этап паузы");
-        var enabled = new CheckBox { Content = "Правило включено", IsChecked = rule.Enabled };
-        var warning = new ToolDisabledWarning(engine, RuleTool.Breakpoints, _ => enabled.IsChecked == true);
-        enabled.IsCheckedChanged += (_, _) => warning.Refresh();
+        var fields = new ToolRuleFields(rule, rule.Pattern ?? rule.Path, rule.MatchKind,
+            current == null ? "Новый брейкпоинт" : "Правило брейкпоинта", ToolRuleFields.Selector("Этап паузы", stage), host);
+        var warning = new ToolDisabledWarning(engine, RuleTool.Breakpoints, _ => fields.Enabled.IsChecked == true);
+        fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
         var status = Note();
+        status.IsVisible = false;
         var form = new StackPanel
         {
-            Width = 530, Spacing = 6, Children =
-            {
-                Field("Название правила", name), enabled, warning, Field("Метод", method),
-                rule.Pattern == null ? Field("Хост", host) : Field($"Выражение URL ({rule.MatchKind})", pattern),
-                new StackPanel { IsVisible = rule.Pattern == null, Children = { Field("Путь", path) } },
-                Field("Этап паузы", stage), status
-            }
+            Width = 624, Spacing = 8, Children = { fields.View, warning, status }
         };
         await Dialog("Брейкпоинт", form, "Сохранить", validate: () =>
         {
@@ -288,23 +278,19 @@ public sealed partial class MainWindow
                 if (current != null && index < 0) throw new InvalidOperationException("Правило удалено из списка брейкпоинтов.");
                 var updated = new BreakpointRule
                 {
-                    Id = rule.Id, Name = name.Text?.Trim() ?? "", Method = (string)method.SelectedItem!,
-                    Host = host.Text?.Trim() ?? "", Path = path.Text?.Trim() ?? "",
-                    Pattern = rule.Pattern == null ? null : pattern.Text?.Trim() ?? "", MatchKind = rule.MatchKind,
-                    Stage = stages[stage.SelectedIndex], Enabled = enabled.IsChecked == true
+                    Id = rule.Id, Host = host?.Text?.Trim() ?? rule.Host, Path = host == null ? rule.Path : fields.Url,
+                    Pattern = host == null ? fields.Url : null, MatchKind = host == null ? fields.MatchKind : rule.MatchKind,
+                    Stage = stages[stage.SelectedIndex]
                 };
-                if (updated.Name.Length == 0) throw new ArgumentException("Укажите название.");
+                fields.Apply(updated);
                 if (index >= 0) set.Breakpoints[index] = updated;
                 else set.Breakpoints.Add(updated);
                 engine.Save(set);
                 RefreshRuleLists(RuleTool.Breakpoints, rule.Id);
                 return true;
             }
-            catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); return false; }
-        }, draft: current != null || entry == null ? ReadDraft : null);
-
-        object ReadDraft() => (name.Text?.Trim(), method.SelectedItem, stage.SelectedIndex, enabled.IsChecked,
-            rule.Pattern == null ? host.Text?.Trim() : pattern.Text?.Trim(), path.Text?.Trim());
+            catch (Exception ex) when (IsEditableError(ex)) { status.IsVisible = true; Message(status, ErrorText(ex), "Error"); return false; }
+        }, draft: current != null || entry == null ? () => (fields.Draft, host?.Text?.Trim(), stage.SelectedIndex) : null);
     }
 
     private void RefreshPauses()

@@ -16,6 +16,7 @@ namespace TraceDesk.Avalonia;
 
 internal sealed class ScriptRuleEditor : Grid, IDisposable
 {
+    internal const string HooksLabel = "JavaScript Hooks";
     private readonly RuleEngine engine;
     private readonly Action<string, string> appendLog;
     private readonly ScriptBuilderEditor builder;
@@ -29,27 +30,55 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         Margin = new Thickness(12, 8, 12, 10);
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
         RowSpacing = 8;
-        var fields = new ToolRuleFields(rule, rule.Pattern, rule.MatchKind, script: true);
+        var fields = new ToolRuleFields(rule, rule.Pattern, rule.MatchKind);
         var warning = new ToolDisabledWarning(engine, RuleTool.Scripts, _ => fields.Enabled.IsChecked == true);
         fields.Enabled.IsCheckedChanged += (_, _) => warning.Refresh();
-        var header = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto"), ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var header = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6 };
         warning.Margin = new Thickness(0, 6, 0, 0);
         Grid.SetColumnSpan(warning, 2);
-        Add(header, fields.View, 0);
-        Add(header, warning, 1);
         Add(this, header, 0);
 
         var request = new ToolTextEditor("Код обработчика запроса", editable: true, "JavaScript", lineNumbers: true) { Text = rule.RequestCode };
         var response = new ToolTextEditor("Код обработчика ответа", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ResponseCode };
-        var imported = new ToolTextEditor("Код скрипта Proxyman", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ProxymanCode };
-        var nativeTabs = new[] { Tab("Запрос", request), Tab("Ответ", response) };
-        var compatibilityTab = Tab("JavaScript", imported);
-        var tabs = new TabControl();
-        int nativeIndex = request.Text.Length == 0 && response.Text.Length != 0 ? 1 : 0;
+        var imported = new ToolTextEditor($"Код скрипта {HooksLabel}", editable: true, "JavaScript", lineNumbers: true) { Text = rule.ProxymanCode };
+        foreach (var editor in new[] { request, response, imported })
+            foreach (var margin in editor.TextArea.LeftMargins)
+                margin.Margin = new Thickness(0, 0, 6, 0);
+        var requestTab = Button("Запрос", null);
+        var responseTab = Button("Ответ", null);
+        requestTab.Click += (_, _) => SelectStage(false);
+        responseTab.Click += (_, _) => SelectStage(true);
+        var nativeTabs = Row(requestTab, responseTab);
+        var nativeEditors = new Grid { Children = { request, response } };
+        void SelectStage(bool showResponse)
+        {
+            request.IsVisible = !showResponse;
+            response.IsVisible = showResponse;
+            requestTab.Classes.Set("primary", !showResponse);
+            responseTab.Classes.Set("primary", showResponse);
+        }
+        SelectStage(request.Text.Length == 0 && response.Text.Length != 0);
         const string builderLabel = "Конструктор";
-        var format = Choices([builderLabel, ScriptRule.NativeFormat, ScriptRule.ProxymanFormat],
-            rule.Format == ScriptRule.BuilderFormat ? builderLabel : rule.Format, "Формат скрипта");
-        var help = Note();
+        var format = Choices([builderLabel, ScriptRule.NativeFormat, HooksLabel], rule.Format switch
+        {
+            ScriptRule.BuilderFormat => builderLabel,
+            ScriptRule.HooksFormat => HooksLabel,
+            _ => rule.Format
+        }, "Формат скрипта");
+        format.MinWidth = 138;
+        format.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var formatPanel = Panel(format);
+        formatPanel.VerticalAlignment = VerticalAlignment.Top;
+        formatPanel.Padding = new Thickness(8, 3);
+        Add(header, formatPanel, 0);
+        Add(header, fields.View, 0, 1);
+        Add(header, warning, 1);
+        const string compatibility = "Поддерживает скрипты Proxyman с функциями onRequest и onResponse.";
+        var help = Note(compatibility);
+        help.TextWrapping = TextWrapping.NoWrap;
+        help.TextTrimming = TextTrimming.CharacterEllipsis;
+        help.Margin = new Thickness(8, 0, 8, 0);
+        ToolTip.SetTip(help, compatibility);
         var status = Note();
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var openFile = Button("Открыть .js…", async () =>
@@ -71,46 +100,62 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
                 imported.Focus();
             }
             catch (Exception ex) when (IsEditableError(ex)) { Message(status, ErrorText(ex), "Error"); }
-        });
-        var formatBar = new DockPanel();
+        }, icon: "Folder");
         var onRequest = new CheckBox { Content = "Запрос", IsChecked = rule.ProxymanRequest };
         var onResponse = new CheckBox { Content = "Ответ", IsChecked = rule.ProxymanResponse };
         var examples = Button("Примеры…", async () =>
         {
-            bool compatible = IsProxyman();
+            bool compatible = IsHooks();
             bool separateDraft = compatible && !string.IsNullOrWhiteSpace(imported.Text);
             if (await ScriptExamples.Choose(owner, compatible, onRequest.IsChecked == true,
                 onResponse.IsChecked == true, separateDraft) is not { } example || disposed) return;
             if (separateDraft)
             {
                 openExampleDraft(new ScriptRule { Name = example.Title, Enabled = false, Pattern = fields.Url,
-                    Method = fields.MethodValue, MatchKind = fields.MatchKind, Format = ScriptRule.ProxymanFormat,
+                    Method = fields.MethodValue, MatchKind = fields.MatchKind, Format = ScriptRule.HooksFormat,
                     ProxymanCode = example.CompatibleCode, ProxymanRequest = !example.Response, ProxymanResponse = example.Response }, source);
                 return;
             }
             var editor = compatible ? imported : example.Response ? response : request;
-            if (!compatible) tabs.SelectedIndex = example.Response ? 1 : 0;
+            if (!compatible) SelectStage(example.Response);
             string snippet = compatible ? example.CompatibleCode : example.NativeCode;
             editor.Document.Replace(editor.SelectionStart, editor.SelectionLength, snippet + Environment.NewLine);
             editor.Focus();
-        });
-        var formatLabel = Label("Формат");
-        var selectors = Row(formatLabel, format, examples, openFile, onRequest, onResponse);
-        void UpdateExamples() => examples.IsEnabled = !IsProxyman() || onRequest.IsChecked == true || onResponse.IsChecked == true;
+        }, icon: "Script");
+        void UpdateExamples() => examples.IsEnabled = !IsHooks() || onRequest.IsChecked == true || onResponse.IsChecked == true;
         onRequest.IsCheckedChanged += (_, _) => UpdateExamples();
         onResponse.IsCheckedChanged += (_, _) => UpdateExamples();
-        DockPanel.SetDock(selectors, Dock.Left);
-        help.Margin = new Thickness(8, 0, 0, 0);
-        formatBar.Children.Add(selectors);
-        formatBar.Children.Add(help);
-        var formatPanel = Panel(formatBar);
-        formatPanel.VerticalAlignment = VerticalAlignment.Top;
-        Add(header, formatPanel, 2);
         builder = new ScriptBuilderEditor(owner, rule, fields, source, journal, openJournal);
 
-        bool IsProxyman() => Equals(format.SelectedItem, ScriptRule.ProxymanFormat);
+        bool IsHooks() => Equals(format.SelectedItem, HooksLabel);
         bool IsBuilder() => Equals(format.SelectedItem, builderLabel);
-        var workspace = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,6,1.2*") };
+        var workspace = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 5 };
+        var stageLabel = Label("Обработчики");
+        var stages = Row(stageLabel, onRequest, onResponse);
+        stages.Spacing = 12;
+        var code = new Grid { Children = { nativeEditors, imported } };
+        var console = new ToolTextEditor("Вывод скрипта", editable: false, language: "") { IsVisible = false, WordWrap = true };
+        var (panes, toggleConsole) = BuildCodePanes(code, console);
+        var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
+        Add(toolbar, nativeTabs, 0);
+        Add(toolbar, stages, 0);
+        Add(toolbar, help, 0, 1);
+        Add(toolbar, Row(examples, openFile, toggleConsole), 0, 2);
+        toolbar.SizeChanged += (_, e) =>
+        {
+            double width = e.NewSize.Width / stageLabel.FontSize;
+            stageLabel.IsVisible = width >= 54;
+            help.Text = width switch
+            {
+                < 54 => "",
+                < 82 => "Совместимо с Proxyman",
+                _ => compatibility
+            };
+        };
+        Add(workspace, toolbar, 0);
+        Add(workspace, panes, 1);
+        Add(this, workspace, 1);
+        Add(this, builder, 1);
         var validate = Button("Проверить синтаксис", () => Run(() =>
         {
             Validate(ReadRule());
@@ -133,62 +178,20 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
         builder.SampleChanged += UpdatePreviewButton;
         void SetFormat()
         {
-            bool compatible = IsProxyman();
+            bool compatible = IsHooks();
             bool visual = IsBuilder();
-            fields.UseCompactHeader(visual);
             builder.ArrangeHeader(visual, Bounds.Height);
-            Grid.SetRow(formatPanel, visual ? 0 : 2);
-            Grid.SetColumnSpan(formatPanel, visual ? 1 : 2);
-            Grid.SetColumn(fields.View, visual ? 1 : 0);
-            Grid.SetColumnSpan(fields.View, visual ? 1 : 2);
-            formatPanel.Margin = visual ? new Thickness(0, 0, 6, 0) : new Thickness(0, 8, 0, 0);
-            formatPanel.Padding = visual ? new Thickness(8, 3) : new Thickness(12, 9);
-            workspace.IsVisible = formatLabel.IsVisible = help.IsVisible = examples.IsVisible = validate.IsVisible = !visual;
+            workspace.IsVisible = validate.IsVisible = !visual;
             builder.IsVisible = export.IsVisible = visual;
             if (visual) builder.Activate();
             UpdatePreviewButton();
             UpdateExamples();
-            if (compatible && tabs.SelectedItem is TabItem selected && Array.IndexOf(nativeTabs, selected) >= 0)
-                nativeIndex = tabs.SelectedIndex;
-            openFile.IsVisible = compatible;
-            onRequest.IsVisible = onResponse.IsVisible = compatible;
-            help.Text = compatible ? "onRequest / onResponse · Proxyman" : "Обработчики запроса и ответа · TraceDesk";
-            tabs.ItemsSource = compatible ? [compatibilityTab] : nativeTabs;
-            tabs.SelectedIndex = compatible ? 0 : nativeIndex;
+            openFile.IsVisible = stages.IsVisible = imported.IsVisible = help.IsVisible = compatible;
+            nativeTabs.IsVisible = nativeEditors.IsVisible = !compatible;
+            ToolTip.SetTip(format, compatible ? compatibility : null);
         }
         SetFormat();
         SizeChanged += (_, e) => builder.ArrangeHeader(IsBuilder(), e.NewSize.Height);
-
-        var console = new ToolTextEditor("Вывод скрипта", editable: false, language: "") { IsVisible = false, WordWrap = true };
-        var empty = Note("Сообщения console.log появятся при выполнении правила.");
-        empty.Margin = new Thickness(12);
-        empty.TextAlignment = TextAlignment.Center;
-        empty.HorizontalAlignment = HorizontalAlignment.Center;
-        var clear = Button("Очистить", () => console.Text = "", icon: "Clear");
-        clear.IsEnabled = false;
-        console.TextChanged += (_, _) =>
-        {
-            bool hasOutput = console.Text.Length != 0;
-            clear.IsEnabled = console.IsVisible = hasOutput;
-            empty.IsVisible = !hasOutput;
-        };
-        var consoleTitle = Label("Консоль");
-        consoleTitle.FontWeight = FontWeight.SemiBold;
-        DockPanel.SetDock(clear, Dock.Right);
-        var consoleBar = new DockPanel { Children = { clear, consoleTitle }, Margin = new Thickness(8, 3) };
-        var consolePane = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        Add(consolePane, consoleBar, 0);
-        Add(consolePane, console, 1);
-        Add(consolePane, empty, 1);
-        workspace.ColumnDefinitions[0].MinWidth = 350;
-        workspace.ColumnDefinitions[2].MinWidth = 185;
-        var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
-        AutomationProperties.SetName(splitter, "Ширина консоли");
-        Add(workspace, tabs, 0);
-        Add(workspace, splitter, 0, 1);
-        Add(workspace, consolePane, 0, 2);
-        Add(this, workspace, 1);
-        Add(this, builder, 1);
 
         string? baseline = editing ? JsonSerializer.Serialize(rule) : null;
         bool lastEnabled = rule.Enabled;
@@ -224,7 +227,7 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             var updated = new ScriptRule
             {
                 Id = rule.Id, Pattern = fields.Url, MatchKind = fields.MatchKind,
-                Format = IsBuilder() ? ScriptRule.BuilderFormat : IsProxyman() ? ScriptRule.ProxymanFormat : ScriptRule.NativeFormat,
+                Format = IsBuilder() ? ScriptRule.BuilderFormat : IsHooks() ? ScriptRule.HooksFormat : ScriptRule.NativeFormat,
                 ProxymanRequest = onRequest.IsChecked == true, ProxymanResponse = onResponse.IsChecked == true,
                 RequestCode = request.Text, ResponseCode = response.Text, ProxymanCode = imported.Text
             };
@@ -235,16 +238,16 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
 
         void Validate(ScriptRule updated)
         {
-            if (!IsProxyman() && !IsBuilder())
+            if (!IsHooks() && !IsBuilder())
             {
-                foreach (var (index, editor) in new[] { (0, request), (1, response) })
+                foreach (var (stage, editor) in new[] { ("Запрос", request), ("Ответ", response) })
                 {
                     try { RuleEngine.CheckScript(new ScriptRule { RequestCode = editor.Text }); }
                     catch (ArgumentException ex)
                     {
-                        tabs.SelectedIndex = index;
+                        SelectStage(editor == response);
                         editor.Focus();
-                        throw new ArgumentException(nativeTabs[index].Header + " · " + ex.Message, ex);
+                        throw new ArgumentException(stage + " · " + ex.Message, ex);
                     }
                 }
             }
@@ -332,6 +335,54 @@ internal sealed class ScriptRuleEditor : Grid, IDisposable
             }, DispatcherPriority.Background);
         };
         engine.ScriptConsole += appendLog;
+    }
+
+    private static (Grid Panes, Button Toggle) BuildCodePanes(Control code, ToolTextEditor console)
+    {
+        var empty = Note("Здесь появятся сообщения console.log при выполнении правила.");
+        empty.Margin = new Thickness(12);
+        empty.TextAlignment = TextAlignment.Center;
+        empty.HorizontalAlignment = HorizontalAlignment.Center;
+        var clear = Button("Очистить", () => console.Text = "", icon: "Clear");
+        clear.IsEnabled = false;
+        console.TextChanged += (_, _) =>
+        {
+            bool hasOutput = console.Text.Length != 0;
+            clear.IsEnabled = console.IsVisible = hasOutput;
+            empty.IsVisible = !hasOutput;
+        };
+        var title = Label("Консоль");
+        title.FontWeight = FontWeight.SemiBold;
+        DockPanel.SetDock(clear, Dock.Right);
+        var output = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 6 };
+        Add(output, new DockPanel { Children = { clear, title } }, 0);
+        Add(output, console, 1);
+        Add(output, empty, 1);
+
+        var panes = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,8,1.2*") };
+        panes.ColumnDefinitions[0].MinWidth = 350;
+        panes.ColumnDefinitions[2].MinWidth = 200;
+        var editor = Panel(code, "Surface");
+        var log = Panel(output, "Surface");
+        editor.Padding = log.Padding = new Thickness(8);
+        var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
+        AutomationProperties.SetName(splitter, "Ширина консоли");
+        Add(panes, editor, 0);
+        Add(panes, splitter, 0, 1);
+        Add(panes, log, 0, 2);
+
+        var toggle = Button("Скрыть консоль", null, icon: "LayoutRight");
+        toggle.Click += (_, _) =>
+        {
+            bool show = !log.IsVisible;
+            log.IsVisible = splitter.IsVisible = show;
+            Grid.SetColumnSpan(editor, show ? 1 : 3);
+            string action = show ? "Скрыть консоль" : "Показать консоль";
+            toggle.Content = Row(new IconGlyph { Kind = "LayoutRight" }, Label(action));
+            AutomationProperties.SetName(toggle, action);
+            if (show) console.ScrollToEnd();
+        };
+        return (panes, toggle);
     }
 
     public void Dispose()

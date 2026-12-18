@@ -222,6 +222,12 @@ try
         CheckTrafficWorkspaces(owner);
         return;
     }
+    if (args is ["--verify-script-examples"])
+    {
+        CheckExampleInsertion(owner, new Exchange { Id = 1, Request = new() { Url = "https://demo.test/items" },
+            Response = new() { Status = 503, Text = """{"available":true}""", Headers = [new("Content-Type","application/json")] } });
+        return;
+    }
     if (args is ["--verify-proxyman-import"])
     {
         CheckProxymanImport(owner, directory.FullName);
@@ -316,8 +322,8 @@ try
         return;
     }
 
-    CheckRuleEditors(owner);
-    if (args is ["--verify-rule-editors"]) return;
+    CheckRuleEditors(owner, args is ["--verify-rule-editors", var shots] ? shots : null);
+    if (args is ["--verify-rule-editors"] or ["--verify-rule-editors", _]) return;
     Call(owner, "ShowAbout", null, new RoutedEventArgs());
     var about = owner.OwnedWindows.Single(w => w.Title == "О программе");
     Check(about.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "TraceDesk"),
@@ -1877,7 +1883,7 @@ static void CheckProxymanImport(MainWindow owner, string directory)
     Apply(3);
     var rules = session.Rules.Read();
     Check(rules.Breakpoints.Single() is { Enabled:false, Stage:"Response", Method:"GET" }
-        && rules.Scripts.Single() is { ProxymanRequest:false, ProxymanResponse:true } && !rules.ScriptsEnabled,
+        && rules.Scripts.Single() is { Format: ScriptRule.HooksFormat, ProxymanRequest:false, ProxymanResponse:true } && !rules.ScriptsEnabled,
         "group state, tool state, method and stages survive");
     var map = rules.Maps.Single();
     Check(map.Status == 201 && rules.Delays.Count == 0 && map.MatchesUrl("http://localhost/b") && !map.MatchesUrl("http://localhost/c")
@@ -2992,7 +2998,7 @@ static void CheckTrafficWorkspaces(MainWindow owner)
     foreach (var example in ScriptExamples.All)
         foreach (bool compatible in new[] { false, true })
         {
-            var rule = compatible ? new ScriptRule { Format = ScriptRule.ProxymanFormat, ProxymanCode = example.CompatibleCode,
+            var rule = compatible ? new ScriptRule { Format = ScriptRule.HooksFormat, ProxymanCode = example.CompatibleCode,
                 ProxymanRequest = !example.Response, ProxymanResponse = example.Response }
                 : new ScriptRule { RequestCode = example.Response ? "" : example.NativeCode, ResponseCode = example.Response ? example.NativeCode : "" };
             var result = Task.Run(() => RuleEngine.PreviewScriptAsync(rule, snapshot.Request, snapshot.Response, default)).GetAwaiter().GetResult();
@@ -3067,9 +3073,9 @@ static void CheckCompactMap(MainWindow owner, Exchange entry)
         reopened.GetVisualDescendants().OfType<ToolTextEditor>().Single().Text == body.Text, "reopened map editor preserves its body and has no delay setting");
     Call(owner, "OpenMaps", null, new RoutedEventArgs());
     var maps = Field<Control>(owner, "activeWorkspace");
-    Wait(() => maps.GetVisualDescendants().OfType<DataGrid>().Any());
-    Check(!maps.GetVisualDescendants().OfType<DataGrid>().Single().Columns.Any(column => Equals(column.Header, "Задержка, мс")),
-        "local maps do not expose a delay column");
+    Wait(() => maps.GetVisualDescendants().OfType<ListBoxItem>().Any(item => item.Content is MapRule));
+    Check(maps.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "DetailHeader").Text == "HTTP-статус",
+        "local maps show the HTTP status instead of a delay");
     Console.WriteLine("Map body visible at 830×480 and expands at 1150×760.");
 }
 
@@ -3747,8 +3753,8 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     editor = Field<Control>(owner, "activeWorkspace");
     Wait(() => editor.GetVisualDescendants().OfType<ComboBox>().Any(c => Equals(c.SelectedItem, ScriptRule.NativeFormat)));
     Check(engine.Read().Scripts.Count == 1 && Find<Button>("Сохранить").IsEnabled, "export opens a separate unsaved JS draft");
-    var codeTabs = editor.GetVisualDescendants().OfType<TabControl>().Single();
-    var requestEditor = (ToolTextEditor)((TabItem)codeTabs.Items[0]!).Content!;
+    var requestEditor = editor.GetVisualDescendants().OfType<ToolTextEditor>().Single(control =>
+        control.IsEffectivelyVisible && AutomationProperties.GetName(control) == "Код обработчика запроса");
     requestEditor.Text = requestEditor.Text.Replace("test.example.com", "edited.example.com");
     Click("Сохранить");
     var javascript = engine.Read().Scripts.Single(s => s.Format == ScriptRule.NativeFormat);
@@ -3777,9 +3783,10 @@ static void CheckExampleInsertion(MainWindow owner, Exchange entry)
     var format = editor.GetVisualDescendants().OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == "Формат скрипта");
     Check(Equals(format.SelectedItem, "Конструктор"), "new script opens builder");
     format.SelectedItem = ScriptRule.NativeFormat;
-    var tabs = editor.GetVisualDescendants().OfType<TabControl>().Single();
-    var request = (ToolTextEditor)((TabItem)tabs.Items[0]!).Content!;
-    var response = (ToolTextEditor)((TabItem)tabs.Items[1]!).Content!;
+    static ToolTextEditor Code(Control view, string title) => view.GetVisualDescendants().OfType<ToolTextEditor>()
+        .Single(control => AutomationProperties.GetName(control) == title);
+    var request = Code(editor, "Код обработчика запроса");
+    var response = Code(editor, "Код обработчика ответа");
     const string userCode = "console.log('мой код');\n";
     request.Text = "// исходный запрос";
     response.Text = userCode;
@@ -3800,7 +3807,7 @@ static void CheckExampleInsertion(MainWindow owner, Exchange entry)
     Check(dialog.GetVisualDescendants().OfType<ToolTextEditor>().Single().Text == ScriptExamples.All[1].NativeCode,
         "example dialog previews the selected code");
     Click(dialog, "Вставить");
-    Wait(() => tabs.SelectedIndex == 1 && response.Text.Contains("JSON.parse"));
+    Wait(() => response.IsEffectivelyVisible && response.Text.Contains("JSON.parse"));
     Check(response.Text.StartsWith(userCode) && request.Text == "// исходный запрос", "insertion targets the response and preserves existing text");
     response.Undo();
     Check(response.Text == userCode, "one undo restores the entire original draft");
@@ -3809,9 +3816,8 @@ static void CheckExampleInsertion(MainWindow owner, Exchange entry)
     Wait(() => !owner.OwnedWindows.Contains(dialog));
     Check(request.Text == "// исходный запрос" && response.Text == userCode &&
         Field<TraceSession>(owner, "session").Rules.Read().Scripts.Count == savedRules, "cancel and insertion keep the rule unsaved");
-    editor.GetVisualDescendants().OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == "Формат скрипта")
-        .SelectedItem = ScriptRule.ProxymanFormat;
-    var original = (ToolTextEditor)((TabItem)tabs.Items[0]!).Content!;
+    format.SelectedItem = "JavaScript Hooks";
+    var original = Code(editor, "Код скрипта JavaScript Hooks");
     const string hook = """function onResponse(context, url, request, response) { response.headers["X-Original"] = "yes"; return response; }""";
     original.Text = hook;
     foreach (int caret in new[] { hook.IndexOf("return", StringComparison.Ordinal), hook.Length })
@@ -3822,11 +3828,11 @@ static void CheckExampleInsertion(MainWindow owner, Exchange entry)
         Click(dialog, "Открыть в новом черновике");
         Wait(() => Field<Control>(owner, "activeWorkspace") is ScriptRuleEditor fresh && fresh != editor);
         var draft = Field<ScriptRuleEditor>(owner, "activeWorkspace");
-        var code = (ToolTextEditor)((TabItem)draft.GetVisualDescendants().OfType<TabControl>().Single().Items[0]!).Content!;
+        var code = Code(draft, "Код скрипта JavaScript Hooks");
         Check(original.Text == hook && code.Text == ScriptExamples.All[2].CompatibleCode, "separate draft preserves occupied Proxyman handler");
         var capture = ToolScriptPreview.Capture(entry);
         ScriptPreview Run(string script) => Task.Run(() => RuleEngine.PreviewScriptAsync(new ScriptRule {
-            Format = ScriptRule.ProxymanFormat, ProxymanCode = script, ProxymanRequest = false, ProxymanResponse = true
+            Format = ScriptRule.HooksFormat, ProxymanCode = script, ProxymanRequest = false, ProxymanResponse = true
         }, capture.Request, capture.Response, default)).GetAwaiter().GetResult();
         Check(Run(original.Text).Response.Headers.Contains(new Header("X-Original", "yes")) &&
             Run(code.Text).Log.Any(line => line.Contains("503")) && Field<TraceSession>(owner, "session").Rules.Read().Scripts.Count == savedRules,
@@ -6405,18 +6411,93 @@ static void CheckDurationEditor(MainWindow owner)
     Press(dialog, "Отмена");
 }
 
-static void CheckRuleEditors(MainWindow owner)
+static void CaptureDelayRules(MainWindow owner, RuleEngine engine, Control delays, string screenshots)
+{
+    Directory.CreateDirectory(screenshots);
+    var app = (App)Application.Current!;
+    var theme = app.CurrentThemeKey;
+    var size = owner.ClientSize;
+    var set = engine.Read();
+    void Capture(string name)
+    {
+        Dispatcher.UIThread.RunJobs();
+        owner.UpdateLayout();
+        using var frame = owner.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(screenshots, $"delay-{name}.png"));
+    }
+
+    try
+    {
+        app.ApplyTheme("Studio");
+        owner.MouseMove(new Point(640, 395));
+        owner.Width = 1067;
+        owner.Height = 500;
+        Capture("empty");
+        set.Delays.Add(new() { Name = "Котировки инструментов", Method = "GET",
+            Pattern = "https://api.example.com/market/instruments/quotes", DelayMs = 3000 });
+        engine.Save(set);
+        Capture("off");
+        set.DelaysEnabled = true;
+        set.Delays.Add(new() { Name = "Отправка заявки", Method = "POST",
+            Pattern = "https://api.example.com/trading/orders", DelayMs = 1500, Enabled = false });
+        set.Delays.Add(new() { Name = "Данные рынка", Method = "GET",
+            Pattern = "https://api.example.com/market/*", MatchKind = "Mask", DelayMs = 500 });
+        engine.Save(set);
+        Capture("on");
+        Check(delays.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+            label.IsEffectivelyVisible && label.Text == "Отмечено 2 из 3"), "delay count follows external rule changes");
+        owner.Width = owner.MinWidth;
+        set.Delays[0].Name = "GET /market/instruments/quotes/available-instruments";
+        set.Delays[0].Pattern += "?sort=ascending&include=marketPrice,change,previousClose";
+        engine.Save(set);
+        foreach (var key in new[] { "Studio", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(key);
+            Capture($"narrow-{key}");
+            var scroll = delays.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.Name == "TableScroll");
+            Check(scroll.Extent.Width <= scroll.Viewport.Width + 1, $"long URL leaves the delay visible in {key}");
+        }
+        app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+        Capture("large-font");
+    }
+    finally
+    {
+        app.ApplyAppearance(new());
+        app.ApplyTheme(theme);
+        owner.Width = size.Width;
+        owner.Height = size.Height;
+    }
+}
+
+static void CheckRuleEditors(MainWindow owner, string? screenshots)
 {
     const string url = "https://example.test/items";
     var engine = Field<TraceSession>(owner, "session").Rules;
     var initial = engine.Read();
     var map = new MapRule { Name = "Items", Pattern = url, Enabled = false, Headers = [new("X-Example", "original")] };
     engine.SaveMap(map, "original"u8.ToArray());
-    var script = new ScriptRule { Name = "Items", Pattern = url, Enabled = false, Format = ScriptRule.ProxymanFormat };
+    var script = new ScriptRule
+    {
+        Name = "Доступность товаров", Pattern = "https://api.example.test/catalog/inventory/products?region=77&currency=RUB",
+        Method = "GET", Enabled = false, Format = ScriptRule.HooksFormat, ProxymanCode = """
+            function onResponse(context, url, request, response) {
+                const items = response.body.items;
+                for (const item of items) {
+                    if (item.stock > 0) {
+                        item.available = true;
+                    }
+                }
+                console.log("Проверено товаров", items.length);
+                return response;
+            }
+            """
+    };
     var breakpoint = new BreakpointRule { Name = "Items", Pattern = url, Enabled = false };
+    var legacyBreakpoint = new BreakpointRule { Name = "Legacy", Host = "example.test", Path = "/legacy", Enabled = false };
     var set = engine.Read();
     set.Scripts.Add(script);
     set.Breakpoints.Add(breakpoint);
+    set.Breakpoints.Add(legacyBreakpoint);
     foreach (var tool in Enum.GetValues<RuleTool>()) ToolRuleList.SetToolEnabled(set, tool, false);
     engine.Save(set);
 
@@ -6426,8 +6507,54 @@ static void CheckRuleEditors(MainWindow owner)
     static CheckBox EnabledRule(Control control) => control.GetVisualDescendants().OfType<CheckBox>()
         .Single(check => Equals(check.Content, "Правило включено"));
 
+    static ComboBox Mode(Control view) => view.GetVisualDescendants().OfType<ComboBox>()
+        .Single(combo => AutomationProperties.GetName(combo) == "Режим URL");
+    void CaptureEditor(Window window, string name)
+    {
+        if (screenshots == null) return;
+        Directory.CreateDirectory(screenshots);
+        window.UpdateLayout();
+        using var frame = window.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(screenshots, $"editor-{name}.png"));
+    }
+
+    var app = (App)Application.Current!;
+    string previousTheme = app.CurrentThemeKey;
+    app.ApplyTheme("Studio");
+    var source = new Exchange { Id = 42, Request = new() { Method = "GET", Url = "https://api.example.com/orders/42?details=true" },
+        Response = new() { Status = 200, Text = """{"status":"created"}""" } };
+    foreach (var entry in new Exchange?[] { null, source })
+    {
+        foreach (var action in new[] { "OpenMapEditor", "OpenScriptEditor", "EditDelay", "EditBreakpoint" })
+        {
+            Call(owner, action, null, entry);
+            var popup = owner.OwnedWindows.SingleOrDefault(w => w.IsVisible);
+            Control view = popup ?? Field<Control>(owner, "activeWorkspace");
+            owner.UpdateLayout();
+            if (action == "OpenScriptEditor") Press(FindButton(view, "Настроить правило"));
+            Wait(() => { (popup ?? owner).UpdateLayout(); return view.GetVisualDescendants().OfType<ComboBox>()
+                .Any(combo => AutomationProperties.GetName(combo) == "Режим URL" && combo.IsEffectivelyVisible); });
+            Check(Equals(Mode(view).SelectedItem, "Маска") && (entry == null ||
+                view.GetVisualDescendants().OfType<TextBox>().Any(box => box.Text == entry.Request.Url)),
+                $"{action} defaults to a mask and preserves the source URL (journal={entry != null})");
+            if (entry != null) CaptureEditor(popup ?? owner, action);
+            if (popup != null && action == "EditBreakpoint" && entry != null)
+            {
+                Press(FindButton(popup, "Сохранить"));
+                Wait(() => !popup.IsVisible);
+                Check(engine.Read().Breakpoints.Any(rule => rule.Pattern == entry.Request.Url && rule.MatchKind == "Mask"),
+                    "a new breakpoint saves the URL as a mask");
+            }
+            else if (popup != null) { popup.Close(false); Wait(() => !popup.IsVisible); }
+            else Call(owner, "CloseWorkspace", view);
+        }
+    }
+    app.ApplyTheme(previousTheme);
+
     Call(owner, "OpenMapEditor", map, null);
     var mapEditor = Field<Control>(owner, "activeWorkspace");
+    owner.UpdateLayout();
+    Check(Equals(Mode(mapEditor).SelectedItem, "Точный URL"), "existing map retains exact matching");
     var mapSave = FindButton(mapEditor, "Сохранить");
     Wait(() => mapEditor.GetVisualDescendants().OfType<ToolTextEditor>().Any());
     var body = mapEditor.GetVisualDescendants().OfType<ToolTextEditor>().Single();
@@ -6465,10 +6592,13 @@ static void CheckRuleEditors(MainWindow owner)
     toolsMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Задержка"))
         .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     var delays = Field<Control>(owner, "activeWorkspace");
-    Wait(() => delays.GetVisualDescendants().OfType<DataGrid>().Any());
-    Check(delays.GetVisualDescendants().OfType<DataGrid>().Single().Columns.Any(c => Equals(c.Header, "Задержка, мс")),
-        "the separate delay tool lists its rules with a duration");
-    Press(FindButton(delays, "Создать"));
+    bool Shows(string text) => delays.GetVisualDescendants().OfType<TextBlock>()
+        .Any(label => label.IsEffectivelyVisible && label.Text?.Contains(text) == true);
+    Wait(() => Shows("Правил пока нет"));
+    Check(Shows("Правила задержки") && Shows("Задержка ответа") &&
+        !FindButton(delays, "Изменить").IsEnabled && !FindButton(delays, "Удалить").IsEnabled,
+        "empty delay list identifies the rules and disables selection actions");
+    Press(FindButton(delays, "Создать правило"));
     var delayEditor = owner.OwnedWindows.Single(w => w.Title == "Задержка");
     TextBox Input(Window window, string name) => window.GetVisualDescendants().OfType<TextBox>()
         .Single(box => AutomationProperties.GetName(box) == name);
@@ -6484,7 +6614,7 @@ static void CheckRuleEditors(MainWindow owner)
     Press(saveDelay);
     Wait(() => !delayEditor.IsVisible);
     var saved = engine.Read();
-    Check(saved.DelaysEnabled && saved.Delays.Single() is { Pattern: url, Name: "Каталог", DelayMs: 450, Enabled: true }
+    Check(saved.DelaysEnabled && saved.Delays.Single() is { Pattern: url, MatchKind: "Mask", Name: "Каталог", DelayMs: 450, Enabled: true }
         && saved.Maps.Single().Enabled, "saving a delay preserves its URL, duration and independent map rule");
     Press(FindButton(delays, "Изменить"));
     delayEditor = owner.OwnedWindows.Single(w => w.Title == "Задержка");
@@ -6494,14 +6624,95 @@ static void CheckRuleEditors(MainWindow owner)
     Press(FindButton(delayEditor, "Сохранить"));
     Wait(() => !delayEditor.IsVisible);
     Check(engine.Read().Delays.Single().DelayMs == 0, "a zero delay is saved");
-    Press(FindButton(delays, "Вкл. / выкл."));
+    Wait(() => Shows("Отмечено 1 из 1") && Shows("0 мс"));
+    void ToggleWithSpace(Control control)
+    {
+        Check(control.Focus(), "rule control accepts keyboard focus");
+        owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+        owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+    }
+    ToggleWithSpace(delays.GetVisualDescendants().OfType<ToggleButton>().Single(button => button.Name == "Power"));
+    Wait(() => Shows("Задержка ответов выключена"));
+    Check(!engine.Read().DelaysEnabled && engine.Read().Delays.Single().Enabled && Shows("Отмечено 1 из 1"),
+        "switching off delay preserves the checked rule");
+    ToggleWithSpace(delays.GetVisualDescendants().OfType<ListBoxItem>().Single(row => row.IsEffectivelyVisible));
+    Wait(() => Shows("Отмечено 0 из 1"));
     Check(!engine.Read().Delays.Single().Enabled && engine.Read().Maps.Single().Enabled, "delays toggle independently of maps");
+    Wait(() => delays.GetVisualDescendants().OfType<CheckBox>().Any(box => box.IsEffectivelyVisible && box.Bounds.Width > 0));
+    var check = delays.GetVisualDescendants().OfType<CheckBox>().Single(box => box.IsEffectivelyVisible);
+    var mark = check.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "Box");
+    var heading = delays.GetVisualDescendants().OfType<TextBlock>().Single(label => label.Text == "Применять");
+    var point = mark.TranslatePoint(new Rect(mark.Bounds.Size).Center, owner)!.Value;
+    Check(Math.Abs(point.X - heading.TranslatePoint(new Rect(heading.Bounds.Size).Center, owner)!.Value.X) <= 2,
+        "rule checkbox is centered under its heading");
+    owner.MouseMove(point);
+    owner.MouseDown(point, MouseButton.Left);
+    owner.MouseUp(point, MouseButton.Left);
+    Wait(() => Shows("Отмечено 1 из 1"));
+    Check(engine.Read().Delays.Single().Enabled && !engine.Read().DelaysEnabled,
+        "the checkbox enables the rule without enabling the tool");
     Press(FindButton(delays, "Удалить"));
+    var confirm = owner.OwnedWindows.Single(w => w.Title == "Удалить правило?");
+    Press(FindButton(confirm, "Отмена"));
+    Wait(() => !confirm.IsVisible);
+    Check(engine.Read().Delays.Count == 1, "cancelling deletion keeps the selected delay");
+    Press(FindButton(delays, "Удалить"));
+    Press(FindButton(owner.OwnedWindows.Single(w => w.Title == "Удалить правило?"), "Удалить"));
+    Wait(() => Shows("Правил пока нет"));
     Check(engine.Read().Delays.Count == 0 && engine.Read().Maps.Count == 1, "deleting a delay keeps the map");
+    if (screenshots != null) CaptureDelayRules(owner, engine, delays, screenshots);
     Call(owner, "CloseWorkspace", delays);
 
     Call(owner, "OpenScriptEditor", script, null);
     var scriptEditor = Field<Control>(owner, "activeWorkspace");
+    owner.UpdateLayout();
+    Check(Equals(Mode(scriptEditor).SelectedItem, "Точный URL"), "existing script retains exact matching");
+    var scriptFormat = scriptEditor.GetVisualDescendants().OfType<ComboBox>()
+        .Single(combo => AutomationProperties.GetName(combo) == "Формат скрипта");
+    Check(Equals(scriptFormat.SelectedItem, "JavaScript Hooks") && !scriptFormat.Items.Contains("Proxyman") &&
+        scriptEditor.GetVisualDescendants().OfType<TextBlock>().Any(label => label.IsEffectivelyVisible &&
+            label.Text == "Поддерживает скрипты Proxyman с функциями onRequest и onResponse."),
+        "hooks rules show the new name and the Proxyman compatibility hint");
+    var hooksCode = scriptEditor.GetVisualDescendants().OfType<ToolTextEditor>()
+        .Single(control => AutomationProperties.GetName(control) == "Код скрипта JavaScript Hooks");
+    Check(!Mode(scriptEditor).IsEffectivelyVisible && hooksCode.IsEffectivelyVisible, "hooks starts with compact rule controls");
+    double editorWidth = hooksCode.Bounds.Width;
+    CaptureEditor(owner, "JavaScriptHooks");
+    ToggleWithSpace(FindButton(scriptEditor, "Скрыть консоль"));
+    Wait(() => { owner.UpdateLayout(); return hooksCode.Bounds.Width > editorWidth + 100; });
+    Press(FindButton(scriptEditor, "Показать консоль"));
+    Press(FindButton(scriptEditor, "Настроить правило"));
+    scriptFormat.SelectedItem = ScriptRule.NativeFormat;
+    owner.UpdateLayout();
+    Check(Mode(scriptEditor).IsEffectivelyVisible && !hooksCode.IsEffectivelyVisible,
+        "switching to TraceDesk preserves expanded settings");
+    Press(FindButton(scriptEditor, "Свернуть"));
+    if (screenshots != null)
+    {
+        double width = owner.Width;
+        app.ApplyTheme("Studio");
+        owner.Width = 1060;
+        CaptureEditor(owner, "TraceDesk");
+        scriptFormat.SelectedItem = "Конструктор";
+        CaptureEditor(owner, "BuilderCompact");
+        scriptFormat.SelectedItem = "JavaScript Hooks";
+        CaptureEditor(owner, "HooksStudio");
+        owner.Width = 830;
+        app.ApplyTheme("Harbor");
+        CaptureEditor(owner, "HooksNarrow");
+        app.ApplyAppearance(new AppearanceSettings(FontSize: 20));
+        CaptureEditor(owner, "HooksLarge");
+        var hideConsole = FindButton(scriptEditor, "Скрыть консоль");
+        Check(hideConsole.TranslatePoint(new Point(hideConsole.Bounds.Width, 0), scriptEditor)!.Value.X <= scriptEditor.Bounds.Width + 1,
+            "console toggle fits the narrow editor with large fonts");
+        app.ApplyAppearance(new());
+        owner.Width = width;
+        app.ApplyTheme(previousTheme);
+    }
+    scriptFormat.SelectedItem = "JavaScript Hooks";
+    owner.UpdateLayout();
+    Check(!Mode(scriptEditor).IsEffectivelyVisible && hooksCode.IsEffectivelyVisible && hooksCode.Text == script.ProxymanCode,
+        "returning to hooks preserves the code and compact header");
     var scriptSave = FindButton(scriptEditor, "Сохранить");
     var runOnRequest = scriptEditor.GetVisualDescendants().OfType<CheckBox>().Single(check => Equals(check.Content, "Запрос"));
     Check(!scriptSave.IsEnabled, "unchanged script cannot be saved");
@@ -6520,17 +6731,137 @@ static void CheckRuleEditors(MainWindow owner)
         "enabling a breakpoint rule shows the warning and enables save");
     Press(breakpointSave);
     Wait(() => !dialog.IsVisible);
+    Check(engine.Read().Breakpoints.Single(rule => rule.Id == breakpoint.Id) is { Pattern: url, MatchKind: "Exact" },
+        "editing a breakpoint preserves its exact URL");
+    Call(owner, "EditBreakpoint", legacyBreakpoint, null);
+    var legacyDialog = owner.OwnedWindows.Single(window => window.Title == "Брейкпоинт");
+    EnabledRule(legacyDialog).IsChecked = true;
+    Press(FindButton(legacyDialog, "Сохранить"));
+    Wait(() => !legacyDialog.IsVisible);
+    Check(engine.Read().Breakpoints.Single(rule => rule.Id == legacyBreakpoint.Id) is
+        { Pattern: null, Host: "example.test", Path: "/legacy", Enabled: true },
+        "editing a legacy breakpoint preserves its host and path");
 
-    Call(owner, "OpenScripts", null, new RoutedEventArgs());
-    var scripts = Field<Control>(owner, "activeWorkspace");
-    Press(FindButton(scripts, "Вкл. / выкл."));
-    var scriptWarning = FindButton(scripts, "Включить инструмент");
-    Wait(() => scriptWarning.IsEffectivelyVisible);
-    Check(engine.Read().Scripts.Single().Enabled && !engine.Read().ScriptsEnabled, "enabling a rule from the list shows the warning");
-    Press(scriptWarning);
-    Check(!scriptWarning.IsEffectivelyVisible && engine.Read().ScriptsEnabled, "warning action enables the tool from its rule list");
-    Call(owner, "CloseWorkspace", scripts);
+    CheckRuleLists(owner, engine, screenshots);
     engine.Save(initial);
+}
+
+static void CheckRuleLists(MainWindow owner, RuleEngine engine, string? screenshots)
+{
+    var app = (App)Application.Current!;
+    var previous = (app.CurrentThemeKey, owner.Width, owner.Height);
+    const string url = "https://api.example.com/orders/*";
+    var data = new RuleSet
+    {
+        Maps = [
+            new() { Name = "Список заявок", Pattern = url, MatchKind = "Mask", Method = "GET", Status = 200 },
+            new() { Name = "Ошибка при создании", Pattern = url, MatchKind = "Mask", Method = "POST", Status = 503, Enabled = false }
+        ],
+        Breakpoints = [
+            new() { Name = "Проверка заявки", Pattern = url, MatchKind = "Mask", Method = "POST", Stage = "Request" },
+            new() { Name = "Проверка статуса", Host = "api.example.com", Path = "/orders", Stage = "Response", Method = "GET", Enabled = false }
+        ],
+        Scripts = [
+            new() { Name = "Проверка ответа", Method = "GET", Pattern = url, MatchKind = "Mask" },
+            new() { Name = "Журнал изменений", Method = "POST", Pattern = "https://api.example.com/orders", Enabled = false }
+        ]
+    };
+    void Capture(string name)
+    {
+        if (screenshots == null) return;
+        Dispatcher.UIThread.RunJobs();
+        owner.UpdateLayout();
+        using var frame = owner.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(screenshots, $"rules-{name}.png"));
+        var scroll = Field<ToolRuleList>(owner, "activeWorkspace").GetVisualDescendants()
+            .OfType<ScrollViewer>().Single(control => control.Name == "TableScroll");
+        var origin = scroll.TranslatePoint(default, owner)!.Value;
+        int left = (int)origin.X, top = (int)origin.Y;
+        int right = left + (int)scroll.Bounds.Width - 1, bottom = top + (int)scroll.Bounds.Height - 1;
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var pixels = SkiaSharp.SKBitmap.Decode(encoded);
+        var line = pixels.GetPixel(left - 1, top + 12);
+        bool OnCurve(int x, int y)
+        {
+            var sample = pixels.GetPixel(x, y);
+            return Math.Abs(sample.Red - line.Red) + Math.Abs(sample.Green - line.Green) +
+                Math.Abs(sample.Blue - line.Blue) < 30;
+        }
+        Check(OnCurve(left + 1, top) && OnCurve(right - 1, top) &&
+            OnCurve(left + 1, bottom) && OnCurve(right - 1, bottom) &&
+            pixels.GetPixel(left + 15, bottom) != line && pixels.GetPixel(left + 15, bottom + 1) == line,
+            $"{name} keeps all four rounded corners and a single bottom border");
+    }
+
+    foreach (var (kind, detail) in new[] { (RuleTool.Maps, "200"), (RuleTool.Breakpoints, "Запрос"), (RuleTool.Scripts, "Маска") })
+    {
+        owner.Width = 1067;
+        owner.Height = 500;
+        app.ApplyTheme("Studio");
+        engine.Save(new RuleSet());
+        Call(owner, "OpenRuleList", kind);
+        var view = Field<ToolRuleList>(owner, "activeWorkspace");
+        Button Action(string caption) => view.GetVisualDescendants().OfType<Button>().Single(button =>
+            AutomationProperties.GetName(button) == caption);
+        bool Shows(string text) => view.GetVisualDescendants().OfType<TextBlock>().Any(label =>
+            label.IsEffectivelyVisible && label.Text == text);
+        Wait(() => Shows("Правил пока нет"));
+        Check(Action("Создать правило").IsEnabled && !Action("Изменить").IsEnabled && !Action("Удалить").IsEnabled,
+            $"{kind} empty list only allows creating a rule");
+        Capture($"{kind}-empty");
+        ToolRuleList.SetToolEnabled(data, kind, false);
+        engine.Save(data);
+        Wait(() => Shows("Отмечено 1 из 2") && Shows(detail));
+        var rows = view.GetVisualDescendants().OfType<ListBox>().Single(box => box.Name == "Rows");
+        var power = view.GetVisualDescendants().OfType<ToggleButton>().Single(button => button.Name == "Power");
+        Capture($"{kind}-off");
+        void KeyStroke(Control control, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+        {
+            control.Focus();
+            owner.KeyPress(key, modifiers, physical, null);
+            owner.KeyRelease(key, modifiers, physical, null);
+        }
+        KeyStroke(rows.ContainerFromIndex(0)!, Key.Space, PhysicalKey.Space);
+        Wait(() => Shows("Отмечено 0 из 2"));
+        Check(!ToolRuleList.ToolEnabled(engine.Read(), kind) && !ToolRuleList.Rules(engine.Read(), kind).First().Enabled,
+            $"{kind} toggling a rule does not enable its tool");
+        data = engine.Read();
+        foreach (var item in ToolRuleList.Rules(data, kind)) item.Enabled = true;
+        engine.Save(data);
+        Wait(() => Shows("Отмечено 2 из 2"));
+        KeyStroke(power, Key.Space, PhysicalKey.Space);
+        Wait(() => ToolRuleList.ToolEnabled(engine.Read(), kind));
+        Check(ToolRuleList.Rules(engine.Read(), kind).All(rule => rule.Enabled), $"{kind} power preserves the checked rules");
+        Capture($"{kind}-on");
+        if (kind == RuleTool.Scripts)
+        {
+            Action("Дублировать").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Wait(() => Shows("Отмечено 3 из 3") && rows.ContainerFromIndex(2) != null);
+            var copy = engine.Read().Scripts.Last();
+            Check(copy.Name.EndsWith(" (копия)") && ((ScriptRule)rows.SelectedItem!).Id == copy.Id,
+                "script duplicate is selected");
+            KeyStroke(rows.ContainerFromIndex(2)!, Key.Up, PhysicalKey.ArrowUp, RawInputModifiers.Alt);
+            Wait(() => rows.SelectedIndex == 1 && rows.ContainerFromIndex(1) != null);
+            Check(engine.Read().Scripts[1].Id == copy.Id && ((ScriptRule)rows.SelectedItem!).Id == copy.Id,
+                "script priority and selection follow the moved copy");
+        }
+        owner.Width = owner.MinWidth;
+        app.ApplyTheme("Harbor");
+        Capture($"{kind}-narrow");
+        Action("Удалить").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var confirm = owner.OwnedWindows.Single(w => w.Title == "Удалить правило?");
+        confirm.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Удалить"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        int remaining = kind == RuleTool.Scripts ? 2 : 1;
+        Wait(() => !confirm.IsVisible && rows.ItemCount == remaining);
+        Check(ToolRuleList.Rules(engine.Read(), kind).Count() == remaining, $"{kind} deletion requires confirmation");
+        Call(owner, "CloseWorkspace", view);
+    }
+    app.ApplyTheme(previous.CurrentThemeKey);
+    owner.Width = previous.Width;
+    owner.Height = previous.Height;
 }
 
 static T Field<T>(object target, string name) =>
