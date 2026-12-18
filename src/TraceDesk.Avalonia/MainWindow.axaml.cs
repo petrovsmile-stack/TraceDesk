@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -584,8 +585,8 @@ public sealed partial class MainWindow : Window
         var primary = Journal.SelectedItem as Exchange;
         var selected = primary == null ? [] : Journal.SelectedItems.OfType<Exchange>().ToArray();
         // DataGrid can replace the selection when an insertion shifts the current item's index.
-        // Reopening a cleared selection would also resize the viewport by showing the inspector.
-        preservingJournalSelection = primary != null || AutoScroll.IsChecked != true;
+        // Preserve an empty selection too so new rows cannot reopen the inspector.
+        preservingJournalSelection = true;
         try
         {
             do
@@ -597,7 +598,6 @@ public sealed partial class MainWindow : Window
             }
             while (additions.MoveNext());
 
-            if (!preservingJournalSelection) return;
             if (!ReferenceEquals(Journal.SelectedItem, primary)) Journal.SelectedItem = primary;
             if (page is { AtTop: true } top) RestoreJournalTop(top);
             if (Journal.SelectedItems.Count != selected.Length)
@@ -699,22 +699,13 @@ public sealed partial class MainWindow : Window
                 foreach (var item in matching) view.InsertSorted(item);
                 scrollToLatest |= candidates.Count != 0;
             }
-            var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
             var restore = pendingJournalRestore;
             var sort = restore?.Sort ?? Journal.CollectionView?.SortDescriptions.ToArray() ?? [];
             ClearNewJournalRows();
             visibleEntries = view;
             PublishJournalScope(scope);
             reproductionStepViewReady = viewedReproductionStep != null;
-            Journal.ItemsSource = view;
-            if (Journal.CollectionView is { } collection && !collection.SortDescriptions.SequenceEqual(sort))
-            {
-                using var sortChange = collection.DeferRefresh();
-                collection.SortDescriptions.Clear();
-                foreach (var description in sort) collection.SortDescriptions.Add(description);
-            }
-            foreach (var row in selected)
-                if (view.ContainsSorted(row)) Journal.SelectedItems.Add(row);
+            ReplaceJournalRows(view, sort);
             UpdateCounts();
             if (restore != null)
             {
@@ -733,6 +724,35 @@ public sealed partial class MainWindow : Window
                 filterUpdates = null;
                 reconcilingFilter = false;
             }
+        }
+    }
+
+    private void ReplaceJournalRows(JournalView view, DataGridSortDescription[] sort)
+    {
+        var primary = Journal.SelectedItem as Exchange;
+        var selected = Journal.SelectedItems.OfType<Exchange>().ToArray();
+        preservingJournalSelection = true;
+        try
+        {
+            Journal.ItemsSource = view;
+            if (Journal.CollectionView is { } collection && !collection.SortDescriptions.SequenceEqual(sort))
+            {
+                using var sortChange = collection.DeferRefresh();
+                collection.SortDescriptions.Clear();
+                foreach (var description in sort) collection.SortDescriptions.Add(description);
+            }
+
+            // Reapplying a sort can select the grid's current row. Keep only the user's selection.
+            Journal.SelectedItems.Clear();
+            if (primary != null && view.ContainsSorted(primary)) Journal.SelectedItems.Add(primary);
+            foreach (var row in selected)
+                if (row != primary && view.ContainsSorted(row)) Journal.SelectedItems.Add(row);
+        }
+        finally
+        {
+            preservingJournalSelection = false;
+            if (!ReferenceEquals(Journal.SelectedItem, primary) || Journal.SelectedItems.Count != selected.Length)
+                UpdateJournalSelection();
         }
     }
 

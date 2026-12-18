@@ -3957,6 +3957,77 @@ static void CheckJournalAutoScrollSelection(MainWindow owner, string? screenshot
     Check(!pending.IsVisible && VisibleRows()[0].Id == journal.ItemsSource.Cast<Exchange>().First().Id,
         "clicking the counter shows the newest request");
     autoScroll.IsChecked = true;
+
+    var inspector = owner.FindControl<Grid>("Inspector")!;
+    journal.SelectedItem = journal.ItemsSource.Cast<Exchange>().First();
+    owner.UpdateLayout();
+    Check(inspector.IsVisible, "selecting a request opens the inspector");
+    Call(owner, "ClearJournalSelection", null, new RoutedEventArgs());
+    owner.UpdateLayout();
+    Check(!inspector.IsVisible && journal.SelectedItem == null, "closing details clears the selection");
+    AddRows(223 + capacity, 1);
+    Check(journal.SelectedItem == null && !inspector.IsVisible, "a new request leaves closed details hidden");
+    AddRows(224 + capacity, capacity);
+    var latest = journal.ItemsSource.Cast<Exchange>().First();
+    Check(VisibleRows()[0].Id == latest.Id && journal.SelectedItems.Count == 0 && !inspector.IsVisible,
+        "autoscroll follows incoming requests without reopening closed details");
+    journal.SelectedItem = latest;
+    owner.UpdateLayout();
+    Check(inspector.IsVisible && title.Text == $"#{latest.Id}", "explicit selection reopens the inspector");
+
+    session.Clear();
+    Call(owner, "RefreshJournal");
+    AddRows(1, 2, "isfavorite.test");
+    AddRows(3, 1, "other.test");
+    journal.CollectionView.SortDescriptions.Add(Avalonia.Collections.DataGridSortDescription.FromPath(
+        nameof(Exchange.Started), System.ComponentModel.ListSortDirection.Ascending));
+    Call(owner, "AddJournalCondition", new JournalFilters.JournalCondition("", "URL", "содержит", "isfavorite", false));
+    owner.UpdateLayout();
+    var match = journal.ItemsSource.Cast<Exchange>().Last();
+    journal.SelectedItem = match;
+    Call(owner, "ClearJournalSelection", null, new RoutedEventArgs());
+    owner.UpdateLayout();
+
+    void ToggleCondition(string action)
+    {
+        var eye = owner.FindControl<StackPanel>("FilterTags")!.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button)?.StartsWith(action) == true);
+        eye.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        owner.UpdateLayout();
+    }
+
+    void Search(string query)
+    {
+        var previous = journal.ItemsSource;
+        if (query.Length == 0) owner.FindControl<Button>("ClearUrlSearchButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        else search.Text = query;
+        Wait(() => journal.ItemsSource != previous);
+        owner.UpdateLayout();
+    }
+
+    bool ClosedWithRows(int count) => !inspector.IsVisible && journal.SelectedItems.Count == 0 &&
+        journal.ItemsSource.Cast<Exchange>().Count() == count && journal.CollectionView.SortDescriptions.Count == 1;
+    Check(ClosedWithRows(3), "sorted journal starts with closed details and a paused condition");
+    ToggleCondition("Возобновить");
+    Check(ClosedWithRows(2), "enabling a condition keeps sorted journal details closed");
+    ToggleCondition("Приостановить");
+    Check(ClosedWithRows(3), "pausing a condition keeps sorted journal details closed");
+    autoScroll.IsChecked = false;
+    Search("isfavorite");
+    Check(ClosedWithRows(2), "typing a search keeps sorted journal details closed");
+    Search("");
+    Check(ClosedWithRows(3), "clearing a search keeps sorted journal details closed");
+    journal.SelectedItem = match;
+    Search("isfavorite");
+    Check(journal.SelectedItem == match && journal.SelectedItems.Count == 1 && title.Text == $"#{match.Id}" && inspector.IsVisible,
+        "filtering a sorted journal keeps only the manually selected matching request");
+    Search("other.test");
+    Check(ClosedWithRows(1), "filtering out the selected request closes details without selecting another row");
+    Search("");
+    Check(ClosedWithRows(3), "clearing the search does not restore an excluded selection");
+    Call(owner, "ClearSimpleFilters", null, new RoutedEventArgs());
+    journal.CollectionView.SortDescriptions.Clear();
+    autoScroll.IsChecked = true;
 }
 
 static void CheckReproductionSteps(MainWindow owner)
