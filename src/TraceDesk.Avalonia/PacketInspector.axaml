@@ -95,7 +95,7 @@
         </Grid>
       </TabItem>
       <TabItem x:Name="TimingTab" Header="Тайминги" IsVisible="False">
-        <ScrollViewer><StackPanel x:Name="TimingRows" Margin="10,8" Spacing="5" /></ScrollViewer>
+        <ScrollViewer x:Name="TimingScroll"><StackPanel x:Name="TimingRows" Margin="14,10" /></ScrollViewer>
       </TabItem>
     </TabControl>
     <Button x:Name="PacketCaption" HorizontalAlignment="Left" VerticalAlignment="Top" IsVisible="False"

@@ -237,6 +237,11 @@ try
         CheckJsonTable(owner, args.Length == 2 ? args[1] : null);
         return;
     }
+    if (args.Length == 0 || args is ["--verify-timings"] or ["--verify-timings", _])
+    {
+        TimingChecks.Run(args.Length == 2 ? args[1] : null);
+        if (args.Length != 0) return;
+    }
     if (args is ["--verify-inspector"] or ["--verify-inspector", _])
     {
         CheckInspectorTabs(owner);

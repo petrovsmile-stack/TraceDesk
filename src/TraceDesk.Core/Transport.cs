@@ -27,6 +27,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     private readonly Func<Packet, CancellationToken, Task<Packet>> handle;
     private readonly Func<string, int, ClientOrigin, Action<long>> beginTunnel;
     private readonly HttpClient upstream;
+    private readonly HttpClient diagnosticUpstream;
     private readonly TimeSpan responseTimeout;
     private readonly ConcurrentDictionary<long, Task> clients = new();
     // Independent pools keep long HTTP replies from preventing WebSocket frame delivery.
@@ -52,7 +53,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     internal ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
         Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, ClientOrigin, Action<long>> beginTunnel)
-        : this(certificates, inspectHost, handle, beginTunnel, new SocketsHttpHandler
+        : this(certificates, inspectHost, handle, beginTunnel, static () => new SocketsHttpHandler
         {
             ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
@@ -63,14 +64,21 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     internal ProxyTransport(Certificates certificates, Func<string, bool> inspectHost,
         Func<Packet, CancellationToken, Task<Packet>> handle, Func<string, int, ClientOrigin, Action<long>> beginTunnel,
-        HttpMessageHandler upstreamHandler, TimeSpan? responseTimeout = null)
+        Func<HttpMessageHandler> createHandler, TimeSpan? responseTimeout = null)
     {
         this.certificates = certificates;
         this.inspectHost = inspectHost;
         this.handle = handle;
         this.beginTunnel = beginTunnel;
         this.responseTimeout = responseTimeout ?? TimeSpan.FromMinutes(3);
-        upstream = new HttpClient(upstreamHandler) { Timeout = TimeSpan.FromMinutes(3) };
+        // PlaintextStreamFilter is fixed for the lifetime of a pooled connection.
+        // Keep Off/Basic on native streams even when switching modes mid-flight.
+        upstream = new HttpClient(createHandler()) { Timeout = TimeSpan.FromMinutes(3) };
+        var diagnosticHandler = createHandler();
+        if (diagnosticHandler is SocketsHttpHandler { PlaintextStreamFilter: null } sockets)
+            sockets.PlaintextStreamFilter = static (context, _) =>
+                ValueTask.FromResult<Stream>(new HttpTimingStream(context.PlaintextStream));
+        diagnosticUpstream = new HttpClient(diagnosticHandler) { Timeout = upstream.Timeout };
     }
 
     public void Start(int port) => Start(port, null);
@@ -448,7 +456,8 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         clock?.Diagnostics?.SetActive(clock);
         try
         {
-            received = await upstream.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            var client = clock?.Diagnostics == null ? upstream : diagnosticUpstream;
+            received = await client.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         }
         finally
         {
@@ -481,7 +490,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
             return packet;
         }
         using var data = new MemoryStream();
-        var buffer = new byte[32768];
+        var buffer = CreateResponseBuffer(length);
         int n;
         while ((n = await content.ReadAsync(buffer, token)) != 0)
         {
@@ -511,6 +520,11 @@ public sealed partial class ProxyTransport : IAsyncDisposable
 
     public static bool ResponseHasBody(string method, int status) => method != "HEAD" && status is not (204 or 205 or 304);
 
+    // Keep a non-empty buffer for the EOF check, without allocating 32 KiB
+    // for every small response. Unknown-length streams retain the full chunk.
+    private static byte[] CreateResponseBuffer(long? length) =>
+        new byte[Math.Clamp(length ?? 32768, 1, 32768)];
+
     private static async Task DeliverResponseBody(Stream destination, Stream content, Packet response, string method,
         long? length, bool keepAlive, int bodyLimit, CancellationToken token)
     {
@@ -525,7 +539,7 @@ public sealed partial class ProxyTransport : IAsyncDisposable
         {
             if (ResponseHasBody(method, response.Status))
             {
-                var buffer = new byte[32768];
+                var buffer = CreateResponseBuffer(length);
                 int count;
                 while ((count = await content.ReadAsync(buffer, token)) != 0)
                 {
@@ -595,5 +609,6 @@ public sealed partial class ProxyTransport : IAsyncDisposable
     {
         await StopAsync();
         upstream.Dispose();
+        diagnosticUpstream.Dispose();
     }
 }

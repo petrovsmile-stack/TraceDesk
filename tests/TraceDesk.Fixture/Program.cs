@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using TraceDesk.Core;
 
 if (args.Contains("--benchmark-timings")) { await TimingBenchmark.Run(args.Contains("--forward-only"), args.Contains("--tls")); return; }
+if (args.Contains("--verify-timings")) { await TimingBenchmark.CheckRequestTimings(); return; }
 if (args.Contains("--benchmark-http-keepalive")) { await TimingBenchmark.CheckKeepAliveLoad(); return; }
 if (args.Contains("--verify-repeat-intervals")) { await RequestRepeatChecks.Run(); return; }
 if (args.Contains("--verify-journal")) { await DiskJournalChecks.Run(); return; }
@@ -19,6 +20,7 @@ if (verify)
 {
     await HarCurlChecks.Run();
     await RequestRepeatChecks.Run();
+    await TimingBenchmark.CheckRequestTimings();
     await RulesChecks.RunAsync();
     await ScriptBuilderChecks.RunAsync();
     await McpChecks.RunAsync();

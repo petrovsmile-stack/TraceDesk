@@ -31,7 +31,7 @@ internal static class TransportChecks
         using var caller = new CancellationTokenSource();
         await using var transport = new ProxyTransport(certificates, _ => true,
             (_, _) => throw new NotSupportedException(), (_, _, _) => _ => { },
-            new DelayedBodyHandler(() => pipe.Reader.AsStream()), TimeSpan.FromMilliseconds(cancelFromCaller ? 10000 : 100));
+            () => new DelayedBodyHandler(() => pipe.Reader.AsStream()), TimeSpan.FromMilliseconds(cancelFromCaller ? 10000 : 100));
         try
         {
             var pending = transport.ForwardAsync(new Packet { Url = "http://example.test/slow",
@@ -52,7 +52,7 @@ internal static class TransportChecks
     private static async Task CheckDelayDeadline(Certificates certificates, RuleEngine rules)
     {
         await using var proxy = new ProxyTransport(certificates, _ => false, (_, _) => throw new NotSupportedException(),
-            (_, _, _) => _ => { }, new DelayedBodyHandler(() => new MemoryStream([1, 2, 3])), TimeSpan.FromMilliseconds(150));
+            (_, _, _) => _ => { }, () => new DelayedBodyHandler(() => new MemoryStream([1, 2, 3])), TimeSpan.FromMilliseconds(150));
         var config = new RuleSet { Delays = [new() { Pattern = "http://example.test/slow", DelayMs = 350 }] };
         rules.Save(config);
         var reply = await rules.ProcessAsync(new Packet { Url = config.Delays[0].Pattern! }, proxy.ForwardAsync, _ => { }, default);
@@ -344,7 +344,7 @@ internal static class TransportChecks
         var tunneled = new TaskCompletionSource<(string Host, int Port)>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool inspect = true;
         int captured = 0;
-        using var upstream = new SocketsHttpHandler
+        SocketsHttpHandler CreateUpstream() => new()
         {
             UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
             ConnectCallback = async (context, ct) =>
@@ -394,7 +394,7 @@ internal static class TransportChecks
                 CheckSource(origin.Application);
                 Check(origin.DeviceId == ClientOrigin.Local, "local CONNECT origin");
                 tunneled.TrySetResult((host, port));
-            }, upstream);
+            }, CreateUpstream);
             proxy.Start(0);
             await CheckPlainConnections(proxy.Port, token);
             var inspected = await ViaConnect(proxy.Port, originPort, clientCA.Root, token, reuseConnection: true);

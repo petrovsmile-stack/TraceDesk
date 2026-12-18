@@ -4,7 +4,7 @@ using TraceDesk.Core;
 
 internal static class TimingBenchmark
 {
-    private const int Parallelism = 16, Count = 256, Warmup = 48;
+    private const int Parallelism = 16, Count = 1024, Warmup = 96;
     private static readonly byte[] Payload = new byte[2048];
 
     private sealed class LocalProxy(Uri address) : IWebProxy
@@ -29,12 +29,78 @@ internal static class TimingBenchmark
 
     internal static Task CheckKeepAliveLoad() => RunOrigin(false, null, basicOnly: true);
 
+    internal static async Task CheckRequestTimings()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0));
+        await using var app = builder.Build();
+        var connections = new List<string>();
+        app.MapPost("/", async (HttpContext context) =>
+        {
+            connections.Add(context.Connection.Id);
+            await context.Request.Body.CopyToAsync(Stream.Null);
+            await Task.Delay(60);
+            context.Response.Headers["Server-Timing"] = "db;dur=7.8";
+            await context.Response.WriteAsync("ok");
+        });
+        await app.StartAsync();
+        var profile = Directory.CreateTempSubdirectory("TraceDesk-request-timing-");
+        try
+        {
+            await using (var session = new TraceSession(profile.FullName))
+            {
+                session.Start(0);
+                var request = new Packet { Url = app.Urls.Single() + "/", Method = "POST", Body = new byte[128 * 1024] };
+                foreach (var mode in new[] { TimingMode.Basic, TimingMode.Diagnostic, TimingMode.Diagnostic,
+                             TimingMode.Off, TimingMode.Diagnostic, TimingMode.Basic })
+                {
+                    session.Timings = mode;
+                    var exchange = await session.SendAsync(request);
+                    if (exchange.Response.Text != "ok" || !exchange.Response.Headers.Any(h =>
+                            h.Name.Equals("Server-Timing", StringComparison.OrdinalIgnoreCase) && h.Value == "db;dur=7.8"))
+                        throw new Exception("Response or server metrics were altered.");
+                    if (mode == TimingMode.Off && exchange.Timings != null ||
+                        mode == TimingMode.Basic && exchange.Timings is not { Request: null, Diagnostic: false })
+                        throw new Exception("Unexpected request timing details.");
+                    if (mode == TimingMode.Diagnostic)
+                    {
+                        CheckSplit(exchange);
+                        if (exchange.Timings!.Connection?.AlreadyOpen != (connections.Count != 2))
+                            throw new Exception("Incorrect diagnostic connection after a mode change.");
+                    }
+                }
+                if (connections.Count != 6 || connections[0] == connections[1] ||
+                    connections[0] != connections[3] || connections[0] != connections[5] ||
+                    connections[1] != connections[2] || connections[1] != connections[4])
+                    throw new Exception("Expected native Off/Basic and diagnostic pools with independent reuse.");
+            }
+            await using var reopened = new TraceSession(profile.FullName);
+            var saved = reopened.Snapshot().Where(r => r.Timings?.Diagnostic == true).ToArray();
+            if (saved.Length != 3 || saved.Count(r => r.Timings?.Connection?.AlreadyOpen == true) != 2)
+                throw new Exception("Missing diagnostic records or incorrect connection reuse.");
+            foreach (var row in saved) CheckSplit(row);
+            Console.WriteLine("PASS independent transport pools, send/TTFB, mode changes, POST, headers and journal reload");
+        }
+        finally { profile.Delete(true); }
+
+        static void CheckSplit(Exchange row)
+        {
+            if (row.Timings is not { Request: { } req } times || req.StartUs < 0 ||
+                req.SentUs < req.StartUs || req.FirstByteUs - req.SentUs < 45000 ||
+                req.FirstByteUs > times.Phases.Single(p => p.Stage == TimingStage.Headers).Microseconds)
+                throw new Exception($"Invalid request timing: {row.Timings?.Request}");
+        }
+    }
+
     private static async Task RunOrigin(bool forwardOnly, Certificates? ca, bool basicOnly = false)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        // Use the preferred loopback family of this host to avoid IPv6-to-IPv4 retries on cold connections.
-        var loopback = (await Dns.GetHostAddressesAsync("localhost")).First(IPAddress.IsLoopback);
+        // The proxy connects directly to IPv4 first for localhost. The TLS-only
+        // fixture uses the default handler, which follows OS address ordering.
+        var loopback = ca == null ? IPAddress.Loopback :
+            (await Dns.GetHostAddressesAsync("localhost")).First(IPAddress.IsLoopback);
         using var cert = ca?.GetServerCertificate("localhost");
         builder.WebHost.ConfigureKestrel(k => k.Listen(loopback, 0, ep => { if (cert != null) ep.UseHttps(cert); }));
         await using var app = builder.Build();
@@ -119,7 +185,7 @@ internal static class TimingBenchmark
                 using var diagnostics = ca != null && mode == TimingMode.Diagnostic ? new ConnectionDiagnostics() : null;
                 await using var secure = ca == null ? null : new ProxyTransport(ca, _ => false,
                     (_, _) => throw new NotSupportedException(), (_, _, _) => throw new NotSupportedException(),
-                    new SocketsHttpHandler { UseProxy = false, SslOptions = new() { CertificateChainPolicy = TransportChecks.Trust(ca.Root) },
+                    () => new SocketsHttpHandler { UseProxy = false, SslOptions = new() { CertificateChainPolicy = TransportChecks.Trust(ca.Root) },
                         ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator() });
                 session.Start(0);
                 int connections = 0;
@@ -134,7 +200,8 @@ internal static class TimingBenchmark
                     },
                     ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator()
                 });
-                var latencies = new double[Count];
+                int sampleCount = ca == null ? Count : 256;
+                var latencies = new double[sampleCount];
                 async Task Batch(int count, bool measured)
                 {
                     await Parallel.ForAsync(0, count, new ParallelOptions { MaxDegreeOfParallelism = Parallelism }, async (i, ct) =>
@@ -146,9 +213,10 @@ internal static class TimingBenchmark
                             var packet = new Packet { Url = uri.AbsoluteUri, Method = "GET",
                                 Clock = mode == TimingMode.Off ? null : new(diagnostics) };
                             result = (await secure.ForwardAsync(packet, ct)).Body;
-                            var connection = packet.Clock?.Finish().Connection;
+                            var timing = packet.Clock?.Finish();
+                            var connection = timing?.Connection;
                             if (mode == TimingMode.Diagnostic && connection is not ({ AlreadyOpen: true } or { TlsUs: > 0 }))
-                                throw new Exception("Missing TLS connection timing.");
+                                throw new Exception($"Missing TLS connection timing: {connection}, {timing?.Request}.");
                         }
                         else if (forwardOnly)
                             result = (await session.SendAsync(new Packet { Method = "GET", Url = uri.AbsoluteUri }, token: ct)).Response.Body;
@@ -160,15 +228,21 @@ internal static class TimingBenchmark
                 await Batch(Warmup, false);
                 session.Snapshot();
                 int warmed = connections;
+                using var process = Process.GetCurrentProcess();
+                var cpu = process.TotalProcessorTime;
+                long allocated = GC.GetTotalAllocatedBytes();
                 var wall = Stopwatch.StartNew();
-                await Batch(Count, true);
+                await Batch(sampleCount, true);
                 wall.Stop();
+                allocated = GC.GetTotalAllocatedBytes() - allocated;
+                cpu = process.TotalProcessorTime - cpu;
                 Array.Sort(latencies);
                 Console.WriteLine(FormattableString.Invariant(
-                    $"{uri.AbsolutePath} {mode} round={round+1} requests/s={Count/wall.Elapsed.TotalSeconds:F1} p50={latencies[Count/2]:F2} p95={latencies[(int)Math.Ceiling(Count*.95)-1]:F2}"));
+                    $"{uri.AbsolutePath} {mode} round={round+1} requests/s={sampleCount/wall.Elapsed.TotalSeconds:F1} p50={latencies[sampleCount/2]:F2} p95={latencies[(int)Math.Ceiling(sampleCount*.95)-1]:F2} cpu-us/req={cpu.TotalMicroseconds/sampleCount:F1} bytes/req={allocated/sampleCount}"));
                 if (!forwardOnly && secure == null)
                     Console.WriteLine($"Client-proxy connections: {warmed} during warmup, {connections - warmed} opened for {Count} measured requests.");
                 if (secure != null) return;
+                await session.StopAsync();
                 Validate(session.Snapshot(), mode, uri.AbsolutePath);
             }
             await using var reopened = new TraceSession(profile.FullName);
@@ -192,9 +266,12 @@ internal static class TimingBenchmark
                 throw new Exception("Wrong diagnostic mode.");
         }
         if (mode != TimingMode.Diagnostic) return;
+        var detailed = rows.Count(r => r.Timings!.Request != null);
+        Console.WriteLine($"Request timing samples: {detailed}/{rows.Length}");
+        if (detailed == 0) throw new Exception("No send or first-byte measurements.");
         var connections = rows.Select(r => r.Timings!.Connection).ToArray();
         if (connections.Any(c => c == null || c.TlsUs != null) ||
-            !connections.Any(c => c is { AlreadyOpen: false, TcpUs: not null, DnsUs: not null }) ||
+            !connections.Any(c => c is { AlreadyOpen: false, TcpUs: not null, DnsUs: null }) ||
             (path == "/warm" && !connections.Any(c => c!.AlreadyOpen)) ||
             (path == "/cold" && connections.Any(c => c!.AlreadyOpen)))
             throw new Exception($"Incorrect connection attribution. linked={connections.Count(c=>c!=null)}, fresh={connections.Count(c=>c is {AlreadyOpen:false})}, tcp={connections.Count(c=>c?.TcpUs!=null)}, dns={connections.Count(c=>c?.DnsUs!=null)}.");

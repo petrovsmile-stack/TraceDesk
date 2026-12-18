@@ -326,9 +326,11 @@ internal static class ScriptBuilderChecks
         await app.StartAsync();
         var trust = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
         trust.CustomTrustStore.Add(ca.Root);
-        using var handler = new SocketsHttpHandler { UseProxy = false, UseCookies = false, SslOptions = new() { CertificateChainPolicy = trust } };
         await using var transport = new ProxyTransport(ca, _ => false, (_, _) => throw new NotSupportedException(),
-            (_, _, _) => _ => { }, handler);
+            (_, _, _) => _ => { }, () => new SocketsHttpHandler
+            {
+                UseProxy = false, UseCookies = false, SslOptions = new() { CertificateChainPolicy = trust }
+            });
         foreach (var address in app.Urls)
         {
             var p = new Packet { Url = address + "/original?lang=ru",
