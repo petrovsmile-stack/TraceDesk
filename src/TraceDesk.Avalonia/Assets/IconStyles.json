@@ -13,6 +13,18 @@
     "navy": {"Light":"#164F98","Dark":"#4B93FE"}
   },
   "Icons": {
+    "ProxyManual": {
+      "Outline": [{"Path":"M20 5.2L16.8 8.4L14.9 7.9L14.4 6L17.6 2.8A5.2 5.2 0 0 0 10.9 9L3.2 16.7A2.8 2.8 0 0 0 7.2 20.7L14.9 13A5.2 5.2 0 0 0 20 5.2Z","Stroke":2}],
+      "Color": [{"Path":"M20 5.2L16.8 8.4L14.9 7.9L14.4 6L17.6 2.8A5.2 5.2 0 0 0 10.9 9L3.2 16.7A2.8 2.8 0 0 0 7.2 20.7L14.9 13A5.2 5.2 0 0 0 20 5.2Z","Stroke":2}]
+    },
+    "ProxyWindows": {
+      "Outline": [{"Path":"M3 3H11V11H3Z M13 3H21V11H13Z M3 13H11V21H3Z M13 13H21V21H13Z"}],
+      "Color": [{"Path":"M3 3H11V11H3Z M13 3H21V11H13Z M3 13H11V21H3Z M13 13H21V21H13Z"}]
+    },
+    "ProxyLocalhost": {
+      "Outline": [{"Path":"M2 3H9V10H2Z M11 3H18V10H11Z M2 12H9V19H2Z M11 12H18V19H11Z"},{"Path":"M15 10L11 14L15 18M12 14H17A4 4 0 0 1 17 22H14","Stroke":5,"Ink":"cut"},{"Path":"M15 10L11 14L15 18M12 14H17A4 4 0 0 1 17 22H14","Stroke":2.5,"Ink":"teal"}],
+      "Color": [{"Path":"M2 3H9V10H2Z M11 3H18V10H11Z M2 12H9V19H2Z M11 12H18V19H11Z"},{"Path":"M15 10L11 14L15 18M12 14H17A4 4 0 0 1 17 22H14","Stroke":5,"Ink":"cut"},{"Path":"M15 10L11 14L15 18M12 14H17A4 4 0 0 1 17 22H14","Stroke":2.5,"Ink":"teal"}]
+    },
     "Wave": {
       "Outline": [{"Path":"M2 12.7H6.4Q7.1 12.7 7.4 11.9L10 5Q10.4 4 10.7 5L13.5 18.9Q13.8 20 14.3 18.9L16.8 10.6Q17.1 9.9 18 9.9H22","Stroke":2.1}],
       "Color": [{"Path":"M2 12.7H6.4Q7.1 12.7 7.4 11.9L10 5Q10.4 4 10.7 5L13.5 18.9Q13.8 20 14.3 18.9L16.8 10.6Q17.1 9.9 18 9.9H22","Stroke":2.8,"Ink":"teal"}, {"Path":"M19.2 9.9a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0Z","Ink":"blue"}]

@@ -184,7 +184,7 @@ public sealed partial class MainWindow
             {
                 HelpTopic.Capture => Page(topic, Text(owner.CaptureGuide[0].Text),
                     Heading("Как проверить подключение"), Text(owner.CaptureGuide[2].Text),
-                    Text($"Нажмите «{StopProxyLabel}», чтобы завершить работу прокси. Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы перейти в ручной режим, отключите системный прокси через меню рядом с кнопкой «{StopProxyLabel}»."),
+                    Text($"Нажмите «{StopProxyLabel}», чтобы завершить работу прокси. Если TraceDesk подключал системный прокси, он восстановит прежние настройки. Чтобы отключить системный прокси и продолжить захват с телефона, выберите «Вручную» в меню справа от «{StopProxyLabel}»."),
                     Button("Подключить телефон", () => SelectTopic(HelpTopic.Phone))),
                 HelpTopic.Phone => phonePage,
                 HelpTopic.Https => Page(topic, Heading("Компьютер"), Text(owner.CaptureGuide[1].Text),

@@ -24,7 +24,7 @@ internal interface ISystemProxyPlatform
 public sealed class SystemProxyConnection : IDisposable
 {
     private sealed record Recovery(string Platform, SystemProxyTarget Target, Dictionary<string, string?> Original,
-        Dictionary<string, string?> Applied, bool Complete);
+        Dictionary<string, string?> Applied, bool Complete, Dictionary<string, string?>? Pending = null);
 
     private readonly string journal;
     private readonly ISystemProxyPlatform platform;
@@ -94,6 +94,62 @@ public sealed class SystemProxyConnection : IDisposable
         }
     }
 
+    public void SetCaptureLocalhost(int port, bool captureLocalhost)
+    {
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        lock (gate)
+        {
+            if (!SupportsLocalhostCapture) throw new NotSupportedException("Захват localhost доступен в Windows.");
+            if (lease == null || ActiveTarget is not { } target)
+                throw new InvalidOperationException("Системный прокси не подключён.");
+            if (CapturesLocalhost == captureLocalhost) return;
+
+            var recovery = ReadRecovery();
+            var expected = CapturesLocalhost ? platform.ForLocalhostListener(port) : platform.ForListener(port);
+            if (!recovery.Complete || recovery.Target != target || !Equal(recovery.Applied, expected))
+                throw new InvalidOperationException("Сначала восстановите прежние настройки прокси.");
+
+            // Either profile may be live if the process exits during the Windows write.
+            var next = captureLocalhost ? platform.ForLocalhostListener(port) : platform.ForListener(port);
+            Save(recovery with { Pending = next });
+            bool conflict = false;
+            try
+            {
+                conflict = !platform.TryWrite(target.Id, expected, next);
+            }
+            finally
+            {
+                // A failed notification can follow a successful settings write.
+                ConfirmCaptureMode(recovery, next, captureLocalhost, conflict);
+            }
+            if (CapturesLocalhost != captureLocalhost)
+                throw new InvalidOperationException("Система не применила настройки прокси TraceDesk.");
+        }
+    }
+
+    private void ConfirmCaptureMode(Recovery recovery, Dictionary<string, string?> next, bool captureLocalhost, bool conflict)
+    {
+        try
+        {
+            var current = conflict ? null : platform.Read(recovery.Target.Id);
+            if (current == null || (!Equal(current, next) && !Equal(current, recovery.Applied)))
+            {
+                File.Delete(journal);
+                Release();
+                throw new InvalidOperationException("Настройки прокси изменены вне TraceDesk.");
+            }
+            Save(recovery with { Applied = current });
+            if (Equal(current, next)) CapturesLocalhost = captureLocalhost;
+        }
+        catch
+        {
+            // Until the profile is confirmed, offer recovery instead of another switch.
+            ActiveTarget = null;
+            CapturesLocalhost = false;
+            throw;
+        }
+    }
+
     public ProxyRestoreResult Restore()
     {
         lock (gate)
@@ -114,14 +170,22 @@ public sealed class SystemProxyConnection : IDisposable
         }
     }
 
-    private ProxyRestoreResult RestoreCore()
+    private Recovery ReadRecovery()
     {
         var recovery = JsonSerializer.Deserialize<Recovery>(File.ReadAllText(journal))
             ?? throw new InvalidDataException("Повреждён файл восстановления прокси.");
         if (recovery.Platform != platform.Name)
             throw new InvalidDataException("Файл восстановления относится к другой платформе.");
+        return recovery;
+    }
+
+    private ProxyRestoreResult RestoreCore()
+    {
+        var recovery = ReadRecovery();
         string target = recovery.Target.Id;
         var current = platform.Read(target);
+        if (recovery.Pending is { } pending && Equal(current, pending))
+            recovery = recovery with { Applied = pending, Pending = null };
         if (!SameKeys(current, recovery.Original) || !SameKeys(current, recovery.Applied))
             throw new InvalidDataException("В файле восстановления отсутствуют настройки прокси.");
 

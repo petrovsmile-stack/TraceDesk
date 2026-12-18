@@ -263,25 +263,26 @@
                   ToolTip.Tip="Скрыть панель хостов" AutomationProperties.Name="Скрыть панель хостов">
             <local:IconGlyph x:Name="HostToggleIcon" Kind="SidebarOpen" Foreground="{DynamicResource Muted}" />
           </Button>
-          <Border Padding="1">
-            <StackPanel Orientation="Horizontal">
-              <Button x:Name="CaptureButton" Classes="tool command captureMain" Click="ToggleCapture">
-                <StackPanel Orientation="Horizontal" Spacing="6">
+          <Border x:Name="CaptureGroup" KeyDown="CaptureGroupKeyDown">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button x:Name="CaptureButton" Classes="tool command" Click="ToggleCapture"
+                      Padding="6,0" FontWeight="Normal" Background="Transparent" Foreground="{DynamicResource Ink}">
+                <StackPanel Orientation="Horizontal" Spacing="7">
                   <Panel VerticalAlignment="Center">
                     <local:IconGlyph x:Name="CaptureIcon" Kind="Play" Classes="mainAction"
                                      HorizontalAlignment="Center" Foreground="{DynamicResource Live}" />
                     <local:IconGlyph x:Name="CaptureStopIcon" Kind="CaptureStop" Classes="mainAction" IsVisible="False"
                                      HorizontalAlignment="Center" Foreground="{DynamicResource Error}" />
                   </Panel>
-                  <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" />
-                  <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
+                  <TextBlock x:Name="CaptureLabel" VerticalAlignment="Center" TextAlignment="Center" />
                 </StackPanel>
               </Button>
-              <Border x:Name="CaptureOptionsDivider" Width="1" Height="17" VerticalAlignment="Center"
-                      Background="{DynamicResource Line}" />
-              <Button x:Name="CaptureOptionsButton" Classes="tool command captureOptions" Click="OpenCaptureOptions"
-                      ToolTip.Tip="Способ подключения" AutomationProperties.Name="Способ подключения">
-                <local:IconGlyph Kind="ChevronDown" Width="13" Height="13" />
+              <Button x:Name="CaptureOptionsButton" Classes="tool command" Click="OpenCaptureOptions"
+                      Width="54" Padding="4,0" Foreground="{DynamicResource Ink}">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <local:IconGlyph x:Name="CaptureModeIcon" Width="18" Height="18" Foreground="{DynamicResource Accent}" />
+                  <local:IconGlyph x:Name="CaptureModeChevron" Kind="ChevronDown" Width="13" Height="13" />
+                </StackPanel>
               </Button>
             </StackPanel>
           </Border>

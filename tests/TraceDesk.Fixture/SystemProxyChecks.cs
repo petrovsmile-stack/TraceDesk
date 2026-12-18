@@ -59,7 +59,7 @@ internal static class SystemProxyChecks
                 Require(SystemProxyConnection.Equal(platform.Read(Target.Id), initial), "finish with the original settings");
             }
             CheckWindows(directory.FullName);
-            Console.WriteLine("PASS system proxy: apply, disconnect, concurrent instance, crash recovery, external edits and partial writes.");
+            Console.WriteLine("PASS system proxy: apply, live localhost changes, disconnect, concurrent instance, crash recovery, external edits and partial writes.");
         }
         finally
         {
@@ -79,6 +79,21 @@ internal static class SystemProxyChecks
         connection.Enable(target, 9090);
         Require(!connection.CapturesLocalhost && settings.Read() == new ProxyProfile(3, "127.0.0.1:9090", ""),
             "ordinary Windows capture applies the current-user listener with the standard bypass");
+        connection.SetCaptureLocalhost(9090, true);
+        connection.SetCaptureLocalhost(9090, true);
+        Require(settings.Writes == 2 && connection.CapturesLocalhost && settings.Read().Bypass == "<-loopback>",
+            "change the bypass in one write and ignore a repeat selection");
+        connection.SetCaptureLocalhost(9090, false);
+        Require(settings.Writes == 3 && !connection.CapturesLocalhost && settings.Read().Bypass == "" &&
+            connection.ActiveTarget == target, "return to ordinary capture without disconnecting");
+        settings.FailBeforeWrite = true;
+        Fails<IOException>(() => connection.SetCaptureLocalhost(9090, true), "write failure reported");
+        Require(!connection.CapturesLocalhost && settings.Read().Bypass == "" && connection.ActiveTarget == target,
+            "failed switch retains the earlier mode");
+        settings.FailAfterWrite = true;
+        Fails<IOException>(() => connection.SetCaptureLocalhost(9090, true), "notification failure reported");
+        Require(connection.CapturesLocalhost && settings.Read().Bypass == "<-loopback>" && connection.ActiveTarget == target,
+            "report the actual mode after Windows applied the change");
         Require(connection.Restore() == ProxyRestoreResult.Restored && settings.Read() == original,
             "Windows adapter restores flags, server and bypass");
         connection.Enable(target, 9090, captureLocalhost: true);
@@ -86,18 +101,54 @@ internal static class SystemProxyChecks
             "localhost capture applies the Windows loopback override");
         Require(connection.Restore() == ProxyRestoreResult.Restored && settings.Read() == original && !connection.CapturesLocalhost,
             "disconnect removes the loopback override and restores the original profile");
+        foreach (bool applied in new[] { false, true })
+        {
+            using (var interrupted = new SystemProxyConnection(directory, backend))
+            {
+                interrupted.Enable(target, 9090);
+                settings.FailBeforeWrite = !applied;
+                settings.FailReadBack = true;
+                Fails<IOException>(() => interrupted.SetCaptureLocalhost(9090, true), "read-back interrupted");
+                Require(interrupted.HasRecovery && interrupted.ActiveTarget == null, "uncertain state requires recovery");
+            }
+            Require(connection.Restore() == ProxyRestoreResult.Restored && settings.Read() == original,
+                "restart restores the original profile on either side of an interrupted switch");
+        }
         connection.Enable(target, 9090, captureLocalhost: true);
         var edited = new ProxyProfile(3, "edited.example.test:8888", "");
         settings.Write(edited);
         Require(connection.Restore() == ProxyRestoreResult.ChangedExternally && settings.Read() == edited,
             "Windows adapter preserves a new proxy set outside TraceDesk");
+        connection.Enable(target, 9090);
+        settings.Write(original);
+        Fails<InvalidOperationException>(() => connection.SetCaptureLocalhost(9090, true), "reject concurrent changes");
+        Require(settings.Read() == original && !connection.HasRecovery && connection.ActiveTarget == null,
+            "switching never overwrites an external profile");
     }
 
     private sealed class WindowsSettings(ProxyProfile initial) : IUserProxySettings
     {
         private ProxyProfile current = initial;
-        public ProxyProfile Read() => current;
-        public void Write(ProxyProfile state) => current = state;
+        internal int Writes { get; private set; }
+        internal bool FailBeforeWrite, FailAfterWrite, FailReadBack;
+        private bool failNextRead;
+        public ProxyProfile Read()
+        {
+            if (!failNextRead) return current;
+            failNextRead = false;
+            throw new IOException("Simulated read failure");
+        }
+
+        public void Write(ProxyProfile state)
+        {
+            Writes++;
+            failNextRead = FailReadBack;
+            FailReadBack = false;
+            bool fail = FailBeforeWrite || FailAfterWrite;
+            if (!FailBeforeWrite) current = state;
+            FailBeforeWrite = FailAfterWrite = false;
+            if (fail) throw new IOException("Simulated write failure");
+        }
     }
 
     private static void Fails<T>(Action action, string message) where T : Exception

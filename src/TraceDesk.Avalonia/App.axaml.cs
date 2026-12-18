@@ -196,8 +196,6 @@ public sealed partial class App : Application
         bool studio = theme.Key == "Studio";
         bool modern = theme.Key is "Sapphire" or "Violet";
         Resources["BrandForeground"] = Resources[modern ? "Ink" : "OnAccent"];
-        Resources["CaptureActiveBackground"] = theme.Key == "Harbor" ? Brush.Parse("#403039") : Brushes.Transparent;
-        Resources["CaptureActiveForeground"] = Resources[theme.Key == "Harbor" ? "Error" : "Ink"];
         bool signal = theme.Key == "Signal";
         Resources["SearchField"] = theme.Key switch
         {

@@ -254,9 +254,32 @@
   <Style Selector="Grid.journalToolbar Button.tool.command.inline">
     <Setter Property="Height" Value="25" />
   </Style>
-  <Style Selector="Button.captureMain.active">
-    <Setter Property="Background" Value="{DynamicResource CaptureActiveBackground}" />
-    <Setter Property="Foreground" Value="{DynamicResource CaptureActiveForeground}" />
+  <Style Selector="FlyoutPresenter.captureModes">
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="MaxWidth" Value="420" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceAlt}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="Button.captureChoice">
+    <Setter Property="Padding" Value="10,8" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="BorderThickness" Value="2" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+  </Style>
+  <Style Selector="Button.captureChoice:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+  </Style>
+  <Style Selector="Button.captureChoice.current /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
+  </Style>
+  <Style Selector="Button.captureChoice:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
   </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command.inline.compactSearchAction">
     <Setter Property="Width" Value="17" />
@@ -283,6 +306,9 @@
   <Style Selector="Grid.journalToolbar Button.tool.command:pressed /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Selection}" />
     <Setter Property="Foreground" Value="{DynamicResource SelectionInk}" />
+  </Style>
+  <Style Selector="Grid.journalToolbar Button#CaptureOptionsButton.open /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Selection}" />
   </Style>
   <Style Selector="Grid.journalToolbar Button.tool.command:disabled /template/ ContentPresenter#PART_ContentPresenter,
                    :is(Button).inspectorAction:disabled /template/ ContentPresenter#PART_ContentPresenter">

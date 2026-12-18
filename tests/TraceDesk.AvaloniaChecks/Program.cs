@@ -120,11 +120,18 @@ if (args is ["--verify-journal-toolbar"] or ["--verify-journal-toolbar", _])
         """{"Toolbar":{"Inline":{"Hosts":true,"Steps":true,"Palette":true,"Colors":true,"Layout":true,"View":true}}}""");
 if (args is ["--verify-toolbar-settings"] or ["--verify-toolbar-settings", _])
     JournalToolbarSettingsChecks.Seed(directory.FullName);
-var proxy = SystemProxyConnection.Create(directory.FullName);
+var captureTest = args is ["--verify-capture-menu"] or ["--verify-capture-menu", _];
+var testSettings = captureTest ? new CaptureTestSettings() : null;
+var proxy = testSettings != null ? new SystemProxyConnection(directory.FullName, new WindowsSystemProxy(testSettings)) : SystemProxyConnection.Create(directory.FullName);
 var owner = new MainWindow(directory.FullName, proxy);
 owner.Show();
 try
 {
+    if (captureTest)
+    {
+        CheckCaptureMenu(owner, testSettings!, args.Length == 2 ? args[1] : null);
+        return;
+    }
     if (args is ["--verify-builder"] or ["--verify-builder", _])
     {
         CheckBuilderEditor(owner, args.Length > 1 ? args[1] : null);
@@ -343,22 +350,19 @@ try
         "guide shows the configured port and where to change it");
     tour.Close();
     var capture = owner.FindControl<Button>("CaptureButton")!;
-    capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    var modes = (MenuFlyout)Avalonia.Controls.Primitives.FlyoutBase.GetAttachedFlyout(capture)!;
-    var modesOffered = modes.Items.OfType<MenuItem>().Select(AutomationProperties.GetName).ToArray();
-    Check(modes.IsOpen && owner.FindControl<TextBlock>("CaptureLabel")!.Text == "Запустить прокси"
-        && !Field<TraceSession>(owner, "session").Running && modesOffered.Contains("Запустить вручную")
-        && (proxy == null ? modesOffered.Length == 1 : modesOffered.Contains($"Подключить прокси {proxy.PlatformName}"))
-        && modesOffered.Contains("Подключить прокси Windows с localhost") == (proxy?.SupportsLocalhostCapture == true),
-        "start capture opens the applicable modes without starting the listener");
-    if (modes.Items.OfType<MenuItem>().Last().Header is StackPanel descriptions)
+    var options = owner.FindControl<Button>("CaptureOptionsButton")!;
+    Check(AutomationProperties.GetName(capture) == "Запустить прокси · Вручную" && options.IsVisible == (proxy != null),
+        "first launch is manual and only supported platforms offer settings");
+    if (proxy != null)
     {
-        var detail = (TextBlock)descriptions.Children[1];
-        Wait(() => detail.Bounds.Width > 0);
-        Check(detail.TextLayout.TextLines.Count > 1 && detail.Bounds.Height + 1 >= detail.TextLayout.Height,
-            "capture mode explains the full action across multiple lines");
+        options.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var modes = Field<Flyout>(owner, "captureMenu");
+        var offered = ((StackPanel)modes.Content!).Children.OfType<Button>().Select(AutomationProperties.GetName).ToArray();
+        Check(modes.IsOpen && !Field<TraceSession>(owner, "session").Running && offered.Contains(proxy.PlatformName)
+            && offered.Contains($"{proxy.PlatformName} + localhost") == proxy.SupportsLocalhostCapture,
+            "settings offer the applicable modes without starting the listener");
+        modes.Hide();
     }
-    modes.Hide();
     CheckCertificatePrompt(owner);
     CheckPhoneCertificateUi(owner);
     var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
@@ -539,6 +543,250 @@ static void CheckJournalFilterAppearance(MainWindow owner)
     }
 }
 
+static void CheckCaptureMenu(MainWindow owner, CaptureTestSettings settings, string? shots)
+{
+    var session = Field<TraceSession>(owner, "session");
+    var start = owner.FindControl<Button>("CaptureButton")!;
+    var options = owner.FindControl<Button>("CaptureOptionsButton")!;
+    var empty = owner.FindControl<Button>("EmptyJournalAction")!;
+    var clear = owner.FindControl<Button>("ClearJournalButton")!;
+    var mode = owner.FindControl<IconGlyph>("CaptureModeIcon")!;
+    var status = owner.FindControl<TextBlock>("CaptureState")!;
+    var original = settings.Read();
+    var directory = Field<string>(owner, "directory");
+    var app = (App)Application.Current!;
+    app.ApplyTheme("Studio");
+    Wait(() => start.Bounds.Width > 0 && mode.IsEffectivelyVisible && empty.IsEffectivelyVisible);
+
+    Flyout Menu() => Field<Flyout>(owner, "captureMenu");
+    Button[] Rows() => ((StackPanel)Menu().Content!).Children.OfType<Button>().ToArray();
+    void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        owner.KeyPress(key, modifiers, physical, null);
+        owner.KeyRelease(key, modifiers, physical, null);
+    }
+    void Click(Control control)
+    {
+        Wait(() => control.IsArrangeValid && control.Bounds.Width > 0 && control.IsEffectivelyVisible);
+        var level = TopLevel.GetTopLevel(control)!;
+        Point Center() => control.TranslatePoint(new Rect(control.Bounds.Size).Center, level)!.Value;
+        if (control is Button item && item.Classes.Contains("captureChoice"))
+            Wait(() => level.IsArrangeValid && level.InputHitTest(Center()) is Visual hit && (hit == item || item.IsVisualAncestorOf(hit)));
+        var point = Center();
+        level.MouseMove(point);
+        level.MouseDown(point, MouseButton.Left);
+        level.MouseUp(point, MouseButton.Left);
+        Wait(() => start.IsEnabled && owner.IsArrangeValid);
+    }
+    void Open()
+    {
+        Click(options);
+        Wait(() => Menu()?.IsOpen == true && Rows().All(item => item.Bounds.Width > 0));
+        Check(options.Classes.Contains("open"), "an open menu highlights the mode button");
+    }
+    void Choose(int index)
+    {
+        Click(Rows()[index]);
+        Wait(() => Menu() == null && start.IsEnabled);
+        Check(!options.Classes.Contains("open"), "closing the menu clears the mode button highlight");
+    }
+    void Shot(string name)
+    {
+        if (shots == null) return;
+        Directory.CreateDirectory(shots);
+        var timer = Stopwatch.StartNew();
+        Wait(() => timer.ElapsedMilliseconds > 300);
+        using var frame = owner.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(shots, name + ".png"));
+    }
+    void Idle(string name)
+    {
+        owner.MouseMove(new Point(5, 5));
+        Check(start.FontWeight == FontWeight.Normal && start.BorderThickness == default && options.BorderThickness == default &&
+            start.Background is ISolidColorBrush { Color.A: 0 } && options.Background is ISolidColorBrush { Color.A: 0 },
+            "both proxy buttons are borderless and transparent at rest");
+        Shot(name);
+    }
+    var fixedX = options.TranslatePoint(default, owner)!.Value.X;
+    void State(string expected, bool running)
+    {
+        string action = running ? "Остановить прокси" : "Запустить прокси";
+        Wait(() => start.IsEnabled && owner.IsArrangeValid);
+        Check(session.Running == running && status.Text == (running ? "Прокси активен · " : "Прокси остановлен · ") + expected &&
+            AutomationProperties.GetName(options) == $"Режим прокси · {expected}" && AutomationProperties.GetName(start) == $"{action} · {expected}" &&
+            (running || Equals(empty.Content, $"{action} · {expected}")) && options.TranslatePoint(default, owner)!.Value.X == fixedX,
+            $"{action} · {expected} matches the listener and preserves the mode button position");
+    }
+
+    State("Вручную", false);
+    Open();
+    Check(Rows().Select(AutomationProperties.GetName).SequenceEqual(["Вручную", "Windows", "Windows + localhost"]) &&
+        Rows()[0].Classes.Contains("current") && AutomationProperties.GetHelpText(Rows()[0])!.Contains("127.0.0.1:18123"),
+        "choice list shows the configured address and highlights manual mode");
+    Shot("manual");
+    Choose(1);
+    State("Windows", false);
+    Idle("stopped");
+    if (shots != null)
+    {
+        start.Focus(NavigationMethod.Tab);
+        Shot("keyboard-focus");
+        options.Focus(NavigationMethod.Tab);
+        Shot("mode-focus");
+        var center = start.TranslatePoint(new Rect(start.Bounds.Size).Center, owner)!.Value;
+        owner.MouseMove(center);
+        Shot("hover");
+    }
+    Open();
+    Shot("windows");
+    Choose(2);
+    State("Windows + localhost", false);
+    Open();
+    Shot("localhost");
+    Choose(0);
+    Check(original == settings.Read() && settings.Writes == 0, "stopped choices never change system settings");
+    Open();
+    Click(start);
+    State("Вручную", true);
+    Open();
+    Shot("running-manual");
+    Click(options);
+    Check(Menu() == null, "mode button closes the menu");
+    Open();
+    Choose(1);
+    State("Windows", true);
+    Idle("running");
+    var port = session.Port;
+    int writes = settings.Writes;
+    string preferences = Path.Combine(directory, "window.json");
+    var saved = File.GetLastWriteTimeUtc(preferences);
+    Open();
+    Choose(1);
+    Check(settings.Writes == writes && File.GetLastWriteTimeUtc(preferences) == saved, "choosing the current mode only dismisses the menu");
+    Open();
+    Wait(() => Rows()[1].IsFocused);
+    Press(Key.Down, PhysicalKey.ArrowDown);
+    Wait(() => Rows()[2].IsFocused);
+    Shot("running-windows");
+    Check(settings.Writes == writes && Rows()[1].Classes.Contains("current"), "focus moves without applying a choice");
+    settings.RejectWrites = true;
+    Choose(2);
+    State("Windows", true);
+    Check(File.GetLastWriteTimeUtc(preferences) == saved && settings.Read().Bypass == "", "failed localhost change preserves selection");
+    settings.RejectWrites = false;
+    Open();
+    Choose(2);
+    State("Windows + localhost", true);
+    Check(session.Port == port && settings.Read().Bypass == "<-loopback>", "live connection applies localhost on the existing listener");
+    Open();
+    Shot("running-localhost");
+    Choose(1);
+    State("Windows", true);
+    Check(session.Port == port && settings.Read().Bypass == "", "switching back removes loopback capture");
+    Open();
+    Choose(0);
+    State("Вручную", true);
+    Check(settings.Read() == original, "manual mode restores settings without stopping");
+    Click(start);
+    Open();
+    Choose(1);
+    Open();
+    int clears = 0;
+    clear.Click += (_, _) => ++clears;
+    Click(clear);
+    Check(Menu() == null && clears == 0, "clicking clear only dismisses the menu");
+    Click(empty);
+    State("Windows", true);
+    Check(settings.Read() == new ProxyProfile(3, $"127.0.0.1:{session.Port}", ""), "empty journal starts Windows without localhost");
+    Open();
+    Click(start);
+    State("Windows", false);
+    Check(settings.Read() == original, "one click stops and restores with menu open");
+    Open();
+    Choose(2);
+    Open();
+    Click(start);
+    State("Windows + localhost", true);
+    Check(settings.Read().Bypass == "<-loopback>", "one click starts the selected listener with menu open");
+    Click(start);
+    State("Windows + localhost", false);
+
+    using (var occupied = new TcpListener(IPAddress.Loopback, 18123))
+    {
+        occupied.Start();
+        Click(start);
+        State("Windows + localhost", false);
+        Check(settings.Read() == original, "a busy port leaves the system proxy untouched");
+    }
+    settings.RejectWrites = true;
+    Click(start);
+    State("Windows + localhost", false);
+    settings.RejectWrites = false;
+    using (var previous = new SystemProxyConnection(directory, new WindowsSystemProxy(settings)))
+        previous.Enable(previous.Targets().Single(), 18123);
+    Call(owner, "UpdateCaptureStatus");
+    State("Вручную", false);
+    Open();
+    Shot("recovery");
+    Click(start);
+    State("Вручную", true);
+    Open();
+    settings.RejectWrites = true;
+    Click(Rows().Single());
+    State("Вручную", true);
+    settings.RejectWrites = false;
+    Open();
+    Click(Rows().Single());
+    State("Вручную", true);
+    Check(settings.Read() == original, "retry restores the old settings without connecting Windows");
+    Click(start);
+    State("Windows + localhost", false);
+
+    owner.Width = 950;
+    foreach (var theme in new[] { "Midnight", "Harbor" })
+    {
+        app.ApplyTheme(theme);
+        Wait(() => !owner.FindControl<TextBlock>("CaptureLabel")!.IsEffectivelyVisible && mode.IsEffectivelyVisible);
+        Idle("compact-idle-" + theme);
+        options.Focus();
+        Press(Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Wait(() => Menu()?.IsOpen == true && Rows()[2].IsFocused);
+        Shot("compact-" + theme);
+        Press(Key.Up, PhysicalKey.ArrowUp);
+        Wait(() => Rows()[1].IsFocused);
+        Press(Key.Space, PhysicalKey.Space);
+        Wait(() => Menu() == null && options.IsFocused);
+        Check(mode.Kind == "ProxyWindows", "Space selects Windows and closes the menu");
+        Press(Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Wait(() => Menu()?.IsOpen == true && Rows()[1].IsFocused);
+        Press(Key.Down, PhysicalKey.ArrowDown);
+        Press(Key.Enter, PhysicalKey.Enter);
+        Wait(() => Menu() == null && options.IsFocused);
+        Check(mode.Kind == "ProxyLocalhost", "Enter chooses localhost");
+        Press(Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Wait(() => Menu()?.IsOpen == true);
+        Press(Key.Up, PhysicalKey.ArrowUp);
+        Press(Key.Escape, PhysicalKey.Escape);
+        Wait(() => Menu() == null && options.IsFocused);
+        Check(mode.Kind == "ProxyLocalhost", "Esc returns focus without applying the highlighted choice");
+    }
+    owner.Close();
+    Wait(() => !owner.IsVisible);
+    using var proxy = new SystemProxyConnection(directory, new WindowsSystemProxy(settings));
+    var reopened = new MainWindow(directory, proxy);
+    reopened.Show();
+    try
+    {
+        Check(AutomationProperties.GetName(reopened.FindControl<Button>("CaptureButton")!) == "Запустить прокси · Windows + localhost"
+            && settings.Read() == original, "restart retains launch mode without changing Windows");
+    }
+    finally
+    {
+        reopened.Close();
+        Wait(() => !reopened.IsVisible);
+    }
+}
+
 static void CheckCaptureIcons(MainWindow owner, string? shots)
 {
     var app = (App)Application.Current!;
@@ -553,8 +801,8 @@ static void CheckCaptureIcons(MainWindow owner, string? shots)
     var options = owner.FindControl<Button>("CaptureOptionsButton")!;
     var resources = app.Resources;
     Wait(() => play.Bounds.Width > 0 && play.IsEffectivelyVisible && label.IsEffectivelyVisible);
-    Check(label.Text == "Запустить прокси" && status.Text == "Прокси остановлен" &&
-        Equals(owner.FindControl<Button>("EmptyJournalAction")!.Content, label.Text),
+    Check(label.Text == "Запустить прокси" && status.Text == "Прокси остановлен · Вручную" &&
+        Equals(owner.FindControl<Button>("EmptyJournalAction")!.Content, "Запустить прокси · Вручную"),
         "the empty journal and toolbar offer the same proxy start action");
     Check(play.Kind == "Play" && play.Foreground is ISolidColorBrush startBrush &&
         startBrush.Color == ((ISolidColorBrush)resources["Live"]!).Color && !stop.IsEffectivelyVisible,
@@ -567,16 +815,10 @@ static void CheckCaptureIcons(MainWindow owner, string? shots)
     {
         owner.Width = 950;
         Wait(() => !label.IsEffectivelyVisible && capture.Bounds.Width < labeledWidth);
-        Check(play.IsEffectivelyVisible && chevron.IsEffectivelyVisible &&
-            AutomationProperties.GetName(capture) == "Запустить прокси",
-            "at a narrow width, the start button shows play and the menu chevron and keeps its accessible name");
-        capture.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        var modes = (MenuFlyout)FlyoutBase.GetAttachedFlyout(capture)!;
-        var manual = modes.Items.OfType<MenuItem>().First();
-        Check(modes.IsOpen && !session.Running && AutomationProperties.GetName(manual) == "Запустить вручную" &&
-            AutomationProperties.GetHelpText(manual) == "Укажите 127.0.0.1:18123 в настройках прокси приложения.",
-            "the compact start menu offers manual mode with the configured proxy address");
-        modes.Hide();
+        Check(play.IsEffectivelyVisible && chevron.IsEffectivelyVisible == (Field<SystemProxyConnection?>(owner, "systemProxy") != null) &&
+            AutomationProperties.GetName(capture) == "Запустить прокси · Вручную" &&
+            owner.FindControl<IconGlyph>("CaptureModeIcon")!.Kind == "ProxyManual",
+            "at a narrow width the button shows play and the mode and keeps the full accessible name");
 
         session.Start(0);
         Call(owner, "UpdateCaptureStatus");
@@ -584,9 +826,9 @@ static void CheckCaptureIcons(MainWindow owner, string? shots)
             stop.Kind == "CaptureStop" && stop.Foreground is ISolidColorBrush stopBrush &&
             stopBrush.Color == ((ISolidColorBrush)resources["Error"]!).Color,
             "capture stop uses a red rounded square");
-        Check(!label.IsEffectivelyVisible && !chevron.IsEffectivelyVisible &&
+        Check(!label.IsEffectivelyVisible && chevron.IsEffectivelyVisible == options.IsEffectivelyVisible &&
             options.IsEffectivelyVisible == (Field<SystemProxyConnection?>(owner, "systemProxy") != null) &&
-            AutomationProperties.GetName(capture) == "Остановить прокси" && status.Text == "Прокси активен · Вручную",
+            AutomationProperties.GetName(capture) == "Остановить прокси · Вручную" && status.Text == "Прокси активен · Вручную",
             "the compact stop button keeps its accessible name and the separate mode control when available");
 
         owner.Width = wideWidth;
@@ -604,7 +846,7 @@ static void CheckCaptureIcons(MainWindow owner, string? shots)
         stopping.GetAwaiter().GetResult();
         Call(owner, "UpdateCaptureStatus");
     }
-    Check(status.Text == "Прокси остановлен" && label.Text == "Запустить прокси",
+    Check(status.Text == "Прокси остановлен · Вручную" && label.Text == "Запустить прокси",
         "stopping restores the inactive proxy status and start action");
 
     void CheckToolbarArtwork(string state)
@@ -680,9 +922,10 @@ static void CheckJournalToolbarSizing(MainWindow owner)
     Check(Enumerable.Range(0, 8).All(i => bitmap.GetPixel(x, first - 1 - i) == background &&
         bitmap.GetPixel(x, after + i) == background),
         "URL search keeps eight painted background pixels above and below");
-    foreach (string name in new[] { "CaptureButton", "ClearJournalButton", "FilterButton", "ReproductionStepsButton", "ClearFiltersButton" })
+    foreach (string name in new[] { "CaptureButton", "CaptureOptionsButton", "ClearJournalButton", "FilterButton", "ReproductionStepsButton", "ClearFiltersButton" })
     {
         var button = owner.FindControl<Button>(name)!;
+        if (!button.IsEffectivelyVisible) continue;
         var edge = button.TranslatePoint(new Point(1, button.Bounds.Height / 2), owner)!.Value;
         Check(bitmap.GetPixel((int)edge.X, (int)edge.Y) == background,
             $"{name} blends into the idle toolbar");
@@ -7019,4 +7262,17 @@ static double Contrast(Color first, Color second)
     double a = Luminance(first);
     double b = Luminance(second);
     return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+}
+
+sealed class CaptureTestSettings : IUserProxySettings
+{
+    public int Writes { get; private set; }
+    public bool RejectWrites { get; set; }
+    private ProxyProfile current = new(1, "", "original");
+    public ProxyProfile Read() => current;
+    public void Write(ProxyProfile state)
+    {
+        Writes++;
+        current = RejectWrites ? throw new IOException("Test profile write failure") : state;
+    }
 }

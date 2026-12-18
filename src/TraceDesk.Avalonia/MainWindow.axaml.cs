@@ -19,7 +19,8 @@ namespace TraceDesk.Avalonia;
 public sealed partial class MainWindow : Window
 {
     private sealed record Preferences(int Port = 8888, bool InspectorOnRight = false, bool Wrap = false,
-        bool AutoScroll = true, TimingMode Timings = TimingMode.Basic, string? NetworkAddress = null);
+        bool AutoScroll = true, TimingMode Timings = TimingMode.Basic, string? NetworkAddress = null,
+        string? ProxyPlatform = null, bool CaptureLocalhost = false);
     private static readonly FilePickerFileType HarFile = new("HTTP Archive") { Patterns = ["*.har"] };
     private readonly string directory;
     private readonly string profileDirectory;
@@ -151,7 +152,7 @@ public sealed partial class MainWindow : Window
         FilterTagRegion.SizeChanged += (_, _) => UpdateFilterOverflow();
         CaptureLabel.PropertyChanged += (_, e) =>
         {
-            if (e.Property == FontSizeProperty) ApplyJournalToolbarLayout();
+            if (e.Property == FontSizeProperty || e.Property == FontFamilyProperty) ApplyJournalToolbarLayout();
         };
         UrlSearch.PropertyChanged += (_, e) =>
         {
@@ -322,13 +323,20 @@ public sealed partial class MainWindow : Window
 
     private async void ToggleCapture(object? sender, RoutedEventArgs e)
     {
+        captureMenu?.Hide();
         if (!session.Running)
         {
-            OpenCaptureOptions(sender, e);
+            await RunCaptureAction(async () =>
+            {
+                CaptureLabel.Text = "Запуск…";
+                if (StartWithSystemProxy) await ConnectSystemProxy(settings.CaptureLocalhost);
+                else await StartCaptureWithHttps();
+            });
             return;
         }
         await RunCaptureAction(async () =>
         {
+            CaptureLabel.Text = "Остановка…";
             await RestoreOwnedSystemProxy();
             await session.StopAsync();
         });
@@ -344,7 +352,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ChangeCapture(Func<Task> action)
     {
-        CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = false;
+        CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = EmptyJournalAction.IsEnabled = false;
         helpWindow?.RefreshCapture(busy: true);
         try
         {
@@ -359,7 +367,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             UpdateCaptureStatus();
-            CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = true;
+            CaptureButton.IsEnabled = CaptureOptionsButton.IsEnabled = EmptyJournalAction.IsEnabled = true;
         }
     }
 
@@ -448,7 +456,7 @@ public sealed partial class MainWindow : Window
         JournalModeButton.IsVisible = showRight && buttons.View;
         bool compact = IsJournalToolbarCompact;
         StepsLabel.IsVisible = separate && !compact;
-        CaptureLabel.IsVisible = !compact;
+        LayoutCaptureButton(compact);
         FilterLabel.IsVisible = separate || !compact;
         UpdateUrlSearchLayout();
     }
@@ -459,10 +467,8 @@ public sealed partial class MainWindow : Window
         string label = running ? StopProxyLabel : StartProxyLabel;
         CaptureIcon.IsVisible = !running;
         CaptureStopIcon.IsVisible = running;
-        CaptureModeChevron.IsVisible = !running;
         CaptureLabel.Text = label;
-        ToolTip.SetTip(CaptureButton, running ? label : "Выбрать способ запуска прокси");
-        AutomationProperties.SetName(CaptureButton, label);
+        UpdateSystemProxyState(running);
         CaptureButton.Classes.Set("active", running);
         CaptureLight.Fill = Application.Current!.Resources[running ? "Live" : "Muted"] as IBrush;
         UpdateEmptyJournal();
@@ -470,7 +476,6 @@ public sealed partial class MainWindow : Window
         Listener.Content = networkAddress ?? Address;
         ToolTip.SetTip(Listener, networkAddress == null ? "Скопировать адрес прокси" :
             $"Скопировать адрес для устройств в сети\nЛокальный прокси: {Address}");
-        UpdateSystemProxyState(running);
         helpWindow?.RefreshCapture();
     }
 
@@ -829,7 +834,7 @@ public sealed partial class MainWindow : Window
             EmptyJournalState.IsVisible ? DescribeJournalRestrictions() : "";
         ToolTip.SetTip(EmptyJournalHint, noTraffic ? null : EmptyJournalHint.Text);
         EmptyJournalAction.IsVisible = noTraffic ? !session.Running : hasSearch || hasSources || HasJournalConditions;
-        EmptyJournalAction.Content = noTraffic ? StartProxyLabel : "Показать весь журнал";
+        EmptyJournalAction.Content = noTraffic ? AutomationProperties.GetName(CaptureButton) : "Показать весь журнал";
         ResetEmptyJournalSearch.IsVisible = !noTraffic && hasSearch;
         ResetEmptyJournalFilters.IsVisible = !noTraffic && HasJournalConditions;
         ResetEmptyJournalSources.IsVisible = !noTraffic && hasSources;
