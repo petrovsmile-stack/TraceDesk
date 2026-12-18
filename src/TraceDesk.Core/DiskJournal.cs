@@ -27,6 +27,11 @@ public sealed class JournalInUseException(string directory, IOException cause)
 
 internal sealed partial class DiskJournal : IDisposable
 {
+    [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Serialization)]
+    [JsonSerializable(typeof(Metadata))]
+    [JsonSerializable(typeof(Payload))]
+    private partial class WriteContext : JsonSerializerContext { }
+
     private const int WalSizeLimit = 8 * 1024 * 1024;
     private sealed record Metadata(long Id, long? Parent, DateTimeOffset Started, long Duration, long RequestBytes,
         long ResponseBytes, string? App, string Note, bool Tunnel, bool WebSocket, string Method, string Url,
@@ -272,7 +277,7 @@ internal sealed partial class DiskJournal : IDisposable
         });
     }
 
-    private Exchange Insert(Exchange row)
+    private Exchange Insert(Exchange row, bool deferCounters = false)
     {
         var raw = row.IncomingRequest;
         var socketState = row.Socket?.ConnectionState ?? SocketConnectionState.Unknown;
@@ -291,12 +296,12 @@ internal sealed partial class DiskJournal : IDisposable
         var snapshot = row.Socket?.ReadSince(-1);
         byte[] annotation = row.Comment.Length > 0 ? JsonSerializer.SerializeToUtf8Bytes(new Annotations(row.Comment, row.Color)) : [];
         db.Execute("INSERT INTO entries(id,meta,total,socket_bytes,annotation) VALUES (?,?,?,?,?)", row.Id,
-            JsonSerializer.SerializeToUtf8Bytes(meta), snapshot?.Total ?? 0, row.Socket?.Bytes ?? 0, annotation);
+            JsonSerializer.SerializeToUtf8Bytes(meta, WriteContext.Default.Metadata), snapshot?.Total ?? 0, row.Socket?.Bytes ?? 0, annotation);
         db.Execute("INSERT INTO payloads VALUES (?,?)", row.Id, JsonSerializer.SerializeToUtf8Bytes(payload with
         {
             Request = payload.Request with { Body = [] }, Response = payload.Response with { Body = [] },
             SeparateRawBody = payload.SeparateRawBody == null ? null : []
-        }));
+        }, WriteContext.Default.Payload));
         void WriteBody(int part, byte[]? body)
         {
             if (body is { Length: > 0 }) db.Execute("INSERT INTO bodies VALUES (?,?,?)", row.Id, part, body);
@@ -309,7 +314,7 @@ internal sealed partial class DiskJournal : IDisposable
             long n = history.Total - history.Messages.Length;
             foreach (var message in history.Messages) WriteEvent(row.Id, ++n, message);
         }
-        db.Execute("UPDATE settings SET last_id=max(last_id,?),rows=rows+1 WHERE key=1",row.Id);
+        if (!deferCounters) db.Execute("UPDATE settings SET last_id=max(last_id,?),rows=rows+1 WHERE key=1",row.Id);
         var stored = MakeRow(db, meta, snapshot?.Total ?? 0, payload, socketState);
         stored.Comment = row.Comment;
         return stored;
@@ -344,11 +349,13 @@ internal sealed partial class DiskJournal : IDisposable
         {
             var added = new List<Exchange>();
             var states = new Dictionary<long, (long Total, long Bytes)>();
+            long highest = 0;
             foreach (var work in batch)
             {
                 if (work.Row is { } row)
                 {
-                    added.Add(Insert(row));
+                    highest = Math.Max(highest, row.Id);
+                    added.Add(Insert(row, deferCounters: true));
                     continue;
                 }
                 var (id, message) = work.Event!.Value;
@@ -384,6 +391,9 @@ internal sealed partial class DiskJournal : IDisposable
                 db.Execute("UPDATE entries SET total=?,socket_bytes=? WHERE id=?", total, bytes, id);
                 totals[id] = total;
             }
+            // Update before Trim, in the same transaction. Completion order may differ from ID order.
+            if (added.Count > 0)
+                db.Execute("UPDATE settings SET last_id=max(last_id,?),rows=rows+? WHERE key=1", highest, added.Count);
             return (added, totals, Trim(Limits));
         });
     }
