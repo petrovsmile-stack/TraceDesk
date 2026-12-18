@@ -364,7 +364,7 @@ try
     responseInspector.Show(new Exchange { Request = new() { Url = "http://localhost/" }, Response = new(),
         Timings = new([new(TimingStage.Headers, 1600)], true, new(null, null, null, true)) });
     Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.OfType<TextBlock>()
-        .Any(t => t.Text?.Contains("использовано открытое") == true), "warm connection is identified");
+        .Any(t => t.Text?.Contains("Уже открыто") == true), "warm connection is identified");
     responseInspector.Show(null);
     Check(responseInspector.FindControl<StackPanel>("TimingRows")!.Children.Count == 0, "selection clears timings");
     var settingsSession = Field<TraceSession>(owner, "session");
