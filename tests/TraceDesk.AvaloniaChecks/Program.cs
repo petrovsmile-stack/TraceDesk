@@ -270,7 +270,7 @@ try
         CheckCaptureIcons(owner, args.Length == 2 ? args[1] : null);
         CheckJournalToolbarSizing(owner);
         CheckJournalFilterAppearance(owner);
-        CheckJournalFilterEditor(owner);
+        CheckJournalFilterEditor(owner, args.Length == 2 ? args[1] : null);
         return;
     }
     if (args is ["--verify-journal-colors"] or ["--verify-journal-colors", _])
@@ -718,7 +718,7 @@ static void CheckRenderedCaptionBoundary(Window window, Border caption)
     app.ApplyTheme(originalTheme);
 }
 
-static void CheckJournalFilterEditor(MainWindow owner)
+static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
 {
     bool Dimmed() => owner.GetVisualDescendants().OfType<ModalScrim>().Any();
     Window Open()
@@ -1032,20 +1032,54 @@ static void CheckJournalFilterEditor(MainWindow owner)
     chip.BringIntoView();
     owner.UpdateLayout();
     var outside = searchBox.TranslatePoint(new Rect(searchBox.Bounds.Size).Center, owner)!.Value;
+    SkiaSharp.SKColor[] Corners(Border tag, string state)
+    {
+        using var frame = owner.CaptureRenderedFrame()!;
+        if (shots != null) frame.Save(Path.Combine(shots, $"filter-{state}-{app.CurrentThemeKey}.png"));
+        using var encoded = new MemoryStream();
+        frame.Save(encoded);
+        encoded.Position = 0;
+        using var pixels = SkiaSharp.SKBitmap.Decode(encoded);
+        var origin = tag.TranslatePoint(default, owner)!.Value;
+        var corners = new List<SkiaSharp.SKColor>();
+        foreach (int x in new[] { (int)origin.X, (int)(origin.X + tag.Bounds.Width) - 7 })
+        foreach (int y in new[] { (int)origin.Y, (int)(origin.Y + tag.Bounds.Height) - 7 })
+            for (int dx = 0; dx < 7; dx++)
+            for (int dy = 0; dy < 7; dy++)
+                corners.Add(pixels.GetPixel(x + dx, y + dy));
+        return corners.ToArray();
+    }
+    void CheckHoverBorder(Border tag, StackPanel buttons, string state)
+    {
+        string previousTheme = app.CurrentThemeKey;
+        foreach (string theme in new[] { "Paper", "Signal" })
+        {
+            app.ApplyTheme(theme);
+            owner.MouseMove(outside);
+            Wait(() => buttons.Opacity == 0);
+            owner.UpdateLayout();
+            var idle = Corners(tag, state);
+            owner.MouseMove(tag.TranslatePoint(new Point(3, tag.Bounds.Height / 2), owner)!.Value);
+            Wait(() => buttons.Opacity == 1 && buttons.IsHitTestVisible);
+            // Partial repaints can slightly change antialiasing on curved edges.
+            int delta = idle.Zip(Corners(tag, $"{state}-hover"), (a, b) =>
+                Math.Max(Math.Abs(a.Red - b.Red), Math.Max(Math.Abs(a.Green - b.Green), Math.Abs(a.Blue - b.Blue)))).Max();
+            Check(delta <= 4, $"hover preserves the rounded {state} filter border in {theme} (max channel change {delta})");
+        }
+        app.ApplyTheme(previousTheme);
+    }
     owner.MouseMove(outside);
     Wait(() => actions.Opacity == 0);
     var idleWidth = chip.Bounds.Width;
-    Check(caption.Text == "/alpha" && !actions.IsHitTestVisible && caption.Bounds.Right > actions.Bounds.Left,
+    Check(caption.Text == "/alpha" && caption.Opacity == 1 && !actions.IsHitTestVisible && caption.Bounds.Right > actions.Bounds.Left,
         "hidden filter actions overlap the label instead of reserving a separate column");
-    var chipPoint = chip.TranslatePoint(new Point(3, chip.Bounds.Height / 2), owner)!.Value;
-    owner.MouseMove(chipPoint);
-    Wait(() => actions.Opacity == 1 && actions.IsHitTestVisible);
-    Check(chip.Bounds.Width == idleWidth && customEye.Content is IconGlyph { Kind: "Eye" } &&
+    CheckHoverBorder(chip, actions, "active");
+    Check(chip.Bounds.Width == idleWidth && caption.Opacity == 0 && customEye.Content is IconGlyph { Kind: "Eye" } &&
         actions.Children.OfType<Button>().Last().Content is IconGlyph { Kind: "Close" },
         "hover reveals both icons without changing the filter chip width");
     owner.MouseMove(outside);
     Wait(() => actions.Opacity == 0);
-    Check(customEye.Focus(NavigationMethod.Tab) && actions.Opacity == 1,
+    Check(customEye.Focus(NavigationMethod.Tab) && actions.Opacity == 1 && caption.Opacity == 0,
         "keyboard focus reveals the filter actions without a mouse hover");
     var eyePoint = customEye.TranslatePoint(new Rect(customEye.Bounds.Size).Center, owner)!.Value;
     owner.MouseMove(eyePoint);
@@ -1060,6 +1094,9 @@ static void CheckJournalFilterEditor(MainWindow owner)
     Wait(() => ((StackPanel)pausedEye.Parent!).Opacity == 0);
     var pausedCaption = (TextBlock)((Grid)pausedEye.Parent!.Parent!).Children[0];
     var pausedChip = pausedEye.FindAncestorOfType<Border>()!;
+    CheckHoverBorder(pausedChip, (StackPanel)pausedEye.Parent!, "paused");
+    owner.MouseMove(outside);
+    Wait(() => ((StackPanel)pausedEye.Parent!).Opacity == 0);
     var originalTheme = app.CurrentThemeKey;
     foreach (string theme in new[] { "Signal", "Paper" })
     {

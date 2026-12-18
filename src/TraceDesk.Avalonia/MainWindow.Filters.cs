@@ -285,6 +285,7 @@ public sealed partial class MainWindow
             return label;
         }
         var text = Caption(140);
+        text.Classes.Add("filterTagCaption");
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(-4, 0),
             VerticalAlignment = VerticalAlignment.Center, Classes = { "filterTagActions" } };
@@ -298,7 +299,6 @@ public sealed partial class MainWindow
             Edit();
         };
         AutomationProperties.SetName(chip, $"{caption} · {hint}" + (enabled ? "" : " · на паузе"));
-        actions.Bind(StackPanel.BackgroundProperty, chip.GetObservable(Border.BackgroundProperty));
         actions.Children.Add(TagAction(enabled ? "Eye" : "EyeOff",
             enabled ? "Приостановить условие" : "Возобновить", toggle, toggles: true));
         // Even a short chip needs a double-click target between the two hover actions.

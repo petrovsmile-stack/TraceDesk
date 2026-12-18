@@ -337,7 +337,9 @@
     <Setter Property="Background" Value="{DynamicResource Selection}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
-  <Style Selector="StackPanel.filterTagActions">
+  <Style Selector="StackPanel.filterTagActions,
+                   Border.appliedFilter:pointerover TextBlock.filterTagCaption,
+                   Border.appliedFilter.keyboardFocus TextBlock.filterTagCaption">
     <Setter Property="Opacity" Value="0" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
