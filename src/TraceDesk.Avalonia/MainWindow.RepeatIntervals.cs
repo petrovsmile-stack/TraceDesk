@@ -33,26 +33,26 @@ public sealed partial class MainWindow
         SaveJournalConfiguration();
     }
 
-    private void ApplyRepeatIntervalVisibility()
+    private void ApplyRepeatIntervalVisibility(bool rebuild = false)
     {
         bool shown = journalConfig.ShowRepeatIntervals;
         RepeatIntervalsMenu.Header = shown ? "Скрыть интервалы повторов" : "Показать интервалы повторов";
         IconGlyph.SetMenuIcon(RepeatIntervalsMenu, shown ? "Clock" : "ClockOff");
         UpdateRepeatColumnTemplate();
-        if (repeatColumn != null)
-        {
-            repeatFailed = false;
-            repeatViewportChanged = true;
-            repeatWake?.TrySetResult();
-            StartRepeatIntervals();
-        }
-        else
+        if (repeatColumn == null || rebuild)
         {
             repeatCancellation?.Cancel();
             repeatChanges.Clear();
             repeatValues.Clear();
             repeatChangeCount = 0;
             repeatReset = false;
+        }
+        if (repeatColumn != null)
+        {
+            repeatFailed = false;
+            repeatViewportChanged = true;
+            repeatWake?.TrySetResult();
+            StartRepeatIntervals();
         }
         DisplayRepeatCells();
     }
@@ -159,6 +159,7 @@ public sealed partial class MainWindow
     private async Task RunRepeatIntervals(CancellationTokenSource cancellation)
     {
         var token = cancellation.Token;
+        var options = journalConfig.RepeatOptions;
         RequestRepeatIndex? index = null;
         int failures = 0;
         try
@@ -190,7 +191,7 @@ public sealed partial class MainWindow
                 {
                     var state = await Task.Run(() =>
                     {
-                        index ??= new(session.JournalPath);
+                        index ??= new(session.JournalPath, options);
                         if (reset) index.Observe(true, [], []);
                         foreach (var change in changes) index.Observe(false, change.Added, change.Removed);
                         index.Advance(token);

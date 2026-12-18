@@ -37,6 +37,7 @@ public sealed partial class MainWindow
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool ShowRepeatIntervals { get; init; }
         public int RepeatDepthMinutes { get; init; } = DefaultRepeatDepthMinutes;
+        public RequestRepeatOptions RepeatOptions { get; init; }
         public Dictionary<string, bool> RequestInspectorTabs { get; init; } = new(StringComparer.Ordinal);
         public Dictionary<string, bool> ResponseInspectorTabs { get; init; } = new(StringComparer.Ordinal);
         public string[] IncludeHosts { get; init; } = [];

@@ -24,8 +24,8 @@ internal static class RequestRepeatUiChecks
 
         const string url = "https://repeat.test/items?mode=1";
         var start = DateTimeOffset.UtcNow;
-        JournalImport.Entry Entry(int seconds, string body, int status) =>
-            new(new() { Method = "POST", Url = url, Text = body }, new() { Status = status }, start.AddSeconds(seconds), 15);
+        JournalImport.Entry Entry(int seconds, string body, int status, string address = url) =>
+            new(new() { Method = "POST", Url = address, Text = body }, new() { Status = status }, start.AddSeconds(seconds), 15);
         session.Import([Entry(0, "A", 200), Entry(3, "B", 200), Entry(12, "A", 503)], "test.har");
         wait(() => journal.ItemsSource?.Cast<Exchange>().Count() == 3);
 
@@ -60,6 +60,21 @@ internal static class RequestRepeatUiChecks
         CheckBadge("Алиас", "1ч00м");
         SetDepth(61, 60);
         wait(() => !Badges().Any());
+
+        const string otherQuery = "https://repeat.test/items?mode=2";
+        session.Import([Entry(6, "A", 200, otherQuery), Entry(10, "different", 200, otherQuery)]);
+        wait(() => journal.ItemsSource?.Cast<Exchange>().Count() == 8);
+        repeat = journal.ItemsSource!.Cast<Exchange>().Single(row => row.Response.Status == 503);
+        CheckBadge("Алиас", "12с");
+        SetMatching(true, false);
+        CheckBadge("Алиас", "9с");
+        SetMatching(true, true);
+        CheckBadge("Алиас", "2,0с");
+        SetMatching(false, true);
+        CheckBadge("Алиас", "6с");
+        SetMatching(false, false);
+        CheckBadge("Алиас", "12с");
+        Console.WriteLine("PASS saved body and query options independently regroup existing requests.");
 
         Toggle(false);
         wait(() => !journal.GetVisualDescendants().OfType<RepeatIntervalBadge>().Any());
@@ -106,6 +121,19 @@ internal static class RequestRepeatUiChecks
             dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             wait(() => !dialog.IsVisible);
+        }
+
+        void SetMatching(bool ignoreBody, bool ignoreQuery)
+        {
+            var dialog = SettingsChecks.Open(owner, "SettingsJournal");
+            SettingsChecks.Get<CheckBox>(dialog, "RepeatIgnoreBody").IsChecked = ignoreBody;
+            SettingsChecks.Get<CheckBox>(dialog, "RepeatIgnoreQuery").IsChecked = ignoreQuery;
+            SettingsChecks.Press(dialog, "Сохранить");
+            wait(() => !dialog.IsVisible);
+            using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "journal-ui.json")));
+            var saved = config.RootElement.GetProperty("RepeatOptions").Deserialize<RequestRepeatOptions>();
+            if (saved != new RequestRepeatOptions(ignoreBody, ignoreQuery))
+                throw new Exception("Repeat matching options were not persisted.");
         }
 
         void SetDepth(int previous, int next)

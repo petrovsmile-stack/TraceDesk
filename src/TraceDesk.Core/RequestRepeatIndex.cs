@@ -8,6 +8,8 @@ internal enum RequestRepeatState { Pending, First, Repeated, Incomplete, NotAppl
 
 internal readonly record struct RequestRepeatInterval(RequestRepeatState State, long PreviousId = 0, long Ticks = 0);
 
+internal readonly record struct RequestRepeatOptions(bool IgnoreBody, bool IgnoreQuery);
+
 /// <summary>Temporary index of saved HTTP requests. All access belongs to one background consumer.</summary>
 internal sealed class RequestRepeatIndex : IDisposable
 {
@@ -17,6 +19,7 @@ internal sealed class RequestRepeatIndex : IDisposable
     private const long BodyBytesPerSecond = 4L * 1024 * 1024;
     private readonly JournalDatabase journal;
     private readonly JournalDatabase index;
+    private readonly RequestRepeatOptions options;
     private readonly Dictionary<long, bool> changes = [];
     private readonly Queue<long> changeOrder = new();
     private DiskJournal.RepeatRequest[] page = [];
@@ -31,8 +34,9 @@ internal sealed class RequestRepeatIndex : IDisposable
     private bool covered;
     private long nextRead;
 
-    public RequestRepeatIndex(string journalPath)
+    public RequestRepeatIndex(string journalPath, RequestRepeatOptions options = default)
     {
+        this.options = options;
         journal = new(journalPath, readOnly: true, busyTimeout: 25);
         try
         {
@@ -169,15 +173,16 @@ internal sealed class RequestRepeatIndex : IDisposable
             StoreState(request.Id, RequestRepeatState.NotApplicable);
             return true;
         }
-        var body = DiskJournal.ReadRepeatBody(journal, request, ref bodyBytes);
+        byte[]? body = options.IgnoreBody ? [] : DiskJournal.ReadRepeatBody(journal, request, ref bodyBytes);
         if (body == null)
         {
             StoreState(request.Id, RequestRepeatState.Incomplete);
             return true;
         }
 
-        byte[] digest = RepeatDigest(request, body);
-        if (FindGroup(request, body, digest, ref bodyBytes) is not { } group) return false;
+        string url = MatchUrl(request.Url);
+        byte[] digest = RepeatDigest(request.Method, url, body);
+        if (FindGroup(request, url, body, digest, ref bodyBytes) is not { } group) return false;
         var previous = Previous(group, request.Started, request.Id);
         var next = Next(group, request.Started, request.Id);
         index.Execute("INSERT INTO repeats VALUES (?,?,?,?,?,?,?)", request.Id, request.Started, digest, group,
@@ -188,11 +193,22 @@ internal sealed class RequestRepeatIndex : IDisposable
         return true;
     }
 
-    private static byte[] RepeatDigest(DiskJournal.RepeatRequest request, byte[] body)
+    private string MatchUrl(string url)
+    {
+        if (!options.IgnoreQuery) return url;
+        int query = url.IndexOf('?');
+        if (query < 0) return url;
+        // Keep the original spelling of the path and any fragment in imported URLs.
+        int fragment = url.IndexOf('#');
+        if (fragment < 0) return url[..query];
+        return fragment < query ? url : url.Remove(query, fragment - query);
+    }
+
+    private static byte[] RepeatDigest(string requestMethod, string requestUrl, byte[] body)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var method = Encoding.UTF8.GetBytes(request.Method);
-        var url = Encoding.UTF8.GetBytes(request.Url);
+        var method = Encoding.UTF8.GetBytes(requestMethod);
+        var url = Encoding.UTF8.GetBytes(requestUrl);
         hash.AppendData(BitConverter.GetBytes(method.Length));
         hash.AppendData(method);
         hash.AppendData(BitConverter.GetBytes(url.Length));
@@ -201,7 +217,7 @@ internal sealed class RequestRepeatIndex : IDisposable
         return hash.GetHashAndReset();
     }
 
-    private long? FindGroup(DiskJournal.RepeatRequest request, byte[] body, byte[] digest, ref int bodyBytes)
+    private long? FindGroup(DiskJournal.RepeatRequest request, string url, byte[] body, byte[] digest, ref int bodyBytes)
     {
         long after = 0;
         for (int attempt = 0; attempt < 8; attempt++)
@@ -220,8 +236,10 @@ internal sealed class RequestRepeatIndex : IDisposable
                 Remove(id);
                 continue;
             }
-            if (peer.Method == request.Method && peer.Url == request.Url && peer.BodyBytes == request.BodyBytes)
+            if (peer.Method == request.Method && MatchUrl(peer.Url) == url &&
+                (options.IgnoreBody || peer.BodyBytes == request.BodyBytes))
             {
+                if (options.IgnoreBody) return group;
                 var savedBody = DiskJournal.ReadRepeatBody(journal, peer, ref bodyBytes);
                 if (savedBody == null && !Exists(id))
                 {

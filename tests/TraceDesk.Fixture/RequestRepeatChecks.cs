@@ -32,6 +32,10 @@ internal static class RequestRepeatChecks
             Check(9, RequestRepeatState.NotApplicable);
             Check(10, RequestRepeatState.Repeated, 1, 0);
 
+            await CheckOptions(new(IgnoreBody: true, IgnoreQuery: false), 3, 0);
+            await CheckOptions(new(IgnoreBody: false, IgnoreQuery: true), 2, 5);
+            await CheckOptions(new(IgnoreBody: true, IgnoreQuery: true), 2, 3);
+
             _ = session.TakeViewChanges();
             session.Import([Entry(8)]);
             await Apply();
@@ -66,6 +70,15 @@ internal static class RequestRepeatChecks
             Check(13, RequestRepeatState.First);
             Check(14, RequestRepeatState.Repeated, 13, 1);
             Check(15, RequestRepeatState.Incomplete);
+            session.Import([
+                Entry(24, address), Entry(25, address + "%3Fa=1"), Entry(26, "https://other.test/items"),
+                Entry(27, address + "?page=2&size=10", "longer body")
+            ]);
+            using var relaxed = new RequestRepeatIndex(session.JournalPath, new(IgnoreBody: true, IgnoreQuery: true));
+            await Drain(relaxed);
+            if (relaxed.Read(16).PreviousId != 15 || relaxed.Read(17).State != RequestRepeatState.First ||
+                relaxed.Read(18).State != RequestRepeatState.First || relaxed.Read(19).PreviousId != 16)
+                throw new Exception("Ignoring body and query must retain the host and the exact encoded path.");
             Console.WriteLine("PASS repeat intervals: full URL and body, history, late rows, deletion, tie breaking, and reset.");
 
             async Task Apply()
@@ -75,13 +88,24 @@ internal static class RequestRepeatChecks
                 await Drain();
             }
 
-            async Task Drain()
+            async Task CheckOptions(RequestRepeatOptions options, long previousForOne, long previousForTwo)
             {
+                using var custom = new RequestRepeatIndex(session.JournalPath, options);
+                await Drain(custom);
+                if (custom.Read(1).PreviousId != previousForOne || custom.Read(2).PreviousId != previousForTwo ||
+                    custom.Read(4).State != RequestRepeatState.First || custom.Read(9).State != RequestRepeatState.NotApplicable ||
+                    custom.Read(8).State != (options.IgnoreBody ? RequestRepeatState.Repeated : RequestRepeatState.Incomplete))
+                    throw new Exception($"Unexpected repeat groups for {options}.");
+            }
+
+            async Task Drain(RequestRepeatIndex? target = null)
+            {
+                target ??= index;
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                while (index.HasWork)
+                while (target.HasWork)
                 {
-                    index.Advance(deadline.Token);
-                    if (index.HasWork) await Task.Delay(10, deadline.Token);
+                    target.Advance(deadline.Token);
+                    if (target.HasWork) await Task.Delay(10, deadline.Token);
                 }
             }
 

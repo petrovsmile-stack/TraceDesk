@@ -197,6 +197,22 @@ internal static class SettingsChecks
             "The per-body limit defaults to 1 MiB and fits the compact storage page");
         bodyLimit.Value = 64;
         Check(save.IsEnabled, "Changing just the body limit enables Save");
+        dialog.Width = 440;
+        dialog.Height = 500;
+        picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(x => Equals(x.Content, "Журнал"));
+        var narrowBody = Get<CheckBox>(dialog, "RepeatIgnoreBody");
+        var narrowQuery = Get<CheckBox>(dialog, "RepeatIgnoreQuery");
+        wait(() => dialog.ClientSize == new Size(440, 500) && narrowQuery.Bounds.Width > 0 &&
+            narrowQuery.Bounds.Top >= narrowBody.Bounds.Bottom);
+        narrowQuery.BringIntoView();
+        dialog.UpdateLayout();
+        Check(narrowQuery.Bounds.Width <= scroll.Viewport.Width && narrowBody.Bounds.Width <= scroll.Viewport.Width,
+            "The repeat options stack and fit at large scale");
+        if (shots != null)
+        {
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, "journal-repeats-narrow.png"));
+        }
         picker.SelectedIndex = 0;
         Press(dialog, "Отмена");
         wait(() => !dialog.IsVisible && Scrim(owner) == null);
@@ -237,6 +253,29 @@ internal static class SettingsChecks
         Click(Get<Button>(dialog, "SettingsJournal"));
         var depth = Get<NumericUpDown>(dialog, "RepeatDepthMinutes");
         depth.Value = 25;
+        var ignoreBody = Get<CheckBox>(dialog, "RepeatIgnoreBody");
+        var ignoreQuery = Get<CheckBox>(dialog, "RepeatIgnoreQuery");
+        Check(ignoreBody.IsChecked == false && ignoreQuery.IsChecked == false, "Repeat matching is strict by default");
+        wait(() => ignoreBody.Bounds.Width > 0 && dialog.GetVisualDescendants().OfType<CheckBox>()
+            .Any(box => Equals(box.Content, "Включать в журнал") && box.IsFocused));
+        Check(ignoreBody.Focus(NavigationMethod.Tab), "The repeat body option receives focus");
+        dialog.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        dialog.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+        Check(ignoreBody.IsChecked == true && ignoreQuery.IsChecked == false, "Space toggles only the focused repeat option");
+        dialog.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        dialog.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        Check(ignoreQuery.IsFocused, "Tab reaches the URL query option");
+        if (shots != null)
+        {
+            string entryTheme = app.CurrentThemeKey;
+            foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+            {
+                app.ApplyTheme(theme);
+                using var frame = dialog.CaptureRenderedFrame()!;
+                frame.Save(Path.Combine(shots, $"journal-repeats-{theme}.png"));
+            }
+            app.ApplyTheme(entryTheme);
+        }
         Click(Get<Button>(dialog, "SettingsConnection"));
         Check(Get<NumericUpDown>(dialog, "ProxyPort").Value == 18124, "Navigation preserves the connection draft");
         string originalTheme = app.CurrentThemeKey;
@@ -260,7 +299,8 @@ internal static class SettingsChecks
         Check(Get<NumericUpDown>(dialog, "ProxyPort").Value == originalPort, "Cancel discarded the port change");
         Click(Get<Button>(dialog, "SettingsJournal"));
         depth = Get<NumericUpDown>(dialog, "RepeatDepthMinutes");
-        Check(depth.Value == 60, "Cancel discarded changes across sections");
+        Check(depth.Value == 60 && Get<CheckBox>(dialog, "RepeatIgnoreBody").IsChecked == false,
+            "Cancel discarded changes across sections");
         depth.Value = 12;
         var include = dialog.GetVisualDescendants().OfType<TextBox>()
             .Single(x => AutomationProperties.GetName(x) == "Список включённых хостов");

@@ -369,18 +369,29 @@ public sealed partial class MainWindow
         var lists = SettingsPair(HostList(includeEnabled, include), HostList(excludeEnabled, exclude));
         var depth = SettingsNumber("RepeatDepthMinutes");
         depth.Value = journalConfig.RepeatDepthMinutes;
+        static CheckBox RepeatOption(string name, string label, bool enabled)
+        {
+            var box = new CheckBox { Name = name, Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, IsChecked = enabled };
+            AutomationProperties.SetName(box, label);
+            return box;
+        }
+        var ignoreBody = RepeatOption("RepeatIgnoreBody", "Не учитывать тело запроса", journalConfig.RepeatOptions.IgnoreBody);
+        var ignoreQuery = RepeatOption("RepeatIgnoreQuery", "Не учитывать параметры URL", journalConfig.RepeatOptions.IgnoreQuery);
+        RequestRepeatOptions ReadRepeatOptions() => new(ignoreBody.IsChecked == true, ignoreQuery.IsChecked == true);
         const string depthTitle = "Глубина поиска повторов, мин";
         var panel = new StackPanel { Spacing = 13, Children =
         {
             SettingsHeading("Хосты для записи"), lists,
             Note("По одному хосту на строку. Если первый список пуст или отключён, в журнал попадут запросы ко всем хостам, кроме исключённых. Исключения имеют приоритет."),
             SettingsDivider(), Field(depthTitle, depth),
+            SettingsPair(ignoreBody, ignoreQuery),
             Note("Чтобы включить поиск повторов, выберите «Вид → Показать интервалы повторов».\n" +
                  "Период поиска отсчитывается назад от начала каждого запроса."),
             SettingsDivider(), toolbar
         }};
         string? initialInclude = include.Text, initialExclude = exclude.Text;
         bool Dirty() => CurrentToolbarSettings != journalConfig.Toolbar ||
+            ReadRepeatOptions() != journalConfig.RepeatOptions ||
             SettingsNumberChanged(depth, journalConfig.RepeatDepthMinutes) ||
             includeEnabled.IsChecked != journalConfig.IncludeHostsEnabled || excludeEnabled.IsChecked != journalConfig.ExcludeHostsEnabled ||
             include.Text != initialInclude || exclude.Text != initialExclude;
@@ -392,15 +403,18 @@ public sealed partial class MainWindow
                 IncludeHosts = SettingsHosts(include), ExcludeHosts = SettingsHosts(exclude),
                 IncludeHostsEnabled = includeEnabled.IsChecked == true, ExcludeHostsEnabled = excludeEnabled.IsChecked == true,
                 RepeatDepthMinutes = (int)depth.Value!.Value,
+                RepeatOptions = ReadRepeatOptions(),
                 Toolbar = CurrentToolbarSettings
             };
             bool depthChanged = next.RepeatDepthMinutes != journalConfig.RepeatDepthMinutes;
+            bool matchingChanged = next.RepeatOptions != journalConfig.RepeatOptions;
             WriteJournalConfiguration(next);
             journalConfig = next;
             initialInclude = include.Text;
             initialExclude = exclude.Text;
             SetJournalHostPolicy();
-            if (depthChanged) DisplayRepeatCells();
+            if (matchingChanged) ApplyRepeatIntervalVisibility(rebuild: true);
+            else if (depthChanged) DisplayRepeatCells();
         }
         return new(panel, Dirty, () => ValidateSettingsNumber(depth, depthTitle), Save, includeEnabled);
     }
