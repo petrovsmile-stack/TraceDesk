@@ -5593,16 +5593,18 @@ static void CheckJournalWebSocketIndicator(MainWindow owner)
         Wait(() => grid.ItemsSource.Cast<Exchange>().Contains(live));
         grid.SelectedItem = live;
         grid.ScrollIntoView(live, column);
-        Wait(() => FindStatus(live) is { } badge && Indicator(badge).IsEffectivelyVisible);
+        column.Width = new DataGridLength(column.MinWidth);
+        resources["SecondaryFontSize"] = 19d;
+        // A pending filter reset can replace the row during layout.
+        owner.UpdateLayout();
+        Wait(() => FindStatus(live) is { IsArrangeValid: true } badge
+            && Indicator(badge) is { IsEffectivelyVisible: true, IsArrangeValid: true }
+            && badge.GetVisualDescendants().OfType<TextBlock>().Any(text => text.FontSize == 19));
         var status = FindStatus(live)!;
         var indicator = Indicator(status);
         Check(indicator.Kind == "Connect" && Equals(ToolTip.GetTip(status), "WebSocket открыт"),
             "an open WebSocket shows a plug beside the HTTP status");
 
-        column.Width = new DataGridLength(column.MinWidth);
-        resources["SecondaryFontSize"] = 19d;
-        Wait(() => status.GetVisualDescendants().OfType<TextBlock>().Any(text => text.FontSize == 19));
-        owner.UpdateLayout();
         var cell = status.FindAncestorOfType<DataGridCell>()!;
         Check(indicator.Bounds.Width == 14 && indicator.TranslatePoint(new Point(14, 0), cell)!.Value.X <= cell.Bounds.Width,
             "the plug fits the original minimum status column width at the largest font size");
