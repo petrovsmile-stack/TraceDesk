@@ -363,7 +363,7 @@ try
             "settings offer the applicable modes without starting the listener");
         modes.Hide();
     }
-    CheckCertificatePrompt(owner);
+    CheckCertificatePrompt(owner, directory.FullName);
     CheckPhoneCertificateUi(owner);
     var responseInspector = owner.FindControl<PacketInspector>("ResponseInspector")!;
     var timingTab = responseInspector.FindControl<TabItem>("TimingTab")!;
@@ -2034,13 +2034,14 @@ static void CheckLivePhoneHelp(MainWindow owner)
     }
 }
 
-static void CheckCertificatePrompt(MainWindow owner)
+static void CheckCertificatePrompt(MainWindow owner, string directory)
 {
-    var session = Field<TraceSession>(owner, "session");
-    var method = typeof(MainWindow).GetMethod("UnlockHttpsCertificate", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    using var certificates = new Certificates(directory, requiresPassphrase: true);
+    var store = CertificatePasswordStore.Create(directory, Guid.NewGuid().ToString("N"));
     foreach (bool skip in new[] { false, true })
     {
-        var result = (Task<bool>)method.Invoke(owner, [owner, true, null])!;
+        var result = owner.RequestCertificateUnlock(owner, certificates, password => certificates.Unlock(password),
+            store, startingCapture: true);
         var dialog = owner.OwnedWindows.Single(w => w.Title == "Создать сертификат HTTPS");
         var controls = dialog.GetVisualDescendants().ToList();
         Check(controls.OfType<CheckBox>().Any(c => Equals(c.Content, "Запомнить в Связке ключей macOS")) == OperatingSystem.IsMacOS(),
@@ -2048,7 +2049,7 @@ static void CheckCertificatePrompt(MainWindow owner)
         controls.OfType<Button>().Single(b => Equals(b.Content, skip ? "Начать без расшифровки HTTPS" : "Отмена"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Wait(() => result.IsCompleted);
-        Check(result.GetAwaiter().GetResult() == skip && !session.Certificates.HasStoredAuthority,
+        Check(result.GetAwaiter().GetResult() == skip && !certificates.HasStoredAuthority,
             "skipping and cancelling are distinct and neither creates a certificate");
     }
 }
