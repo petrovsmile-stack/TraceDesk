@@ -60,6 +60,8 @@ internal static class SettingsChecks
         }
 
         var app = (App)Application.Current!;
+        // Headless startup skips OpenJournal, which normally loads the palette.
+        app.ApplyTheme(app.CurrentThemeKey);
         owner.Activate();
         owner.UpdateLayout();
         var settings = owner.FindControl<MenuItem>("SettingsMenu")!;

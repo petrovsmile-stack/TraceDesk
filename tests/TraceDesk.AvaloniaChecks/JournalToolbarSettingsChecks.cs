@@ -128,7 +128,10 @@ internal static class JournalToolbarSettingsChecks
         session.Import([new(new() { Url = url, Method = "GET" }, new() { Status = 502 }, now.AddSeconds(-3), 1045),
             new(new() { Url = url, Method = "GET" }, new() { Status = 200 }, now.AddSeconds(-1), 857)]);
         wait(() => journal.ItemsSource.Cast<Exchange>().Count() == 1 && search.Bounds.Width == 190);
-        Check(region.Bounds.Width > 290 && !extra.IsVisible && counter.Text == "3" && !Btn("JournalColorButton").IsVisible,
+        Check(strip.IsEffectivelyVisible && Math.Abs(Top(strip) - Top(search)) <= 1
+            && tags.Children.Count == 3 && tags.Children.All(tag => tag.IsEffectivelyVisible && tag.Bounds.Width > 0
+                && tag.Bounds.Left >= strip.Offset.X - 0.5 && tag.Bounds.Right <= strip.Offset.X + strip.Viewport.Width + 0.5)
+            && !extra.IsVisible && counter.Text == "3" && !Btn("JournalColorButton").IsVisible,
             $"Legacy profile defaults to one row and three complete filters in {region.Bounds.Width} DIP");
         CheckResetPosition();
         Shot(owner, "toolbar-inline");
