@@ -173,6 +173,8 @@ internal sealed partial class ScriptBuilderEditor
 
     private void ShowFields()
     {
+        changeField.IsVisible = sample != null;
+        changeField.IsEnabled = available.Count > 0;
         if (sample == null || treeSample != sample || treeStage != current)
         {
             treeFields = null;
@@ -286,9 +288,17 @@ internal sealed partial class ScriptBuilderEditor
             current.Related.GetValueOrDefault(Address.Of(f))?.Contains(x.i) == true).Select(x => x.i).ToArray();
         var condition = Button("В условие", () => AddCondition(ConditionField(f)));
         condition.IsEnabled = current.Active != null && sample != null;
-        if (current.NewStep != null)
+        if (current.NewStep is { } draft)
         {
-            fieldCommands.Children.Add(condition);
+            var target = available.FirstOrDefault(x => SameField(f, x));
+            if (target == null || AutomaticHeader(target) || IsTarget(draft, target))
+                fieldCommands.Children.Add(condition);
+            else
+            {
+                var use = Button("Сменить поле", () => ChangeTarget(draft, target), primary: true);
+                ToolTip.SetTip(use, $"Сменить поле подмены на {FieldLabel(target)}");
+                fieldCommands.Children.Add(new WrapPanel { ItemSpacing = 5, LineSpacing = 3, Children = { use, condition } });
+            }
             return;
         }
         var change = references.Length == 0 ? Button("Изменить", () => Begin(f), primary: true, icon: "Add") :
@@ -320,7 +330,61 @@ internal sealed partial class ScriptBuilderEditor
         }
     }
 
-    private async Task<BuilderField?> PickField(bool sent, BuilderTarget? restrict = null, BuilderField[]? records = null)
+    private static bool IsTarget(BuilderStep step, BuilderField field) =>
+        step.Target == field.Target && MatchesName(field, step.Name) && step.Occurrence == field.Occurrence;
+
+    private async void PickTarget(BuilderTarget? restrict = null)
+    {
+        if (current.Active is not { } step) return;
+        if (await PickField(false, restrict, forTarget: true) is { } field)
+            ChangeTarget(step, field);
+    }
+
+    private async void ChangeTarget(BuilderStep step, BuilderField field)
+    {
+        if (disposed || current.Active != step || IsTarget(step, field)) return;
+        if (step.Filter != null || step.Conditions.Any(c => c.Source == BuilderSource.Item))
+        {
+            var panel = new StackPanel { Margin = new Thickness(14), Spacing = 10 };
+            var dialog = new Window { Title = "Сменить поле", Width = 440, SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel };
+            panel.Children.Add(Note("При смене поля снимутся отбор и условия по полям записи массива. Остальные условия сохранятся."));
+            panel.Children.Add(Row(Button("Отмена", () => dialog.Close(false)),
+                Button("Сменить поле", () => dialog.Close(true), primary: true)));
+            if (!await WindowChrome.ShowDialog<bool>(dialog, owner, "Script") || disposed || current.Active != step) return;
+            step.Filter = null;
+            step.Conditions.RemoveAll(c => c.Source == BuilderSource.Item);
+            if (step.Conditions.Count == 0) step.Mode = BuilderMode.Always;
+        }
+
+        pendingScope.Remove(step);
+        pinnedRecords.Remove(step);
+        step.Target = field.Target;
+        step.Name = field.Name;
+        if (!Operations(field.Target).Contains(step.Operation))
+        {
+            step.Operation = BuilderOperation.Set;
+            ClearReplacement(step);
+        }
+        step.Occurrence = step.Operation == BuilderOperation.Add ? 0 : field.Occurrence;
+        if (step.Operation != BuilderOperation.Append)
+            step.ValueType = Typed(step) ? ReplacementType(field) : "String";
+        if (Member(step)?.Index != null && step.Operation == BuilderOperation.Set)
+        {
+            pendingScope.Add(step);
+            advanced = null;
+        }
+        draftSource = current.NewStep != null ? field : null;
+        RevealActive();
+        selectedField = field;
+        Rebuild(true);
+        ShowPreviousValue(step, field, null, current.PreviewIndex);
+        formScroll.Offset = default;
+        changeField.Focus(NavigationMethod.Tab);
+    }
+
+    private async Task<BuilderField?> PickField(bool sent, BuilderTarget? restrict = null, BuilderField[]? records = null,
+        bool forTarget = false)
     {
         var source = records ?? (sent ? prepared : available);
         var query = Input("", "Поиск по полям");
@@ -351,7 +415,7 @@ internal sealed partial class ScriptBuilderEditor
         void Filter()
         {
             string text = query.Text?.Trim() ?? "";
-            var matches = source.Where(f => (!restrict.HasValue || f.Target == restrict) &&
+            var matches = source.Where(f => (!restrict.HasValue || f.Target == restrict) && (!forTarget || !AutomaticHeader(f)) &&
                 (text.Length == 0 || FieldLabel(f).Contains(text, StringComparison.OrdinalIgnoreCase)
                  || f.Value.Contains(text, StringComparison.OrdinalIgnoreCase))).ToArray();
             list.ItemsSource = matches;

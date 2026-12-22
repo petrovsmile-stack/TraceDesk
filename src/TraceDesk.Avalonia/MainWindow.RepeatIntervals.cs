@@ -151,7 +151,6 @@ public sealed partial class MainWindow
     private void DisplayRepeatCell(RepeatIntervalBadge cell)
     {
         var value = !repeatFailed && cell.ColumnName == RepeatBadgeColumn ? repeatValues.GetValueOrDefault(cell.Id) : default;
-        // If the closest earlier match is outside the window, all other matches are older.
         long depth = journalConfig.RepeatDepthMinutes * TimeSpan.TicksPerMinute;
         cell.Display(value.Ticks <= depth ? value : default);
     }
@@ -160,6 +159,7 @@ public sealed partial class MainWindow
     {
         var token = cancellation.Token;
         var options = journalConfig.RepeatOptions;
+        int windowMinutes = journalConfig.RepeatWindowMinutes;
         RequestRepeatIndex? index = null;
         int failures = 0;
         try
@@ -174,8 +174,10 @@ public sealed partial class MainWindow
                 if (!hasWork && !repeatReset && repeatChanges.Count == 0 && !repeatViewportChanged)
                 {
                     repeatWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    await repeatWake.Task.WaitAsync(token);
+                    // The oldest match can expire even if capture has stopped.
+                    await Task.WhenAny(repeatWake.Task, Task.Delay(1000, token));
                     repeatWake = null;
+                    token.ThrowIfCancellationRequested();
                 }
 
                 bool reset = repeatReset;
@@ -191,10 +193,10 @@ public sealed partial class MainWindow
                 {
                     var state = await Task.Run(() =>
                     {
-                        index ??= new(session.JournalPath, options);
+                        index ??= new(session, windowMinutes, options);
                         if (reset) index.Observe(true, [], []);
                         foreach (var change in changes) index.Observe(false, change.Added, change.Removed);
-                        index.Advance(token);
+                        index.Advance(DateTimeOffset.UtcNow, token);
                         var values = index.IsCovered && visible.Length != 0 && (viewportChanged || index.Revision != displayedRevision)
                             ? visible.ToDictionary(id => id, index.Read) : null;
                         return (index.HasWork, index.IsCovered, index.Revision, Visible: values);
@@ -202,6 +204,11 @@ public sealed partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     failures = 0;
                     hasWork = state.HasWork;
+                    if (covered && !state.IsCovered)
+                    {
+                        repeatValues.Clear();
+                        DisplayRepeatCells();
+                    }
                     if (state.IsCovered && (!covered || reset)) repeatViewportChanged = true;
                     covered = state.IsCovered;
                     if (state.Visible is { } values)

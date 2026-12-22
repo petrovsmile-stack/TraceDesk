@@ -68,7 +68,8 @@ public sealed partial class MainWindow
         {
             var group = filterGroups[i];
             int index = Array.FindIndex(group.Conditions, item => item.Field == condition.Field &&
-                item.Operator == condition.Operator && item.Value.Equals(condition.Value, StringComparison.OrdinalIgnoreCase));
+                item.Operator == condition.Operator && item.Value.Equals(condition.Value, StringComparison.OrdinalIgnoreCase) &&
+                item.EndValue == condition.EndValue);
             if (index < 0) continue;
             if (!group.Conditions[index].Enabled) ChangeCondition(i, index, remove: false);
             return;
@@ -113,7 +114,7 @@ public sealed partial class MainWindow
             {
                 int index = conditionIndex;
                 var condition = conditions[index];
-                if (string.IsNullOrWhiteSpace(condition.Value)) continue;
+                if (!condition.HasValue) continue;
                 AddFilterTag(condition.TagCaption, condition.Enabled, $"{groupCaption}: {condition.Description}",
                     () => ChangeCondition(group, index, remove: true), () => ChangeCondition(group, index, remove: false),
                     (group, index));
@@ -360,7 +361,7 @@ public sealed partial class MainWindow
         var updated = remove ? group.Conditions.Where((_, index) => index != conditionIndex).ToArray()
             : group.Conditions.Select((item, index) => index == conditionIndex ? condition with { Enabled = !condition.Enabled } : item).ToArray();
         var groups = filterGroups.Select((item, index) => index == groupIndex ? group with { Conditions = updated } : item).ToArray();
-        if (!remove && updated[conditionIndex].HasInvalidDuration)
+        if (!remove && updated[conditionIndex].HasInvalidValue)
         {
             OpenFilterEditor(CurrentFilter() with { Groups = groups }, (groupIndex, conditionIndex));
             return;

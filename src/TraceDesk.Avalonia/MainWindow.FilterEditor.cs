@@ -175,7 +175,7 @@ public sealed partial class MainWindow
         string? draftPreset = journalConfig.AppliedFilterSetName;
         Action<JournalFilterSet>? refreshPreset = null;
         JournalFilterSet Read() => new JournalFilterSet(pausedMethod != 0 ? pausedMethod : method.SelectedIndex, 0, cards.Select(card => card.Read())
-            .Select(g => g with { Conditions = g.Conditions.Where(c => !string.IsNullOrWhiteSpace(c.Value) || c.Name.Length > 0).ToArray() })
+            .Select(g => g with { Conditions = g.Conditions.Where(c => c.HasValue || c.Name.Length > 0).ToArray() })
             .Where(g => g.Conditions.Length > 0 || g.Name.Length > 0).ToArray(),
             protocols.Where(p => p.Value.IsChecked != false).Select(p => p.Key).ToArray(),
             statuses.Where(s => s.Value.IsChecked != false).Select(s => s.Key).ToArray(), matchAny,
@@ -206,7 +206,7 @@ public sealed partial class MainWindow
         {
             if (loading || closed) return;
             var draft = Read();
-            apply.IsEnabled = !draft.HasInvalidDuration;
+            apply.IsEnabled = !draft.HasInvalidValue;
             resetQuick.IsEnabled = draft.Method != 0 || quickChips.Any(chip => chip.IsChecked != false);
             resetConditions.IsEnabled = matchAny || cards.Count != 1 || cards.Any(card => card.HasEdits);
             resetAll.IsEnabled = resetQuick.IsEnabled || resetConditions.IsEnabled || draftPreset != null;
@@ -223,7 +223,7 @@ public sealed partial class MainWindow
             result.Classes.Remove("noMatches");
             result.Classes.Remove("error");
             ToolTip.SetTip(result, null);
-            if (draft.HasInvalidDuration)
+            if (draft.HasInvalidValue)
             {
                 result.Classes.Add("error");
                 result.Text = "Исправьте отмеченные значения";
@@ -267,7 +267,7 @@ public sealed partial class MainWindow
         }
         void JournalChanged(bool reset, Exchange[] added, long[] removed)
         {
-            if (previewDraft is not { HasInvalidDuration: false } draft) return;
+            if (previewDraft is not { HasInvalidValue: false } draft) return;
             needsSnapshot |= reset;
             if (!needsSnapshot)
             {
@@ -670,17 +670,60 @@ public sealed partial class MainWindow
             var enabled = new CheckBox { IsChecked = c.Enabled, Classes = { "filterEnabled" } };
             AutomationProperties.SetName(enabled, "Учитывать условие");
             var field = Choices(FilterFields, c.Field, "Поле");
-            string[] Operators() => Equals(field.SelectedItem, DurationFilterField) ? DurationFilterOperators : FilterOperators;
-            var op = Choices(Operators(), c.OperatorLabel, "Сравнение");
+            string[] Operators() => field.SelectedItem switch
+            {
+                DurationFilterField => DurationFilterOperators,
+                TimeFilterField or RequestNumberField => EqualityFirstOperators,
+                RequestSizeField or ResponseSizeField => SizeFilterOperators,
+                _ => FilterOperators
+            };
+            var op = Choices(c.LegacyTextSearch ? [.. Operators(), c.Operator] : Operators(), c.OperatorLabel, "Сравнение");
             field.HorizontalAlignment = op.HorizontalAlignment = HorizontalAlignment.Stretch;
             var value = Input(c.Value, "Значение условия");
-            void Hint() => value.Watermark = field.SelectedItem switch
+            var end = Input(c.EndValue ?? "");
+            var fromLabel = Note("с");
+            fromLabel.Margin = new Thickness(0, 0, 6, 0);
+            var toLabel = Note("по");
+            toLabel.Margin = new Thickness(8, 0, 6, 0);
+            var firstUnit = Note("Б");
+            firstUnit.Margin = new Thickness(5, 0, 0, 0);
+            var unit = Note();
+            unit.Margin = new Thickness(6, 0, 0, 0);
+            var inputs = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto,0,Auto") };
+            Add(inputs, fromLabel, 0);
+            Add(inputs, value, 0, 1);
+            Add(inputs, firstUnit, 0, 2);
+            Add(inputs, toLabel, 0, 3);
+            Add(inputs, end, 0, 4);
+            Add(inputs, unit, 0, 5);
+            bool IsRange() => Equals(op.SelectedItem, RangeOperator);
+            void UpdateInputs()
             {
-                "URL" or "Путь" => "Например, /orders", "Хост" => "Например, api.test",
-                "Статус" => "Например, 404", "Метод" => "Например, POST",
-                DurationFilterField => "Например, 500 мс", _ => "Введите значение"
-            };
-            Hint();
+                bool range = IsRange();
+                fromLabel.IsVisible = toLabel.IsVisible = end.IsVisible = range;
+                inputs.ColumnDefinitions[4].Width = range ? GridLength.Star : new GridLength(0);
+                string fieldName = Equals(field.SelectedItem, RequestNumberField) ? "Номер запроса" : (string)field.SelectedItem!;
+                AutomationProperties.SetName(value, range ? $"{fieldName} с" : "Значение условия");
+                AutomationProperties.SetName(end, $"{fieldName} по");
+                end.Watermark = field.SelectedItem switch
+                {
+                    DurationFilterField => "1500",
+                    RequestNumberField => "200",
+                    RequestSizeField or ResponseSizeField => "2 МБ",
+                    _ => "12:30"
+                };
+                value.Watermark = field.SelectedItem switch
+                {
+                    "URL" or "Путь" => "Например, /orders", "Хост" => "Например, api.test",
+                    "Статус" => "Например, 404", "Метод" => "Например, POST",
+                    DurationFilterField => range ? "500" : "Например, 500 мс",
+                    RequestNumberField => range ? "100" : "Например, 100",
+                    TimeFilterField => range ? "12:15" : "12:15, 12:15:30 или 12:15:30.123",
+                    RequestSizeField or ResponseSizeField => range ? "500 Б" : "500 Б, 1,5 кБ или 2 МБ",
+                    _ => "Введите значение"
+                };
+            }
+            UpdateInputs();
             var label = Input(c.Name, "Метка условия в журнале");
             label.Watermark = "Метка";
             label.IsVisible = showLabels;
@@ -692,10 +735,10 @@ public sealed partial class MainWindow
             {
                 string selectedField = (string)field.SelectedItem!;
                 string selectedOperator = (string)op.SelectedItem!;
-                if (selectedField == DurationFilterField)
-                    selectedOperator = DurationComparisons.FirstOrDefault(option => option.Symbol == selectedOperator).Operator
-                        ?? DurationComparisons[0].Operator;
-                return new(label.Text ?? "", selectedField, selectedOperator, value.Text ?? "", enabled.IsChecked == true);
+                if (selectedField is DurationFilterField or TimeFilterField or RequestNumberField || IsSizeField(selectedField))
+                    selectedOperator = ComparisonOperator(selectedField, selectedOperator);
+                return new(label.Text ?? "", selectedField, selectedOperator, value.Text ?? "", enabled.IsChecked == true,
+                    IsRange() ? end.Text ?? "" : null);
             }
             int Position() => conditions.FindIndex(item => item.View == row);
             void Move(int offset)
@@ -739,25 +782,62 @@ public sealed partial class MainWindow
                 else return;
                 key.Handled = true;
             }, RoutingStrategies.Tunnel);
-            Control[] editors = [enabled, field, op, value, label, remove];
-            foreach (var editor in new Control[] { field, op, value, label }) editor.Classes.Add("filterField");
+            Control[] editors = [enabled, field, op, inputs, label, remove];
+            foreach (var editor in new Control[] { field, op, value, end, label }) editor.Classes.Add("filterField");
             for (int i = 0; i < editors.Length; i++) Add(row, editors[i], 0, i);
             rows.Children.Insert(index, row);
             conditions.Insert(index, (row, label, value, ReadRow));
-            var error = Note("Введите целое число миллисекунд ≥ 0");
+            var error = Note();
             error.Classes.Add("filterFieldError");
             row.RowDefinitions = new("Auto,Auto");
             Add(row, error, 1, 3);
             Grid.SetColumnSpan(error, 3);
             void Validate()
             {
-                error.IsVisible = ReadRow().HasInvalidDuration;
-                value.Classes.Set("invalid", error.IsVisible);
-                AutomationProperties.SetHelpText(value, error.IsVisible ? error.Text : null);
+                var condition = ReadRow();
+                static bool BareNumber(string? text) => text?.TrimEnd() is { Length: > 0 } number && char.IsDigit(number[^1]);
+                firstUnit.IsVisible = condition.IsSizeComparison && BareNumber(condition.Value);
+                unit.Text = condition.IsSizeComparison ? "Б" : "мс";
+                unit.IsVisible = condition.IsRange && (condition.IsSizeComparison ? BareNumber(condition.EndValue) :
+                    condition.Field == DurationFilterField &&
+                    condition.EndValue?.TrimEnd().EndsWith("мс", StringComparison.OrdinalIgnoreCase) != true);
+                error.Text = condition.Field switch
+                {
+                    _ when condition.IsRange &&
+                        (string.IsNullOrWhiteSpace(condition.Value) || string.IsNullOrWhiteSpace(condition.EndValue))
+                        => "Укажите начало и конец диапазона",
+                    _ when condition.ReversedRange => "Значение «по» должно быть не меньше значения «с»",
+                    RequestNumberField => "Введите целый номер запроса от 1",
+                    RequestSizeField or ResponseSizeField => "Введите размер в целых байтах, например 500 Б, 1,5 кБ или 2 МБ",
+                    TimeFilterField => "Введите время в формате ЧЧ:ММ, ЧЧ:ММ:СС или ЧЧ:ММ:СС.ммм",
+                    _ => "Введите целое число миллисекунд ≥ 0"
+                };
+                error.IsVisible = condition.HasInvalidValue;
+                value.Classes.Set("invalid", condition.InvalidStart);
+                end.Classes.Set("invalid", condition.InvalidEnd);
+                string? hint = condition.Field switch
+                {
+                    DurationFilterField when condition.IsRange => "Длительность в миллисекундах. Обе границы включены.",
+                    RequestNumberField when condition.IsRange => "Номера запросов из столбца «№». Обе границы включены.",
+                    RequestNumberField when !condition.LegacyTextSearch => "Номер запроса из столбца «№».",
+                    _ when condition.IsSizeComparison =>
+                        "Число без единицы означает байты. 1 кБ = 1000 Б, 1 МБ = 1 000 000 Б." +
+                        (condition.IsRange ? " Обе границы включены." : ""),
+                    TimeFilterField when condition.IsRange =>
+                        "Обе границы включены. «По 12:30» включает всю минуту. Если конец раньше начала, диапазон проходит через полночь.",
+                    TimeFilterField when condition.IsTimeComparison =>
+                        "Местное время начала запроса. Условие «= 12:15» включает всю минуту с 12:15:00 до 12:15:59.999.",
+                    _ => null
+                };
+                ToolTip.SetTip(value, hint);
+                ToolTip.SetTip(end, hint);
+                AutomationProperties.SetHelpText(value, condition.InvalidStart ? error.Text : hint);
+                AutomationProperties.SetHelpText(end, condition.InvalidEnd ? error.Text : hint);
             }
             Validate();
             enabled.IsCheckedChanged += (_, _) => { Validate(); changed(); };
             value.TextChanged += (_, _) => { Validate(); changed(); };
+            end.TextChanged += (_, _) => { Validate(); changed(); };
             label.TextChanged += (_, _) => changed();
             field.SelectionChanged += (_, _) =>
             {
@@ -767,11 +847,17 @@ public sealed partial class MainWindow
                     op.ItemsSource = operators;
                     op.SelectedIndex = 0;
                 }
-                Hint();
+                UpdateInputs();
                 Validate();
                 changed();
             };
-            op.SelectionChanged += (_, _) => { if (op.SelectedItem != null) changed(); };
+            op.SelectionChanged += (_, _) =>
+            {
+                if (op.SelectedItem == null) return;
+                UpdateInputs();
+                Validate();
+                changed();
+            };
             if (focus)
             {
                 value.Focus();
@@ -843,9 +929,9 @@ public sealed partial class MainWindow
             var name = draftName();
             var saved = name != null ? sets.GetValueOrDefault(name) : null;
             bool modified = saved != null && !SameFilterSet(draft, saved);
-            saveMenu.IsEnabled = !draft.HasInvalidDuration;
+            saveMenu.IsEnabled = !draft.HasInvalidValue;
             save.IsVisible = saved != null;
-            save.IsEnabled = modified && !draft.HasInvalidDuration;
+            save.IsEnabled = modified && !draft.HasInvalidValue;
             detach.IsVisible = saved != null;
             more.IsVisible = saved != null;
             restore.IsVisible = modified;

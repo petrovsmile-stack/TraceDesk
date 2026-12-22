@@ -19,6 +19,8 @@ internal sealed partial class ToolRuleList
 {
     private readonly Button create, change, delete;
     private readonly Button? duplicate;
+    private readonly ComboBox? cacheScope;
+    private bool updatingScope;
     private readonly string columns;
 
     internal ToolRuleList(RuleEngine engine, RuleTool kind, Action<Rule?> edit)
@@ -26,10 +28,21 @@ internal sealed partial class ToolRuleList
         this.engine = engine;
         this.kind = kind;
         InitializeComponent();
-        columns = kind == RuleTool.Scripts ? "90,*,85,*,200" : "90,*,85,*,148";
+        columns = kind is RuleTool.Scripts or RuleTool.Cache ? "90,*,85,*,200" : "90,*,85,*,148";
         Head.ColumnDefinitions = new ColumnDefinitions(columns);
         ConfigureLabels();
         Power.Click += (_, _) => Save(set => SetToolEnabled(set, kind, Power.IsChecked == true));
+        if (kind == RuleTool.Cache)
+        {
+            Power.MinWidth = 0;
+            cacheScope = Choices(["Все хосты", "По правилам"], "Все хосты", "Область отключения кэша");
+            cacheScope.SelectionChanged += (_, _) =>
+            {
+                if (!updatingScope && cacheScope.SelectedIndex >= 0)
+                    Save(set => set.CacheBypass.AllHosts = cacheScope.SelectedIndex == 0);
+            };
+            PowerBar.Children.Add(cacheScope);
+        }
         create = Button("Создать правило", () => edit(null), true, "Add");
         change = Button("Изменить", () => { if (Rows.SelectedItem is Rule rule) edit(rule); }, icon: "Edit");
         delete = Button("Удалить", null, icon: "Clear");
@@ -77,7 +90,7 @@ internal sealed partial class ToolRuleList
         Head.SizeChanged += (_, _) => SizeColumns(Head);
         SizeChanged += (_, _) =>
         {
-            bool narrow = Bounds.Width <= (kind == RuleTool.Scripts ? 810 : 740);
+            bool narrow = Bounds.Width <= (kind is RuleTool.Scripts or RuleTool.Cache ? 810 : 740);
             Grid.SetColumn(HintFrame, narrow ? 0 : 1);
             Grid.SetRow(HintFrame, narrow ? 1 : 0);
             Grid.SetColumnSpan(HintFrame, narrow ? 2 : 1);
@@ -102,14 +115,18 @@ internal sealed partial class ToolRuleList
                 "Укажите метод и URL запроса, затем задайте статус и содержимое ответа."),
             RuleTool.Scripts => ("Правила скриптов", "Режим URL", "Script",
                 "Укажите метод и URL запроса, затем настройте обработку запроса или ответа."),
+            RuleTool.Cache => ("Правила отключения кэша", "Режим URL", "StorageOff",
+                "Создайте правило для хоста или запроса и выберите «По правилам»."),
             _ => ("Правила задержки", "Задержка ответа", "Clock",
                 "Укажите в новом правиле метод и URL запроса, а также время задержки ответа.")
         };
         if (kind == RuleTool.Breakpoints) AddressHeader.Text = "Адрес запроса";
+        if (kind == RuleTool.Cache) AddressHeader.Text = "Хост или URL запроса";
         AutomationProperties.SetName(Rows, Heading.Text);
         AutomationProperties.SetName(Power, kind == RuleTool.Delays ? "Задержка ответов" : Title(kind));
         PriorityHint.Text = kind switch
         {
+            RuleTool.Cache => "Только GET и HEAD. Для HTTPS нужна расшифровка. Если браузер уже сохранил файл, один раз обновите страницу без кэша.",
             RuleTool.Breakpoints => "На каждом этапе паузы срабатывает первое подходящее отмеченное правило.",
             RuleTool.Scripts => "Выполняется первый подходящий скрипт из отмеченных. Чтобы изменить порядок, перетащите строку или нажмите Alt+↑ / Alt+↓.",
             _ => "Если запрос подходит под несколько отмеченных правил, сработает первое в списке."
@@ -136,6 +153,8 @@ internal sealed partial class ToolRuleList
                 "брейкпоинты", "брейкпоинты", "Обмен не приостанавливается."),
             RuleTool.Scripts => (on ? "Скрипты включены" : "Скрипты выключены",
                 "скрипты", "скрипты", "Скрипты не выполняются."),
+            RuleTool.Cache => (on ? "Обход кэша включён" : "Обход кэша выключен",
+                "обход кэша", "обход кэша", "Кэш работает как обычно."),
             _ => (on ? "Задержка ответов включена" : "Задержка ответов выключена",
                 "задержку ответов", "задержку", "Ответы передаются без задержки.")
         };
@@ -146,7 +165,18 @@ internal sealed partial class ToolRuleList
             : on ? "Метод и URL запроса должны совпасть с одним из отмеченных правил."
             : $"Отмеченные правила начнут действовать, когда вы включите {inactive}.";
         CountLabel.Text = rules.Length == 0 ? "" : $"Отмечено {count} из {rules.Length}";
-        Priority.IsVisible = count >= 2;
+        if (cacheScope != null)
+        {
+            updatingScope = true;
+            cacheScope.SelectedIndex = set.CacheBypass.AllHosts ? 0 : 1;
+            updatingScope = false;
+            HintFrame.IsVisible = true;
+            if (set.CacheBypass.AllHosts)
+                Hint.Text = on ? "Кэш отключён для всех хостов. Список правил не учитывается."
+                    : "При включении кэш будет отключён для всех хостов.";
+            else if (count > 0 && on) Hint.Text = "Кэш отключён только для запросов, подходящих под отмеченные правила.";
+        }
+        Priority.IsVisible = kind == RuleTool.Cache || count >= 2;
         Empty.IsVisible = rules.Length == 0;
         Rows.IsVisible = rules.Length > 0;
         bool focusSelection = Rows.IsKeyboardFocusWithin || selected != null;
@@ -186,7 +216,12 @@ internal sealed partial class ToolRuleList
         Add(grid, check, 0);
         Cell(1, rule.Name);
         Cell(2, rule.Method, rule.Method switch { "GET" => "JsonLiteral", "POST" => "JsonKey", _ => "Ink" });
-        if (rule is ScriptRule script)
+        if (rule is CacheRule cache)
+        {
+            Cell(3, cache.Pattern);
+            Cell(4, cache.MatchKind == "Host" ? "Хост" : MatchLabel(cache.MatchKind));
+        }
+        else if (rule is ScriptRule script)
         {
             Cell(3, script.Pattern);
             Cell(4, MatchLabel(script.MatchKind));

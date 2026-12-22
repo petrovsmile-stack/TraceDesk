@@ -254,6 +254,7 @@ internal static class SettingsChecks
         wait(() => save.IsEnabled && Get<TextBlock>(dialog, "SettingsNextAddress").Text == "127.0.0.1:18124");
         Click(Get<Button>(dialog, "SettingsJournal"));
         var depth = Get<NumericUpDown>(dialog, "RepeatDepthMinutes");
+        Get<NumericUpDown>(dialog, "RepeatWindowMinutes").Value = 120;
         depth.Value = 25;
         var ignoreBody = Get<CheckBox>(dialog, "RepeatIgnoreBody");
         var ignoreQuery = Get<CheckBox>(dialog, "RepeatIgnoreQuery");
@@ -301,9 +302,11 @@ internal static class SettingsChecks
         Check(Get<NumericUpDown>(dialog, "ProxyPort").Value == originalPort, "Cancel discarded the port change");
         Click(Get<Button>(dialog, "SettingsJournal"));
         depth = Get<NumericUpDown>(dialog, "RepeatDepthMinutes");
-        Check(depth.Value == 60 && Get<CheckBox>(dialog, "RepeatIgnoreBody").IsChecked == false,
+        Check(depth.Value == 60 && Get<NumericUpDown>(dialog, "RepeatWindowMinutes").Value == 60 &&
+            Get<CheckBox>(dialog, "RepeatIgnoreBody").IsChecked == false,
             "Cancel discarded changes across sections");
         depth.Value = 12;
+        Get<NumericUpDown>(dialog, "RepeatWindowMinutes").Value = 90;
         var include = dialog.GetVisualDescendants().OfType<TextBox>()
             .Single(x => AutomationProperties.GetName(x) == "Список включённых хостов");
         include.Text = "api.example.org";
@@ -321,6 +324,7 @@ internal static class SettingsChecks
             "Saving applies HTTPS and preserves the disabled recording list independently");
         dialog = Open(owner, "SettingsJournal");
         Check(Get<NumericUpDown>(dialog, "RepeatDepthMinutes").Value == 12 &&
+            Get<NumericUpDown>(dialog, "RepeatWindowMinutes").Value == 90 &&
             dialog.GetVisualDescendants().OfType<TextBox>().Any(x => !x.IsEnabled && x.Text == "api.example.org"),
             "Journal draft saved together with HTTPS");
         Press(dialog, "Отмена");

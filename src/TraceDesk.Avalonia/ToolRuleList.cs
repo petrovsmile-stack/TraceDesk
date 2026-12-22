@@ -8,7 +8,7 @@ using static TraceDesk.Avalonia.ToolEditorUi;
 
 namespace TraceDesk.Avalonia;
 
-internal enum RuleTool { Breakpoints, Maps, Scripts, Delays }
+internal enum RuleTool { Breakpoints, Maps, Scripts, Delays, Cache }
 
 internal sealed partial class ToolRuleList : UserControl
 {
@@ -18,11 +18,13 @@ internal sealed partial class ToolRuleList : UserControl
 
     internal static string Title(RuleTool kind) => kind switch
     {
+        RuleTool.Cache => "Отключить кэш",
         RuleTool.Breakpoints => "Брейкпоинты", RuleTool.Maps => "Локальная подмена", RuleTool.Delays => "Задержка", _ => "Скрипты"
     };
 
     internal static bool ToolEnabled(RuleSet set, RuleTool kind) => kind switch
     {
+        RuleTool.Cache => set.CacheBypass.Enabled,
         RuleTool.Breakpoints => set.BreakpointsEnabled, RuleTool.Maps => set.MapsEnabled, RuleTool.Delays => set.DelaysEnabled, _ => set.ScriptsEnabled
     };
 
@@ -34,11 +36,13 @@ internal sealed partial class ToolRuleList : UserControl
             case RuleTool.Maps: set.MapsEnabled = enabled; break;
             case RuleTool.Delays: set.DelaysEnabled = enabled; break;
             case RuleTool.Scripts: set.ScriptsEnabled = enabled; break;
+            case RuleTool.Cache: set.CacheBypass.Enabled = enabled; break;
         }
     }
 
     internal static IEnumerable<Rule> Rules(RuleSet set, RuleTool kind) => kind switch
     {
+        RuleTool.Cache => set.CacheBypass.Rules,
         RuleTool.Breakpoints => set.Breakpoints, RuleTool.Maps => set.Maps, RuleTool.Delays => set.Delays, _ => set.Scripts
     };
 
@@ -57,6 +61,7 @@ internal sealed partial class ToolRuleList : UserControl
             case RuleTool.Delays: set.Delays.RemoveAll(item => item.Id == row.Id); break;
             case RuleTool.Maps: set.Maps.RemoveAll(item => item.Id == row.Id); break;
             case RuleTool.Scripts: set.Scripts.RemoveAll(item => item.Id == row.Id); break;
+            case RuleTool.Cache: set.CacheBypass.Rules.RemoveAll(item => item.Id == row.Id); break;
         }
     }, next);
 

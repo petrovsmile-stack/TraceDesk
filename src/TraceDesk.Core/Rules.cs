@@ -106,6 +106,7 @@ internal static class UrlMatcher
 
 public sealed class RuleSet
 {
+    public CacheBypass CacheBypass { get; set; } = new();
     public bool BreakpointsEnabled { get; set; } = true;
     public bool MapsEnabled { get; set; } = true;
     public bool DelaysEnabled { get; set; } = true;
@@ -173,6 +174,8 @@ public sealed class RuleEngine
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
         var root = document.RootElement;
         var rules = root.Deserialize<RuleSet>() ?? new();
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(nameof(rules.CacheBypass), out var cache))
+            rules.CacheBypass.ReadLegacyAddresses(cache);
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(nameof(rules.Maps), out var maps)) return rules;
         var delayIds = rules.Delays.Select(rule => rule.Id).ToHashSet();
         foreach (var (map, fields) in rules.Maps.Zip(maps.EnumerateArray()))
@@ -271,6 +274,7 @@ public sealed class RuleEngine
     {
         lock (_gate)
         {
+            foreach (var rule in value.CacheBypass.Rules) rule.Validate();
             foreach (var rule in value.Scripts)
             {
                 ValidateScriptFormat(rule);
@@ -425,6 +429,12 @@ public sealed class RuleEngine
         var map = rules.MapsEnabled ? FirstMatching(rules.Maps) : null;
         var responseBreak = FindBreakpoint(request, "Response");
         request.StreamAllowed = !ScriptRunner.HandlesResponse(script) && responseBreak == null;
+        bool bypassCache = rules.CacheBypass.Matches(request, note);
+        if (bypassCache)
+        {
+            CacheBypass.PrepareRequest(request);
+            note("Кэш отключён");
+        }
         Packet response;
         if (map is null)
         {
@@ -437,8 +447,19 @@ public sealed class RuleEngine
                     try { await Task.Delay(delay.DelayMs, ct).ConfigureAwait(false); }
                     finally { clock?.Switch(TimingStage.Proxy); }
                 };
+            var deliver = request.DeliverStream;
+            if (bypassCache && request.StreamAllowed && deliver != null)
+                request.DeliverStream = (reply, source, length, ct) =>
+                {
+                    CacheBypass.PreventStorage(reply);
+                    return deliver(reply, source, length, ct);
+                };
             try { response = await forward(request, token).ConfigureAwait(false); }
-            finally { request.BeforeUpstreamResponse = null; }
+            finally
+            {
+                request.DeliverStream = deliver;
+                request.BeforeUpstreamResponse = null;
+            }
         }
         else
         {
@@ -461,7 +482,9 @@ public sealed class RuleEngine
         response = await ScriptRunner.RunAsync(script, response, "Response", note, token,
             line => ScriptConsole?.Invoke(script!.Id, line), request).ConfigureAwait(false);
         clock?.Switch(responseBreak != null ? TimingStage.ResponsePause : TimingStage.Proxy);
-        return await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
+        response = await PauseAsync(responseBreak, "Response", response, request, note, token).ConfigureAwait(false);
+        if (bypassCache && response.ResponseHeadersSent != true) CacheBypass.PreventStorage(response);
+        return response;
 
         T? FirstMatching<T>(List<T> candidates) where T : EndpointRule
         {

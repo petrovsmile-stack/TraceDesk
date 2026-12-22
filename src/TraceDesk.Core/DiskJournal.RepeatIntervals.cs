@@ -7,14 +7,6 @@ internal sealed partial class DiskJournal
     internal sealed record RepeatRequest(long Id, long Started, string Method, string Url,
         bool IsHttp, long BodyBytes, int? SavedBytes, bool SplitBodies);
 
-    internal static RepeatRequest[] ReadRepeatPage(JournalDatabase reader, long after, long through, int count)
-    {
-        using var rows = reader.Query("SELECT meta FROM entries WHERE id>? AND id<=? ORDER BY id LIMIT ?", after, through, count);
-        var result = new List<RepeatRequest>(count);
-        while (rows.Next()) result.Add(ReadRepeatMetadata(rows));
-        return result.ToArray();
-    }
-
     internal static RepeatRequest? ReadRepeatRequest(JournalDatabase reader, long id)
     {
         using var row = reader.Query("SELECT meta FROM entries WHERE id=?", id);

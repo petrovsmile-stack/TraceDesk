@@ -209,6 +209,7 @@
           <MenuItem Header="Локальная подмена" local:IconGlyph.MenuIcon="Map" Click="OpenMaps" />
           <MenuItem Header="Задержка" local:IconGlyph.MenuIcon="Clock" Click="OpenDelays" />
           <MenuItem Header="Скрипты" local:IconGlyph.MenuIcon="Script" Click="OpenScripts" />
+          <MenuItem x:Name="CacheMenu" Header="Отключить кэш" local:IconGlyph.MenuIcon="StorageOff" Click="OpenCache" />
           <MenuItem Header="Очередь пауз" local:IconGlyph.MenuIcon="Pause" Click="OpenPauseQueue" />
           <Separator />
           <MenuItem Header="Заданные алиасы" local:IconGlyph.MenuIcon="Folder" Click="ShowSavedAliases" />

@@ -76,7 +76,6 @@ internal static class JsonToolTransform
         expression.MinHeight = 75;
         expression.VerticalContentAlignment = VerticalAlignment.Top;
         var status = Note();
-        const int previewLimit = 120_000;
         string completeResult = "";
         var apply = Button("Применить к телу", () => dialog.Close(completeResult), primary: true);
         apply.IsVisible = allowApply;
@@ -224,8 +223,7 @@ internal static class JsonToolTransform
             if (!copyResult.IsEnabled) return;
             if (!table.IsVisible)
             {
-                Message(status, completeResult.Length > previewLimit
-                    ? $"Предпросмотр: {previewLimit:N0} из {completeResult.Length:N0} символов" : "");
+                Message(status, "");
                 return;
             }
             // Preserve column widths, selection and scroll position across view changes.
@@ -288,7 +286,7 @@ internal static class JsonToolTransform
                 string output = await JsonQueries.RunAsync(source, language, query, work.Token);
                 if (closed || current != previewVersion) return;
                 completeResult = output;
-                result.Text = output.Length > previewLimit ? output[..previewLimit] : output;
+                result.Text = output;
                 copyResult.IsEnabled = true;
                 apply.IsEnabled = output != "Нет совпадений";
                 await RefreshView();

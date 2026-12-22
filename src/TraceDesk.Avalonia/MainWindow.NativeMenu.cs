@@ -44,7 +44,7 @@ public sealed partial class MainWindow
             native.Bind(NativeMenuItem.HeaderProperty,
                 source.GetObservable(MenuItem.HeaderProperty, header => (header as string)?.TrimStart('_')));
             native.Bind(NativeMenuItem.IsCheckedProperty, source.GetObservable(MenuItem.IsCheckedProperty));
-            if (source.Name == nameof(WrapMenu))
+            if (source.Name is nameof(WrapMenu) or nameof(CacheMenu))
             {
                 // Native menus take bitmaps. Cache both actions for each style as it is used.
                 var icons = new Dictionary<(string, IconStyle), Bitmap>();

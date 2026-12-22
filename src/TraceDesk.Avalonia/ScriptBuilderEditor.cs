@@ -60,6 +60,7 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
     private bool collapsed;
     private bool compactView, fullList;
     private readonly StackPanel editCommands = Row();
+    private readonly Button changeField;
     private readonly Button quickAdd;
     private readonly Border editPane;
     private readonly Border sourcePane;
@@ -104,6 +105,8 @@ internal sealed partial class ScriptBuilderEditor : Grid, IDisposable
         responseTab = Button("Ответ", () => SelectStage(response));
         showActions = Button("К образцу", Overview);
         findField = Button("Найти поле", OpenFields, icon: "Search");
+        changeField = Button("Сменить поле…", () => PickTarget());
+        ToolTip.SetTip(changeField, "Выбрать другое поле для этой подмены из образца");
         quickAdd = Button("Добавить ▾", null, icon: "Add");
         quickAdd.Flyout = AddMenu();
         ToolTip.SetTip(quickAdd, "Добавить заголовок, параметр или другую подмену");

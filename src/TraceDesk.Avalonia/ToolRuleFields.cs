@@ -24,6 +24,7 @@ internal sealed class ToolRuleFields
     private readonly TextBox url;
     private readonly ComboBox method;
     private readonly ComboBox mode;
+    private readonly string[] modes;
     private readonly StackPanel options = new() { Spacing = 7 };
     private readonly TextBlock summary = Label("");
     private readonly TextBlock title = Label("");
@@ -34,7 +35,7 @@ internal sealed class ToolRuleFields
     internal string Name => name.Text?.Trim() ?? "";
     internal string Url => url.Text?.Trim() ?? "";
     internal string MethodValue => (string)method.SelectedItem!;
-    internal string MatchKind => MatchModes[mode.SelectedIndex];
+    internal string MatchKind => modes[mode.SelectedIndex];
     internal event Action? Changed;
     internal (string Name, string Url, string Method, string Match, bool Enabled) Draft =>
         (Name, Url, MethodValue, MatchKind, Enabled.IsChecked == true);
@@ -50,9 +51,11 @@ internal sealed class ToolRuleFields
         summary.TextTrimming = global::Avalonia.Media.TextTrimming.CharacterEllipsis;
         name = Input(rule.Name);
         url = Input(expression);
-        method = Method(rule.Method);
+        method = rule is CacheRule ? Choices(["ANY", "GET", "HEAD"], rule.Method, "Метод") : Method(rule.Method);
         method.MinWidth = 80;
-        mode = Choices(MatchLabels, MatchLabels[Math.Max(0, Array.IndexOf(MatchModes, matchKind))], "Режим URL");
+        modes = rule is CacheRule ? [.. MatchModes, "Host"] : MatchModes;
+        string[] labels = rule is CacheRule ? [.. MatchLabels, "Хост"] : MatchLabels;
+        mode = Choices(labels, labels[Math.Max(0, Array.IndexOf(modes, matchKind))], "Режим URL");
         Enabled = new CheckBox { Content = "Правило включено", IsChecked = rule.Enabled, VerticalAlignment = VerticalAlignment.Center };
         SetHeading(heading ?? "Условия срабатывания");
         title.FontWeight = global::Avalonia.Media.FontWeight.SemiBold;
@@ -77,13 +80,22 @@ internal sealed class ToolRuleFields
         }
         mode.MinWidth = 212;
         options.Children.Add(selectors);
-        options.Children.Add(Field(legacyHost == null ? "URL" : "Путь", url));
+        var address = Field(legacyHost == null ? "URL" : "Путь", url);
+        options.Children.Add(address);
         var hint = Note();
         void SetHint()
         {
-            url.Watermark = MatchKind == "Mask" ? "https://api.example.com/orders/*" : "https://api.example.com/orders";
+            if (rule is CacheRule)
+            {
+                string caption = MatchKind == "Host" ? "Хост" : "URL";
+                ((TextBlock)address.Children[0]).Text = caption;
+                AutomationProperties.SetName(url, caption);
+            }
+            url.Watermark = MatchKind == "Host" ? "api.example.com" :
+                MatchKind == "Mask" ? "https://api.example.com/orders/*" : "https://api.example.com/orders";
             hint.Text = MatchKind switch
             {
+                "Host" => "Укажите хост без порта и пути. Поддомены нужно добавить отдельно.",
                 "Mask" => "В маске * заменяет любое число символов, а ? — один символ.",
                 "Regex" => "Регулярное выражение проверяется по полному URL.",
                 _ => "Укажите полный URL, включая параметры после знака вопроса."
@@ -143,7 +155,8 @@ internal sealed class ToolRuleFields
 
     internal void Apply(Rule rule)
     {
-        if (Name.Length == 0 || Url.Length == 0) throw new ArgumentException("Укажите название и URL.");
+        if (Name.Length == 0 || Url.Length == 0)
+            throw new ArgumentException(MatchKind == "Host" ? "Укажите название и хост." : "Укажите название и URL.");
         rule.Name = Name;
         rule.Method = MethodValue;
         rule.Enabled = Enabled.IsChecked == true;

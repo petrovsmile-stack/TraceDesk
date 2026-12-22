@@ -114,14 +114,18 @@ internal sealed partial class ScriptBuilderEditor
         }
 
         bool simple = CanUseValueForm(step) && advanced != step;
-        editorTitle.Text = simple ? $"Изменить {DisplayPath(step)}" : adding ? "Новая подмена" : StepTitle(step);
+        bool removingHeader = step is { Target: BuilderTarget.Header, Operation: BuilderOperation.Remove };
+        editorTitle.Text = removingHeader ? (IsResponse ? "Удалить заголовок ответа" : "Удалить заголовок запроса") :
+            simple ? $"Изменить {DisplayPath(step)}" : adding ? "Новая подмена" : StepTitle(step);
         ToolTip.SetTip(editorTitle, simple && step.Target == BuilderTarget.Json ? step.Name : editorTitle.Text);
+        editCommands.Children.Add(changeField);
         var cancel = Button("Отмена", adding ? CancelStep : UndoStep);
         cancel.Classes.Add("command");
         ToolTip.SetTip(cancel, adding ? "Отменить создание подмены" : "Отменить изменения этой подмены");
         if (!adding) AutomationProperties.SetName(cancel, "Отменить изменения");
         editCommands.Children.Add(cancel);
-        confirmStep = Button(adding ? "Добавить" : "Применить", adding ? ConfirmStep : ApplyStepEdits,
+        string confirm = adding ? (removingHeader ? "Добавить подмену" : "Добавить") : "Применить";
+        confirmStep = Button(confirm, adding ? ConfirmStep : ApplyStepEdits,
             primary: true, icon: "Check");
         if (adding) AutomationProperties.SetName(confirmStep, "Добавить изменение");
         editCommands.Children.Add(confirmStep);
@@ -129,6 +133,17 @@ internal sealed partial class ScriptBuilderEditor
         if (simple) BuildSimpleChange(step);
         else BuildAdvanced(step);
         var commands = new WrapPanel { ItemSpacing = 5, LineSpacing = 3 };
+        if (simple && adding && step.Target == BuilderTarget.Header && !AutomaticHeader(step.Name))
+        {
+            var remove = Button("Удалить заголовок", () =>
+            {
+                step.Operation = BuilderOperation.Remove;
+                Rebuild(true);
+                confirmStep?.Focus();
+            }, icon: "Clear");
+            remove.Classes.Add("command");
+            commands.Children.Add(remove);
+        }
         if (!pendingScope.Contains(step))
         {
             var add = BuildConditions(step, simple);
@@ -196,21 +211,7 @@ internal sealed partial class ScriptBuilderEditor
             string label = step.Target == BuilderTarget.Json ? "Путь к полю" : "Имя поля";
             var name = Edit(step.Name, label, value => { step.Name = value; pendingScope.Remove(step); });
             if (step.Target == BuilderTarget.Json) name.Watermark = "data.account.balance";
-            var browse = IconButton("Search", "Выбрать поле из образца", async () =>
-            {
-                if (await PickField(false, step.Target) is not { } f || disposed) return;
-                step.Name = f.Name;
-                step.Occurrence = f.Occurrence;
-                step.Filter = null;
-                pendingScope.Remove(step);
-                if (Member(step)?.Index != null && step.Operation == BuilderOperation.Set)
-                {
-                    pendingScope.Add(step);
-                    advanced = null;
-                }
-                if (Typed(step) && step.Operation != BuilderOperation.Append) step.ValueType = ReplacementType(f);
-                Rebuild(true);
-            });
+            var browse = IconButton("Search", "Выбрать поле из образца", () => PickTarget(step.Target));
             var property = Field(label, Columns("*,Auto", name, browse));
             if (Typed(step) && step.ValueType is not ("Object" or "Array") && step.Filter == null)
                 form.Children.Add(pair = Columns("1*,1.12*", property));

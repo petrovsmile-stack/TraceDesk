@@ -17,15 +17,18 @@ internal sealed class RequestRepeatIndex : IDisposable
     internal const int MaxPendingChanges = 8192;
     private const int BodyReadBudget = 2 * JournalLimits.MiB;
     private const long BodyBytesPerSecond = 4L * 1024 * 1024;
+    private readonly TraceSession session;
+    private readonly long windowTicks;
     private readonly JournalDatabase journal;
     private readonly JournalDatabase index;
     private readonly RequestRepeatOptions options;
     private readonly Dictionary<long, bool> changes = [];
     private readonly Queue<long> changeOrder = new();
-    private DiskJournal.RepeatRequest[] page = [];
-    private int pagePosition;
-    private long cursor;
-    private long through;
+    private List<long> candidates = [];
+    private int position;
+    private long now;
+    private long Since => now - windowTicks;
+    private bool maintenance;
     private long checkedId;
     private long checkedThrough;
     private bool scanning;
@@ -34,10 +37,12 @@ internal sealed class RequestRepeatIndex : IDisposable
     private bool covered;
     private long nextRead;
 
-    public RequestRepeatIndex(string journalPath, RequestRepeatOptions options = default)
+    public RequestRepeatIndex(TraceSession session, int windowMinutes, RequestRepeatOptions options = default)
     {
+        this.session = session;
+        windowTicks = windowMinutes * TimeSpan.TicksPerMinute;
         this.options = options;
-        journal = new(journalPath, readOnly: true, busyTimeout: 25);
+        journal = new(session.JournalPath, readOnly: true, busyTimeout: 25);
         try
         {
             // SQLite owns and removes this temporary database. It can spill beyond its small page cache.
@@ -59,9 +64,11 @@ internal sealed class RequestRepeatIndex : IDisposable
         index.Execute("CREATE TABLE repeats (id INTEGER PRIMARY KEY, started INTEGER, digest BLOB, group_id INTEGER, state INTEGER, previous INTEGER, ticks INTEGER)");
         index.Execute("CREATE INDEX digests ON repeats(digest,group_id,id DESC)");
         index.Execute("CREATE INDEX sequence ON repeats(group_id,started,id)");
+        index.Execute("CREATE INDEX expiration ON repeats(started)");
+        index.Execute($"CREATE INDEX upcoming ON repeats(started) WHERE state={(int)RequestRepeatState.Pending}");
     }
 
-    public bool HasWork => scanning || scanRequested || changes.Count != 0;
+    public bool HasWork => scanning || scanRequested || maintenance || changes.Count != 0;
     public bool IsCovered => covered;
     public long Revision { get; private set; }
 
@@ -76,7 +83,8 @@ internal sealed class RequestRepeatIndex : IDisposable
             changeOrder.Clear();
             return;
         }
-        foreach (var row in added) Mark(row.Id, true);
+        foreach (var row in added)
+            if (row.Started.UtcTicks >= Since) Mark(row.Id, true);
         foreach (long id in removed) Mark(id, false);
 
         void Mark(long id, bool exists)
@@ -86,16 +94,47 @@ internal sealed class RequestRepeatIndex : IDisposable
         }
     }
 
-    public void Advance(CancellationToken cancellationToken)
+    public void Advance(DateTimeOffset currentTime, CancellationToken cancellationToken)
     {
+        if (currentTime.UtcTicks < now)
+        {
+            // A clock correction can put previously expired requests back in the window.
+            index.Execute("DELETE FROM repeats");
+            scanning = covered = false;
+            scanRequested = true;
+            Revision++;
+        }
+        now = currentTime.UtcTicks;
         long start = Stopwatch.GetTimestamp();
-        if (start < nextRead) return;
         int bodyBytes = 0;
         preferChanges = !preferChanges;
+        maintenance = true;
         for (int step = 0; step < PageSize; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (step > 0 && (bodyBytes >= BodyReadBudget || Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 5)) break;
+            if (maintenance)
+            {
+                long expired = index.Number("SELECT id FROM repeats WHERE started<? ORDER BY started,id LIMIT 1", Since);
+                if (expired != 0)
+                {
+                    Remove(expired);
+                    continue;
+                }
+                if (start < nextRead) return;
+                long due = index.Number($"SELECT id FROM repeats WHERE state={(int)RequestRepeatState.Pending} AND started<=? ORDER BY started LIMIT 1", now);
+                if (due != 0)
+                {
+                    Remove(due);
+                    if (DiskJournal.ReadRepeatRequest(journal, due) is { } ready && !Add(ready, ref bodyBytes))
+                    {
+                        StoreState(ready, RequestRepeatState.Pending);
+                        break;
+                    }
+                    continue;
+                }
+                maintenance = false;
+            }
             if (changes.Count > 0 && ((!scanning && !scanRequested) || (step % 2 == 0) == preferChanges))
             {
                 long id = changeOrder.Peek();
@@ -120,34 +159,25 @@ internal sealed class RequestRepeatIndex : IDisposable
                 if (id != 0 && !Exists(id)) Remove(id);
                 continue;
             }
-            if (pagePosition == page.Length)
+            if (position == candidates.Count)
             {
-                page = DiskJournal.ReadRepeatPage(journal, cursor, through, PageSize);
-                pagePosition = 0;
-                if (page.Length == 0)
-                {
-                    covered = true;
-                    scanning = false;
-                    continue;
-                }
+                candidates = [];
+                covered = true;
+                scanning = false;
+                continue;
             }
-            var next = page[pagePosition];
-            // A removal can arrive while a fetched page still contains this ID.
-            if (Exists(next.Id) && !Add(next, ref bodyBytes)) break;
-            pagePosition++;
-            cursor = next.Id;
+            if (DiskJournal.ReadRepeatRequest(journal, candidates[position]) is { } next && !Add(next, ref bodyBytes)) break;
+            position++;
         }
-        nextRead = start + bodyBytes * Stopwatch.Frequency / BodyBytesPerSecond;
+        if (bodyBytes > 0) nextRead = start + bodyBytes * Stopwatch.Frequency / BodyBytesPerSecond;
     }
 
     private void BeginScan()
     {
-        // The live feed handles newer IDs and late commits below this upper bound.
-        cursor = checkedId = 0;
-        through = journal.Number("SELECT max(id) FROM entries");
+        checkedId = 0;
         checkedThrough = index.Number("SELECT max(id) FROM repeats");
-        page = [];
-        pagePosition = 0;
+        candidates = session.RepeatCandidates(Since);
+        position = 0;
         scanning = true;
         scanRequested = false;
     }
@@ -157,9 +187,10 @@ internal sealed class RequestRepeatIndex : IDisposable
     public RequestRepeatInterval Read(long id)
     {
         if (!covered) return default;
-        using var entry = index.Query("SELECT state,previous,ticks FROM repeats WHERE id=?", id);
+        using var entry = index.Query("SELECT state,previous,ticks,started FROM repeats WHERE id=?", id);
         if (!entry.Next()) return default;
         var result = new RequestRepeatInterval((RequestRepeatState)entry.Number(0), entry.Number(1), entry.Number(2));
+        if (entry.Number(3) - result.Ticks < Since) return default;
         if ((scanning || scanRequested) && result.State == RequestRepeatState.Repeated
             && (!Exists(id) || !Exists(result.PreviousId))) return default;
         return result;
@@ -167,16 +198,21 @@ internal sealed class RequestRepeatIndex : IDisposable
 
     private bool Add(DiskJournal.RepeatRequest request, ref int bodyBytes)
     {
-        if (index.Number("SELECT id FROM repeats WHERE id=?", request.Id) != 0) return true;
+        if (request.Started < Since || index.Number("SELECT id FROM repeats WHERE id=?", request.Id) != 0) return true;
+        if (request.Started > now)
+        {
+            StoreState(request, RequestRepeatState.Pending);
+            return true;
+        }
         if (!request.IsHttp)
         {
-            StoreState(request.Id, RequestRepeatState.NotApplicable);
+            StoreState(request, RequestRepeatState.NotApplicable);
             return true;
         }
         byte[]? body = options.IgnoreBody ? [] : DiskJournal.ReadRepeatBody(journal, request, ref bodyBytes);
         if (body == null)
         {
-            StoreState(request.Id, RequestRepeatState.Incomplete);
+            StoreState(request, RequestRepeatState.Incomplete);
             return true;
         }
 
@@ -253,9 +289,9 @@ internal sealed class RequestRepeatIndex : IDisposable
         return null;
     }
 
-    private void StoreState(long id, RequestRepeatState state)
+    private void StoreState(DiskJournal.RepeatRequest request, RequestRepeatState state)
     {
-        index.Execute("INSERT INTO repeats(id,state) VALUES (?,?)", id, (int)state);
+        index.Execute("INSERT INTO repeats(id,started,state) VALUES (?,?,?)", request.Id, request.Started, (int)state);
         Revision++;
     }
 

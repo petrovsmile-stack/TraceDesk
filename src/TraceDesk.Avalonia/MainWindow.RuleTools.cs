@@ -23,7 +23,8 @@ public sealed partial class MainWindow
         ToolTip.SetTip(pauseIndicator, "Открыть очередь пауз");
         foreach (var (kind, label) in new[]
         {
-            (RuleTool.Breakpoints, "Брейкпоинты"), (RuleTool.Maps, "Подмены"), (RuleTool.Delays, "Задержка"), (RuleTool.Scripts, "Скрипты")
+            (RuleTool.Breakpoints, "Брейкпоинты"), (RuleTool.Maps, "Подмены"), (RuleTool.Delays, "Задержка"),
+            (RuleTool.Scripts, "Скрипты"), (RuleTool.Cache, "Без кэша")
         })
         {
             var button = Button(label, () => OpenRuleList(kind));
@@ -68,7 +69,8 @@ public sealed partial class MainWindow
         var set = session.Rules.Read();
         foreach (var (kind, button) in ruleIndicators)
         {
-            button.IsVisible = ToolRuleList.ToolEnabled(set, kind) && ToolRuleList.Rules(set, kind).Any(rule => rule.Enabled);
+            button.IsVisible = ToolRuleList.ToolEnabled(set, kind) &&
+                (kind == RuleTool.Cache && set.CacheBypass.AllHosts || ToolRuleList.Rules(set, kind).Any(rule => rule.Enabled));
             if (workTabs.Find(tab => tab.Key == kind.ToString())?.Page is ToolRuleList list)
                 list.Refresh(set, kind == changed ? selected : null);
         }
@@ -78,6 +80,7 @@ public sealed partial class MainWindow
     private void OpenMaps(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Maps);
     private void OpenDelays(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Delays);
     private void OpenScripts(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Scripts);
+    private void OpenCache(object? sender, RoutedEventArgs e) => OpenRuleList(RuleTool.Cache);
 
     private void OpenRuleList(RuleTool kind)
     {
@@ -93,6 +96,7 @@ public sealed partial class MainWindow
                     case RuleTool.Maps: OpenMapEditor(rule as MapRule); break;
                     case RuleTool.Delays: _ = EditDelay(rule as DelayRule); break;
                     case RuleTool.Scripts: OpenScriptEditor(rule as ScriptRule); break;
+                    case RuleTool.Cache: OpenCacheEditor(rule as CacheRule); break;
                 }
             });
         }), ToolRuleList.Title(kind), key);
@@ -108,11 +112,17 @@ public sealed partial class MainWindow
 
     private MenuItem CreateJournalRuleMenu(Exchange entry)
     {
+        var cache = Command("Отключить кэш для запроса…", () => Run(() =>
+        {
+            OpenRuleList(RuleTool.Cache);
+            OpenCacheEditor(null, entry);
+        }), "StorageOff");
+        cache.IsEnabled = entry.Request.Method is "GET" or "HEAD";
         return Submenu("Обработка трафика", "Tools",
             Command("Создать брейкпоинт…", () => EditBreakpoint(null, entry), icon: "Pause"),
             Command("Создать локальную подмену…", () => Run(() => OpenMapEditor(entry: entry)), "Map"),
             Command("Создать задержку…", () => EditDelay(null, entry), icon: "Clock"),
-            Command("Создать скрипт…", () => Run(() => OpenScriptEditor(entry: entry)), "Script"));
+            Command("Создать скрипт…", () => Run(() => OpenScriptEditor(entry: entry)), "Script"), cache);
     }
 
     private void OpenMapEditor(MapRule? current = null, Exchange? entry = null)

@@ -137,6 +137,11 @@ try
         CheckBuilderEditor(owner, args.Length > 1 ? args[1] : null);
         return;
     }
+    if (args.Length == 0 || args is ["--verify-cache"] or ["--verify-cache", _])
+    {
+        CacheUiChecks.Run(owner, Field<TraceSession>(owner, "session").Rules, Wait, args.Length == 2 ? args[1] : null);
+        if (args.Length != 0) return;
+    }
     if (args is ["--verify-footer"] or ["--verify-footer", _])
     {
         CheckJournalFooter(owner, args.Length == 2 ? args[1] : null);
@@ -976,7 +981,7 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
         Wait(() => !Dimmed());
         owner.FindControl<Button>("FilterButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var dialog = owner.OwnedWindows.Single(w => w.Title == title && w.IsVisible);
-        Wait(() => dialog.GetVisualDescendants().OfType<TextBox>().Any(b => AutomationProperties.GetName(b) == "Значение условия"));
+        Wait(() => Values(dialog).Length > 0);
         return dialog;
     }
     static void Press(Window window, string label)
@@ -986,7 +991,9 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
             .SingleOrDefault(b => Equals(b.Content, label) || AutomationProperties.GetName(b) == label))?.IsEffectivelyVisible == true);
         button!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
-    static TextBox[] Values(Window w) => w.GetVisualDescendants().OfType<TextBox>().Where(b => AutomationProperties.GetName(b) == "Значение условия").ToArray();
+    static TextBox[] Values(Window w) => w.GetVisualDescendants().OfType<TextBox>()
+        .Where(b => AutomationProperties.GetName(b) is "Значение условия" or "Время с" or "Длительность с"
+            or "Размер запроса с" or "Размер ответа с" or "Номер запроса с").ToArray();
     static bool HasText(Window w, string text) => w.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.Contains(text) == true);
     static Avalonia.Controls.Primitives.ToggleButton Chip(Window w, string label) =>
         w.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => AutomationProperties.GetName(b) == label);
@@ -1048,7 +1055,7 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
     Check(!conditionLabel.IsEffectivelyVisible && HasText(dialog, "Метки выкл"), "the eye hides the optional label column");
 
     Values(dialog).Single().Text = "/alpha";
-    var conditionRow = (Grid)Values(dialog).Single().Parent!;
+    var conditionRow = (Grid)ConditionFields("Поле").Single().Parent!;
     Check(AutomationProperties.GetName(conditionRow.Children.OfType<Button>().Single(button => button is not CheckBox)) == "Удалить условие",
         "the condition row shows only its remove button");
     var rowMenu = conditionRow.ContextMenu!;
@@ -1062,7 +1069,7 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
     rowMenu.Close();
     Check(Values(dialog).Length == 2 && Values(dialog)[1].Text == "/alpha",
         "the row context menu can still duplicate a condition");
-    var duplicate = (Grid)Values(dialog)[1].Parent!;
+    var duplicate = (Grid)ConditionFields("Поле")[1].Parent!;
     duplicate.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Удалить условие")
         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Press(dialog, "Добавить условие");
@@ -1826,13 +1833,13 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
     search.Text = "duration-filter.test";
     Wait(() => RowCount() == 8);
     dialog = Open();
-    ComboBox[] DurationFields(string label) => dialog.GetVisualDescendants().OfType<ComboBox>()
+    ComboBox[] ConditionFields(string label) => dialog.GetVisualDescendants().OfType<ComboBox>()
         .Where(control => AutomationProperties.GetName(control) == label).ToArray();
     var lower = Values(dialog).Single();
-    DurationFields("Поле")[0].SelectedItem = "Длительность";
-    var comparison = DurationFields("Сравнение")[0];
-    Check(Equals(comparison.SelectedItem, ">") && comparison.ItemsSource!.Cast<string>().SequenceEqual([">", "≥", "<", "≤", "="]) &&
-        lower.Watermark?.Contains("мс") == true, "duration offers five comparison symbols and a milliseconds hint");
+    ConditionFields("Поле")[0].SelectedItem = "Длительность";
+    var comparison = ConditionFields("Сравнение")[0];
+    Check(Equals(comparison.SelectedItem, ">") && comparison.ItemsSource!.Cast<string>().SequenceEqual([">", "диапазон", "≥", "<", "≤", "="]) &&
+        lower.Watermark?.Contains("мс") == true, "duration offers comparisons, a range and a milliseconds hint");
     lower.Text = "-1";
     var applyDuration = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
     var enabledDuration = dialog.GetVisualDescendants().OfType<CheckBox>().Single(b => AutomationProperties.GetName(b) == "Учитывать условие");
@@ -1845,7 +1852,7 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
     Wait(Dimmed);
     dialog = owner.OwnedWindows.Single(w => w.Title == "Фильтры журнала" && w.IsVisible);
     lower = Values(dialog).Single();
-    comparison = DurationFields("Сравнение")[0];
+    comparison = ConditionFields("Сравнение")[0];
     applyDuration = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
     Wait(() => !applyDuration.IsEnabled && lower.Classes.Contains("invalid"));
     dialog.KeyPress(Key.Enter, RawInputModifiers.Control, PhysicalKey.Enter, null);
@@ -1864,8 +1871,8 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
 
     Chip(dialog, "И").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Press(dialog, "Добавить условие");
-    DurationFields("Поле")[1].SelectedItem = "Длительность";
-    DurationFields("Сравнение")[1].SelectedItem = "≤";
+    ConditionFields("Поле")[1].SelectedItem = "Длительность";
+    ConditionFields("Сравнение")[1].SelectedItem = "≤";
     Values(dialog)[1].Text = "2150";
     Wait(() => HasText(dialog, "Будет показано 3 из"));
     PressSaveCommand(dialog, "Сохранить как новый…");
@@ -1885,11 +1892,11 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
     Wait(() => RowCount() == 3);
 
     dialog = Open();
-    Check(DurationFields("Сравнение").Select(control => control.SelectedItem).SequenceEqual(["≥", "≤"]),
+    Check(ConditionFields("Сравнение").Select(control => control.SelectedItem).SequenceEqual(["≥", "≤"]),
         "the editor restores saved operators as symbols");
-    DurationFields("Сравнение")[0].SelectedItem = ">";
+    ConditionFields("Сравнение")[0].SelectedItem = ">";
     Values(dialog)[0].Text = "2000";
-    DurationFields("Сравнение")[1].SelectedItem = "<";
+    ConditionFields("Сравнение")[1].SelectedItem = "<";
     Values(dialog)[1].Text = "2151";
     Press(dialog, "Применить к журналу");
     Wait(() => RowCount() == 1 && journal.ItemsSource.Cast<Exchange>().Single().DurationMs == 2150);
@@ -1906,8 +1913,296 @@ static void CheckJournalFilterEditor(MainWindow owner, string? shots = null)
     Check(FilterAction("Приостановить условие «Медленные»").IsEffectivelyVisible, "a custom label replaces the generated duration tag");
     ChoosePreset("Сбросить условия");
     Wait(() => RowCount() == 8);
+
+    TextBox RangeEnd(string field) => dialog.GetVisualDescendants().OfType<TextBox>()
+        .Single(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == $"{field} по");
+    dialog = Open();
+    ConditionFields("Поле").Single().SelectedItem = "Длительность";
+    comparison = ConditionFields("Сравнение").Single();
+    comparison.SelectedItem = "диапазон";
+    lower = Values(dialog).Single();
+    var upper = RangeEnd("Длительность");
+    applyDuration = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    lower.Text = "1000";
+    Wait(() => !applyDuration.IsEnabled && upper.Classes.Contains("invalid") && HasText(dialog, "Укажите начало и конец"));
+    upper.Text = "999";
+    Wait(() => !applyDuration.IsEnabled && HasText(dialog, "должно быть не меньше"));
+    upper.Text = "-1";
+    Wait(() => !applyDuration.IsEnabled && HasText(dialog, "Введите целое число"));
+    comparison.SelectedItem = "=";
+    Wait(() => !upper.IsEffectivelyVisible && applyDuration.IsEnabled && HasText(dialog, "Будет показано 1 из"));
+    comparison.SelectedItem = "диапазон";
+    lower.Text = "0 мс";
+    upper.Text = "0";
+    Wait(() => applyDuration.IsEnabled && HasText(dialog, "Будет показано 2 из"));
+    lower.Text = "1000";
+    upper.Text = "2150";
+    Wait(() => HasText(dialog, "Будет показано 3 из"));
+    if (shots != null)
+    {
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            dialog.UpdateLayout();
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, $"duration-range-{theme}.png"));
+        }
+        app.ApplyTheme(originalTheme);
+    }
+    PressSaveCommand(dialog, "Сохранить как новый…");
+    var durationRangeNaming = dialog.OwnedWindows.Single();
+    Wait(() => durationRangeNaming.GetVisualDescendants().OfType<TextBox>().Any());
+    durationRangeNaming.GetVisualDescendants().OfType<TextBox>().Single().Text = "Длительность запросов";
+    Press(durationRangeNaming, "Сохранить");
+    Wait(() => !durationRangeNaming.IsVisible && HasText(dialog, "Набор «Длительность запросов» сохранён"));
+    Press(dialog, "Отмена");
+    ChoosePreset("Длительность запросов");
+    Wait(() => RowCount() == 3);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(row => row.DurationMs).Order().SequenceEqual([1000L, 1500L, 2150L]),
+        "one saved duration range includes both boundaries and excludes unknown durations");
+    var rangeTag = FilterAction("Приостановить условие «с 1000 мс по 2,15с»");
+    Check(AutomationProperties.GetName(rangeTag)!.Contains("с 1000 мс по 2150 мс"), "range hint retains exact milliseconds");
+    rangeTag.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 8);
+    FilterAction("Возобновить «с 1000 мс по 2,15с»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+    dialog = Open();
+    Check(Equals(ConditionFields("Сравнение").Single().SelectedItem, "диапазон") &&
+        Values(dialog).Single().Text == "1000" && RangeEnd("Длительность").Text == "2150", "duration restores both endpoints in one row");
+    Press(dialog, "Очистить все фильтры");
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 8);
     search.Clear();
     Wait(() => RowCount() == total + 14);
+
+    JournalImport.Entry At(string path, int hour, int minute, int second, int ms = 0) => new(
+        new Packet { Url = "https://time-filter.test/" + path }, new Packet { Status = 200 },
+        new DateTimeOffset(new DateTime(2026, 1, 15, hour, minute, second, ms, DateTimeKind.Local)).ToUniversalTime(), 1);
+    session.Import([At("substring", 9, 12, 15), At("before", 12, 14, 59, 999), At("start", 12, 15, 0),
+        At("end", 12, 15, 59, 999), At("after", 12, 16, 0)]);
+    Call(owner, "RefreshJournal");
+    search.Text = "time-filter.test";
+    Wait(() => RowCount() == 5);
+    dialog = Open();
+    var timeInput = Values(dialog).Single();
+    ConditionFields("Поле").Single().SelectedItem = "Время";
+    var timeOp = ConditionFields("Сравнение").Single();
+    var applyTime = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    Check(Equals(timeOp.SelectedItem, "=") && timeOp.ItemsSource!.Cast<string>().SequenceEqual(["=", "диапазон", "≠", "≥", ">", "≤", "<"]) &&
+        timeInput.Watermark?.Contains("12:15") == true, "time defaults to equality and offers clock comparisons");
+    timeInput.Text = "24:00";
+    Wait(() => !applyTime.IsEnabled && timeInput.Classes.Contains("invalid") && HasText(dialog, "Введите время"));
+    timeInput.Text = "12:15:59";
+    Wait(() => applyTime.IsEnabled && HasText(dialog, "Будет показано 1 из"));
+    timeInput.Text = "12:15";
+    Wait(() => applyTime.IsEnabled && HasText(dialog, "Будет показано 2 из"));
+    if (shots != null)
+    {
+        timeInput.Focus(NavigationMethod.Tab);
+        dialog.UpdateLayout();
+        using var frame = dialog.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(shots, "time-filter-minute.png"));
+    }
+    foreach (var (operation, expected) in new[] { (">", 1), ("≤", 4), ("<", 2), ("≠", 3), ("=", 2), ("≥", 3) })
+    {
+        timeOp.SelectedItem = operation;
+        Wait(() => HasText(dialog, $"Будет показано {expected} из"));
+    }
+    Chip(dialog, "И").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Press(dialog, "Добавить условие");
+    ConditionFields("Поле")[1].SelectedItem = "Время";
+    ConditionFields("Сравнение")[1].SelectedItem = "<";
+    Values(dialog)[1].Text = "12:16";
+    Wait(() => HasText(dialog, "Будет показано 2 из"));
+    if (shots != null)
+    {
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            dialog.UpdateLayout();
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, $"time-filter-{theme}.png"));
+        }
+        app.ApplyTheme(originalTheme);
+    }
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 2);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(r => r.Path).Order().SequenceEqual(["/end", "/start"]),
+        "minute range includes both boundaries and excludes the same digits in minutes and seconds");
+    FilterAction("Приостановить условие «≥ 12:15»");
+    dialog = Open();
+    Check(ConditionFields("Сравнение").Select(control => control.SelectedItem).SequenceEqual(["≥", "<"]),
+        "applied time comparisons reopen unchanged");
+    Press(dialog, "Очистить все фильтры");
+    ConditionFields("Поле").Single().SelectedItem = "Время";
+    timeOp = ConditionFields("Сравнение").Single();
+    timeOp.SelectedItem = "диапазон";
+    timeInput = Values(dialog).Single();
+    var timeEnd = RangeEnd("Время");
+    applyTime = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    timeEnd.Text = "12:15";
+    Wait(() => !applyTime.IsEnabled && timeInput.Classes.Contains("invalid") && !timeEnd.Classes.Contains("invalid"));
+    timeInput.Text = "12:14";
+    timeEnd.Text = "12:60";
+    Wait(() => !applyTime.IsEnabled && timeEnd.Classes.Contains("invalid") && !timeInput.Classes.Contains("invalid"));
+    timeOp.SelectedItem = "=";
+    Wait(() => !timeEnd.IsEffectivelyVisible && applyTime.IsEnabled && HasText(dialog, "Будет показано 1 из"));
+    timeOp.SelectedItem = "диапазон";
+    timeEnd.Text = "12:15";
+    Wait(() => applyTime.IsEnabled && HasText(dialog, "Будет показано 3 из"));
+    timeInput.Focus(NavigationMethod.Tab);
+    dialog.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+    dialog.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+    Wait(() => timeEnd.IsFocused);
+    if (shots != null)
+    {
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            dialog.UpdateLayout();
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, $"time-range-{theme}.png"));
+        }
+        app.ApplyTheme(originalTheme);
+    }
+    PressSaveCommand(dialog, "Сохранить как новый…");
+    var rangeNaming = dialog.OwnedWindows.Single();
+    Wait(() => rangeNaming.GetVisualDescendants().OfType<TextBox>().Any());
+    rangeNaming.GetVisualDescendants().OfType<TextBox>().Single().Text = "Время запросов";
+    Press(rangeNaming, "Сохранить");
+    Wait(() => !rangeNaming.IsVisible && HasText(dialog, "Набор «Время запросов» сохранён"));
+    Press(dialog, "Отмена");
+    ChoosePreset("Время запросов");
+    Wait(() => RowCount() == 3);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(r => r.Path).Order().SequenceEqual(["/before", "/end", "/start"]),
+        "a single saved time range includes the whole final minute");
+    FilterAction("Приостановить условие «с 12:14 по 12:15»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 5);
+    FilterAction("Возобновить «с 12:14 по 12:15»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+    dialog = Open();
+    Check(Equals(ConditionFields("Сравнение").Single().SelectedItem, "диапазон") &&
+        Values(dialog).Single().Text == "12:14" && RangeEnd("Время").Text == "12:15", "one time condition restores both endpoints");
+    Press(dialog, "Очистить все фильтры");
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 5);
+    search.Clear();
+    Wait(() => RowCount() == total + 19);
+
+    JournalImport.Entry Sized(string path, long request, long response) => new(
+        new Packet { Url = "https://size-filter.test/" + path }, new Packet { Status = 200 },
+        DateTimeOffset.UtcNow, 1, RequestBytes: request, ResponseBytes: response);
+    session.Import([Sized("zero", 0, 0), Sized("before", 999, 1999), Sized("lower", 1000, 2000),
+        Sized("next", 1001, 1_000_000), Sized("upper", 1500, 1_000_001), Sized("after", 1501, 1999)]);
+    Call(owner, "RefreshJournal");
+    search.Text = "size-filter.test";
+    Wait(() => RowCount() == 6);
+    dialog = Open();
+    ConditionFields("Поле").Single().SelectedItem = "Размер запроса";
+    var sizeOp = ConditionFields("Сравнение").Single();
+    var requestSize = Values(dialog).Single();
+    var applySize = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    requestSize.Text = "1 кБ";
+    foreach (var (operation, expected) in new[] { (">", 3), ("≥", 4), ("<", 2), ("≤", 3), ("=", 1), ("≠", 5) })
+    {
+        sizeOp.SelectedItem = operation;
+        Wait(() => HasText(dialog, $"Будет показано {expected} из"));
+    }
+    sizeOp.SelectedItem = "диапазон";
+    var requestEnd = RangeEnd("Размер запроса");
+    Wait(() => !applySize.IsEnabled && requestEnd.Classes.Contains("invalid"));
+    requestEnd.Text = "999";
+    Wait(() => !applySize.IsEnabled && HasText(dialog, "должно быть не меньше"));
+    requestEnd.Text = "1,5 кБ";
+    Wait(() => applySize.IsEnabled && HasText(dialog, "Будет показано 3 из"));
+    Chip(dialog, "И").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Press(dialog, "Добавить условие");
+    ConditionFields("Поле")[1].SelectedItem = "Размер ответа";
+    ConditionFields("Сравнение")[1].SelectedItem = "диапазон";
+    Values(dialog)[1].Text = "2000";
+    var responseEnd = RangeEnd("Размер ответа");
+    responseEnd.Text = "0,5 Б";
+    Wait(() => !applySize.IsEnabled && responseEnd.Classes.Contains("invalid"));
+    responseEnd.Text = "1 МБ";
+    Wait(() => applySize.IsEnabled && HasText(dialog, "Будет показано 2 из"));
+    if (shots != null)
+    {
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            dialog.UpdateLayout();
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, $"size-range-{theme}.png"));
+        }
+        app.ApplyTheme(originalTheme);
+    }
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 2);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(r => r.Path).Order().SequenceEqual(["/lower", "/next"]),
+        "request and response size ranges are independent and include both byte boundaries");
+    FilterAction("Приостановить условие «Запрос с 1 кБ по 1,5 кБ»");
+    FilterAction("Приостановить условие «Ответ с 2 кБ по 1 МБ»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+    dialog = Open();
+    Check(RangeEnd("Размер запроса").Text == "1,5 кБ" && RangeEnd("Размер ответа").Text == "1 МБ",
+        "both size ranges reopen with their original units after pausing one");
+    Press(dialog, "Очистить все фильтры");
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 6);
+
+    var requestIds = journal.ItemsSource.Cast<Exchange>().Select(r => r.Id).Order().ToArray();
+    dialog = Open();
+    ConditionFields("Поле").Single().SelectedItem = "№";
+    var numberOp = ConditionFields("Сравнение").Single();
+    var numberInput = Values(dialog).Single();
+    var applyNumber = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Применить к журналу"));
+    Check(Equals(numberOp.SelectedItem, "="), "request numbers default to exact equality");
+    numberInput.Text = "1,5";
+    Wait(() => !applyNumber.IsEnabled && numberInput.Classes.Contains("invalid") && HasText(dialog, "номер запроса от 1"));
+    numberInput.Text = requestIds[2].ToString();
+    foreach (var (operation, expected) in new[] { ("=", 1), ("≠", 5), ("<", 2), ("≤", 3), ("≥", 4), (">", 3) })
+    {
+        numberOp.SelectedItem = operation;
+        Wait(() => HasText(dialog, $"Будет показано {expected} из"));
+    }
+    numberOp.SelectedItem = "диапазон";
+    var numberEnd = RangeEnd("Номер запроса");
+    Wait(() => !applyNumber.IsEnabled && numberEnd.Classes.Contains("invalid"));
+    numberEnd.Text = requestIds[1].ToString();
+    Wait(() => !applyNumber.IsEnabled && HasText(dialog, "должно быть не меньше"));
+    numberEnd.Text = requestIds[2].ToString();
+    Wait(() => applyNumber.IsEnabled && HasText(dialog, "Будет показано 1 из"));
+    numberEnd.Text = requestIds[4].ToString();
+    Wait(() => HasText(dialog, "Будет показано 3 из"));
+    if (shots != null)
+    {
+        foreach (var theme in new[] { "Paper", "Midnight", "Harbor" })
+        {
+            app.ApplyTheme(theme);
+            dialog.UpdateLayout();
+            using var frame = dialog.CaptureRenderedFrame()!;
+            frame.Save(Path.Combine(shots, $"number-range-{theme}.png"));
+        }
+        app.ApplyTheme(originalTheme);
+    }
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 3);
+    Check(journal.ItemsSource.Cast<Exchange>().Select(r => r.Id).Order().SequenceEqual(requestIds[2..5]),
+        "request number uses the IDs from the journal, including both endpoints");
+    var numberCaption = $"№ с {requestIds[2]} по {requestIds[4]}";
+    FilterAction($"Приостановить условие «{numberCaption}»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 6);
+    FilterAction($"Возобновить «{numberCaption}»").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => RowCount() == 3);
+    dialog = Open();
+    Check(Equals(ConditionFields("Сравнение").Single().SelectedItem, "диапазон") &&
+        Values(dialog).Single().Text == requestIds[2].ToString() && RangeEnd("Номер запроса").Text == requestIds[4].ToString(),
+        "request number restores both limits in one condition");
+    Press(dialog, "Очистить все фильтры");
+    Press(dialog, "Применить к журналу");
+    Wait(() => RowCount() == 6);
+    search.Clear();
+    Wait(() => RowCount() == total + 25);
 }
 
 static void CheckPhoneCertificateUi(MainWindow owner)
@@ -2618,7 +2913,7 @@ static void CheckJournalFooter(MainWindow owner, string? screenshots)
     address.Content = "192.168.1.224:9090";
     Find<Avalonia.Controls.Shapes.Ellipse>("CaptureLight").Fill = (IBrush)app.Resources["Live"]!;
     buttons.Single(b => b.Classes.Contains("pauseIndicator")).Content = "Ⅱ На паузе · 2";
-    string[] labels = ["Хосты ✓", "Хосты ✕", "Брейкпоинты", "Подмены", "Задержка", "Скрипты", "Ⅱ На паузе · 2"];
+    string[] labels = ["Хосты ✓", "Хосты ✕", "Брейкпоинты", "Подмены", "Задержка", "Скрипты", "Без кэша", "Ⅱ На паузе · 2"];
     Check(buttons.Select(button => button.Content).SequenceEqual(labels), "the pause queue follows all rule and host indicators");
 
     Rect Bounds(Control control) => new(control.TranslatePoint(default, footer)!.Value, control.Bounds.Size);
@@ -2628,17 +2923,20 @@ static void CheckJournalFooter(MainWindow owner, string? screenshots)
         Bounds(pair.First).Right <= Bounds(pair.Second).Left &&
         Math.Abs(Bounds(pair.First).Center.Y - Bounds(pair.Second).Center.Y) <= 1);
 
-    foreach (var active in new[] { false, true })
-    foreach (var width in new[] { 830, 1360 })
+    foreach (var (width, active, cache, compact) in new[]
     {
-        bool compact = width == 830;
+        (830, false, false, true), (1360, false, false, false),
+        (830, true, true, true), (1360, true, true, true),
+        (1360, true, false, false), (1430, true, true, false)
+    })
+    {
         owner.Width = width;
-        foreach (var button in buttons) button.IsVisible = active;
-        Wait(() => footer.Bounds.Width == width && (!active || buttons.All(b => b.Bounds.Width > 0)));
+        foreach (var button in buttons) button.IsVisible = active && (cache || button.Content is not "Без кэша");
+        Wait(() => footer.Bounds.Width == width && buttons.Where(b => b.IsVisible).All(b => b.Bounds.Width > 0));
         owner.UpdateLayout();
         Call(owner, "ShowProxyStatus", target);
         using var frame = owner.CaptureRenderedFrame();
-        string name = $"footer-{width}-{(active ? "on" : "off")}";
+        string name = $"footer-{width}-{(active ? "on" : "off")}" + (cache ? "-cache" : "");
         if (screenshots != null)
         {
             Directory.CreateDirectory(screenshots);
@@ -2649,7 +2947,7 @@ static void CheckJournalFooter(MainWindow owner, string? screenshots)
         var tools = buttons.Where(b => b.IsEffectivelyVisible).ToArray();
         Check(footer.Bounds.Height == (compact ? 60 : 32) && Find<Border>("FooterDivider").IsVisible == compact &&
             feedback.Text == (compact ? target.Name : active ? "" : $"Системный прокси подключён · {target.Name}") &&
-            tools.Length == (active ? labels.Length : 0) && count.Text == (compact ? "116 из 418" : "Показано 116 из 418") &&
+            tools.Length == (cache ? labels.Length : active ? labels.Length - 1 : 0) && count.Text == (compact ? "116 из 418" : "Показано 116 из 418") &&
             size.Text == (compact ? "34,51 / 150 МБ" : "34,51 МБ / 150 МБ"), $"{name} height, labels and divider");
         Check(compact ? InOrder(capture, address, scroll, count, size) && InOrder([feedback, .. tools]) &&
                 Bounds(feedback).Top > Bounds(scroll).Bottom :
@@ -3663,6 +3961,7 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
         Id = 50312, Request = new() { Method = "GET",
             Url = "https://api.example.test/v1/quotes?secCode=VTBR&classCode=TQBR&length=1d&mode=length&offset=0&pageSize=1",
             Headers = [new("Accept", "application/json"), new("Accept-Language", "ru-RU"),
+                new("X-Tag", "first"), new("X-Tag", "second"), new("Content-Length", "0"),
                 .. Enumerable.Range(1, 17).Select(i => new Header("X-Example-" + i, "sample"))] },
         Response = new() { Status = 200, Headers = [new("Content-Type","application/json")], Text = """
             [{"Instrument":{"Ticker":"TEST01"},"MarketValue":81},
@@ -3692,10 +3991,73 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     ((App)Application.Current!).ApplyTheme("Paper");
     Check(!VisibleValue("secCode") && !VisibleValue("Host · Хост назначения") && VisibleValue("Accept") &&
         !Field<bool>(builder, "editing") && !builder.Adding, "chevrons expand in place without opening a draft");
+    Check(VisibleValue("Content-Length") && !builder.GetVisualDescendants().OfType<Button>().Any(b =>
+        AutomationProperties.GetName(b)?.StartsWith("Удалить заголовок Content-Length") == true),
+        "automatic headers have no removal action");
+    var removeTag = Find<Button>("Удалить заголовок X-Tag [2]");
+    removeTag.Focus(NavigationMethod.Tab);
+    owner.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    owner.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, " ");
+    Wait(() => Preview()?.RequestSteps.Count == 1);
+    Check(builder.Adding && Find<Button>("Добавить изменение").IsFocused &&
+        Equals(Find<ComboBox>("Как изменить").SelectedItem, "Удалить") &&
+        Preview()!.Request!.Headers.Single(h => h.Name == "X-Tag").Value == "first" &&
+        quotes.Request.Headers.Count(h => h.Name == "X-Tag") == 2,
+        "keyboard removal previews only the chosen occurrence and leaves the sample intact");
+    Capture("remove-header");
+    Check(Field<TextBlock>(builder, "result").Text?.Contains("Заголовок X-Tag удалён") == true,
+        "preview names the deleted header");
+    Click("Значение · Accept-Language");
+    Click("Сменить поле");
+    Wait(() => Preview()?.RequestSteps.SingleOrDefault()?.Before == "ru-RU");
+    Check(Find<TextBox>("Имя поля").Text == "Accept-Language" &&
+        !Preview()!.Request!.Headers.Any(h => h.Name == "Accept-Language") &&
+        Preview()!.Request!.Headers.Count(h => h.Name == "X-Tag") == 2,
+        "switching the draft header keeps removal and restores the previous target");
+    Click("Отмена");
+    Wait(() => Preview()?.RequestSteps.Count == 0 && VisibleValue("Accept"));
     Click("Значение · Accept");
     Wait(() => Preview()?.BeforeRequest != null);
     Check(builder.Adding && Find<TextBlock>("Исходное значение").Text == "application/json" &&
         Find<TextBlock>("Что изменить").Text == "Изменить Accept [1]", "expanded header opens its own editor");
+    Capture("change-header");
+    Find<TextBox>("На какое значение").Text = "demo.test";
+    Wait(() => Preview()?.RequestSteps.Count == 1);
+    Click("Значение · secCode");
+    Capture("change-selection");
+    Click("Сменить поле");
+    Wait(() => Preview()?.Request?.Url.Contains("secCode=demo.test") == true);
+    Check(Preview()!.RequestSteps.Count == 1 && Find<TextBlock>("Исходное значение").Text == "VTBR" &&
+        Preview()!.Request!.Headers.Single(h => h.Name == "Accept").Value == "application/json",
+        "the selected query parameter replaces the header target in the same draft");
+    void PickTargetField(string name, bool cancel = false)
+    {
+        Click("Сменить поле…");
+        Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать поле из образца"));
+        var picker = owner.OwnedWindows.Single(w => w.Title == "Выбрать поле из образца");
+        var choices = picker.GetVisualDescendants().OfType<ListBox>().Single();
+        Check(!choices.Items.OfType<BuilderField>().Any(f => f.Name == "Content-Length"),
+            "automatic headers are excluded from replacement targets");
+        choices.SelectedItem = choices.Items.OfType<BuilderField>().Single(f => f.Name == name);
+        picker.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, cancel ? "Отмена" : "Выбрать"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Wait(() => !owner.OwnedWindows.Contains(picker));
+    }
+    PickTargetField("Host", cancel: true);
+    Check(Find<TextBlock>("Что изменить").Text == "Изменить secCode [1]", "cancel keeps the current target");
+    PickTargetField("Host");
+    Wait(() => Preview()?.Request?.Url.StartsWith("https://demo.test/") == true);
+    Check(Find<TextBox>("На какое значение").Text == "demo.test" && Preview()!.RequestSteps.Count == 1,
+        "changing to Host keeps the typed replacement and does not add a second step");
+    PickTargetField("Path");
+    Wait(() => Find<TextBlock>("Что изменить").Text == "Изменить Path");
+    Find<TextBox>("На какое значение").Text = "/new";
+    Wait(() => Preview()?.Request?.Url.StartsWith("https://api.example.test/new?") == true);
+    PickTargetField("Accept");
+    Wait(() => Preview()?.RequestSteps.SingleOrDefault()?.Before == "application/json");
+    Click("Удалить заголовок");
+    Wait(() => Preview()?.RequestSteps.Count == 1);
+    Check(!Preview()!.Request!.Headers.Any(h => h.Name == "Accept"), "simple editor can switch directly to header removal");
     Click("Отмена");
     Wait(() => Preview()?.BeforeRequest != null);
     Capture("sections-return");
@@ -3777,6 +4139,29 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Wait(() => Preview()?.ResponseSteps.Count == 0);
     CheckEmptyReplacement();
     Click("Отмена");
+    Wait(() => Preview()?.BeforeResponse != null);
+    Click("Заголовки");
+    owner.UpdateLayout();
+    Click("Удалить заголовок Content-Type [1]");
+    Wait(() => Preview()?.ResponseSteps.Count == 1);
+    Click("Добавить изменение");
+    Wait(() => !builder.Adding && Preview()?.ResponseSteps.Count == 1);
+    var removal = new ScriptRule { Format = ScriptRule.BuilderFormat };
+    builder.Apply(removal);
+    Check(removal.RequestSteps.Count == 0 && removal.ResponseSteps.Single() is
+        { Target: BuilderTarget.Header, Name: "Content-Type", Operation: BuilderOperation.Remove, Occurrence: 1 } &&
+        !Preview()!.Response!.Headers.Any(h => h.Name == "Content-Type"), "confirm removes only the response header");
+    Click("Убрать образец");
+    Wait(() => !builder.HasSample);
+    var addMenu = (MenuFlyout)Find<Button>("Добавить подмену").Flyout!;
+    addMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Удалить заголовок запроса"))
+        .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    Find<TextBox>("Имя поля").Text = "X-Tag";
+    Check(Find<Button>("Добавить изменение").IsEnabled, "manual removal needs only a header name");
+    Click("Добавить изменение");
+    builder.Apply(removal);
+    Check(removal.RequestSteps.Single() is { Name: "X-Tag", Operation: BuilderOperation.Remove, Occurrence: 0 } &&
+        removal.ResponseSteps.Count == 1, "manual removal targets all occurrences on the chosen side without a sample");
     Call(owner, "CloseWorkspace", editor);
     // Keep the editor usable when the list is longer than its own viewport.
     var many = new ScriptRule { Name = "Портфель по инструментам", Format = ScriptRule.BuilderFormat, Pattern = portfolio.Request.Url };
@@ -3840,6 +4225,14 @@ static void CheckBuilderEditor(MainWindow owner, string? screenshots)
     Check(byId.ResponseSteps.Single() is { Name: "[*].FreeInstrumentAmount", Conditions: [
         { Source: BuilderSource.Item, Name: "AccountId", Value: "9330553", ValueType: "Number" }] },
         "clicking the suggested ID saves a record-relative condition");
+    PickTargetField("Content-Type");
+    Wait(() => owner.OwnedWindows.Any(w => w.Title == "Сменить поле"));
+    var warning = owner.OwnedWindows.Single(w => w.Title == "Сменить поле");
+    warning.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Отмена"))
+        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(() => !owner.OwnedWindows.Contains(warning));
+    Check(Preview()?.ResponseSteps.Single() is { FirstItemIndex: 2, Checks.Count: 1 } &&
+        Find<TextBox>("На какое значение").Text == "100000", "canceling the scope warning preserves the record condition and value");
     Click("Добавить условие");
     Wait(() => owner.OwnedWindows.Any(w => w.Title == "Выбрать поле этой записи"));
     var picker = owner.OwnedWindows.Single(w => w.Title == "Выбрать поле этой записи");
@@ -6043,18 +6436,27 @@ static void CheckJsonTable(MainWindow owner, string? screenshots = null)
     string large = "[{\"text\":\"" + new string('x', 121000) + "\"},{\"last\":5}]";
     var applied = JsonToolTransform.Show(owner, large);
     dialog = Dialog();
+    editor = Find<ToolTextEditor>();
+    Wait(() => editor.Document.TextLength > 0);
+    string fullJson = editor.Text;
+    Check(fullJson == JsonTransform.Evaluate(large, "@"), "the editor displays the complete large JSON result");
+    editor.Find();
+    Wait(() => editor.SearchPanel is { IsClosed: false });
+    editor.SearchPanel.SearchPattern = "last";
+    editor.SearchPanel.FindNext();
+    Wait(() => editor.SelectedText == "last");
+    Check(editor.SelectionStart > 120_000, "search selects a match beyond the former preview limit");
     table = Find<JsonResultTable>();
     Mode("Таблица");
     Wait(() => table.ItemsSource != null);
-    Check(table.Columns.Last().Header is "last" && Find<ToolTextEditor>().Text.Length == 120_000,
-        "table includes fields beyond the text preview limit");
+    Check(table.Columns.Last().Header is "last", "table includes the last field of the large result");
     var actions = dialog.GetVisualDescendants().OfType<Button>().ToArray();
     actions.Single(b => AutomationProperties.GetName(b) == "Копировать результат").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     var copied = dialog.Clipboard!.TryGetTextAsync();
     Wait(() => copied.IsCompleted);
     actions.Single(b => Equals(b.Content, "Применить к телу")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Wait(() => applied.IsCompleted);
-    Check(applied.Result == copied.Result && applied.Result!.Contains("\"last\""), "copy and apply keep the complete JSON in table mode");
+    Check(applied.Result == fullJson && copied.Result == fullJson, "copy and apply keep the complete JSON in table mode");
 }
 
 static void CheckPauseQueueWindow(MainWindow owner)

@@ -594,6 +594,18 @@ public sealed class TraceSession : IAsyncDisposable
         }
     }
 
+    internal List<long> RepeatCandidates(long since)
+    {
+        IndexReady.GetAwaiter().GetResult();
+        // Imports and late completions can be out of order. Filter the in-memory timestamps
+        // before opening any stored request metadata or bodies.
+        var ids = new List<long>();
+        lock (gate)
+            foreach (var row in rows)
+                if (row.Started.UtcTicks >= since) ids.Add(row.Id);
+        return ids;
+    }
+
     public Exchange[] Snapshot() { FlushJournalAsync().GetAwaiter().GetResult(); lock (gate) return rows.ToArray(); }
     internal int WriteHar(Stream output, IReadOnlyList<long>? selected = null)
     {

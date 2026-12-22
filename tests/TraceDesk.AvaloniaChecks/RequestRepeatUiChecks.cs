@@ -23,7 +23,7 @@ internal static class RequestRepeatUiChecks
         CheckFormat();
 
         const string url = "https://repeat.test/items?mode=1";
-        var start = DateTimeOffset.UtcNow;
+        var start = DateTimeOffset.UtcNow.AddMinutes(-1);
         JournalImport.Entry Entry(int seconds, string body, int status, string address = url) =>
             new(new() { Method = "POST", Url = address, Text = body }, new() { Status = status }, start.AddSeconds(seconds), 15);
         session.Import([Entry(0, "A", 200), Entry(3, "B", 200), Entry(12, "A", 503)], "test.har");
@@ -53,12 +53,18 @@ internal static class RequestRepeatUiChecks
         session.Import([Entry(-10000, "depth", 210), Entry(-6400, "depth", 211), Entry(-2799, "depth", 212)]);
         wait(() => journal.ItemsSource?.Cast<Exchange>().Count() == 6);
         repeat = journal.ItemsSource!.Cast<Exchange>().Single(row => row.Response.Status == 211);
+        if (Badges().Any()) throw new Exception("A historical pair appeared outside the analysis window.");
+        SetMinutes("RepeatWindowMinutes", 60, 180);
         CheckBadge("Алиас", "1ч00м");
         repeat = journal.ItemsSource!.Cast<Exchange>().Single(row => row.Response.Status == 212);
         wait(() => !Badges().Any());
-        SetDepth(60, 61);
+        SetMinutes("RepeatDepthMinutes", 60, 61);
         CheckBadge("Алиас", "1ч00м");
-        SetDepth(61, 60);
+        SetMinutes("RepeatDepthMinutes", 61, 60);
+        wait(() => !Badges().Any());
+        repeat = journal.ItemsSource!.Cast<Exchange>().Single(row => row.Response.Status == 211);
+        CheckBadge("Алиас", "1ч00м");
+        SetMinutes("RepeatWindowMinutes", 180, 60);
         wait(() => !Badges().Any());
 
         const string otherQuery = "https://repeat.test/items?mode=2";
@@ -66,6 +72,9 @@ internal static class RequestRepeatUiChecks
         wait(() => journal.ItemsSource?.Cast<Exchange>().Count() == 8);
         repeat = journal.ItemsSource!.Cast<Exchange>().Single(row => row.Response.Status == 503);
         CheckBadge("Алиас", "12с");
+        if (journal.GetVisualDescendants().OfType<RepeatIntervalBadge>().Any(cell =>
+            cell.IsEffectivelyVisible && cell.DataContext is Exchange { Response.Status: 211 }))
+            throw new Exception("Shrinking the analysis window retained a historical interval.");
         SetMatching(true, false);
         CheckBadge("Алиас", "9с");
         SetMatching(true, true);
@@ -136,18 +145,18 @@ internal static class RequestRepeatUiChecks
                 throw new Exception("Repeat matching options were not persisted.");
         }
 
-        void SetDepth(int previous, int next)
+        void SetMinutes(string name, int previous, int next)
         {
             var dialog = SettingsChecks.Open(owner, "SettingsJournal");
-            var depth = dialog.GetVisualDescendants().OfType<NumericUpDown>().Single(control => control.Name == "RepeatDepthMinutes");
-            if (depth.Value != previous) throw new Exception($"Expected a repeat search depth of {previous} minutes.");
+            var depth = SettingsChecks.Get<NumericUpDown>(dialog, name);
+            if (depth.Value != previous) throw new Exception($"Expected {name} to be {previous} minutes.");
             depth.Value = next;
             dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Сохранить"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             wait(() => !dialog.IsVisible);
             using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(profile, "journal-ui.json")));
-            if (config.RootElement.GetProperty("RepeatDepthMinutes").GetInt32() != next)
-                throw new Exception("Repeat search depth was not persisted.");
+            if (config.RootElement.GetProperty(name).GetInt32() != next)
+                throw new Exception($"{name} was not persisted.");
         }
     }
 

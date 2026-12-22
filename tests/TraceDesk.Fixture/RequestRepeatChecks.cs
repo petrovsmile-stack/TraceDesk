@@ -9,6 +9,7 @@ internal static class RequestRepeatChecks
         {
             await using var session = new TraceSession(profile.FullName);
             var start = DateTimeOffset.UtcNow;
+            var now = start.AddMinutes(1);
             const string address = "https://repeat.test/items";
             const string query = address + "?a=1";
             JournalImport.Entry Entry(int seconds, string url = query, string body = "A", string method = "POST", long? size = null) =>
@@ -19,7 +20,7 @@ internal static class RequestRepeatChecks
                 Entry(2), Entry(4, body: "", method: "GET"), Entry(5, body: "", method: "GET"),
                 Entry(6, size: 2), Entry(3, url: "https://repeat.test:443", body: "", method: "CONNECT"), Entry(10)
             ], "repeats.har");
-            using var index = new RequestRepeatIndex(session.JournalPath);
+            using var index = new RequestRepeatIndex(session, 60);
             Check(1, RequestRepeatState.Pending);
             await Drain();
             Check(1, RequestRepeatState.Repeated, 5, 8);
@@ -74,12 +75,35 @@ internal static class RequestRepeatChecks
                 Entry(24, address), Entry(25, address + "%3Fa=1"), Entry(26, "https://other.test/items"),
                 Entry(27, address + "?page=2&size=10", "longer body")
             ]);
-            using var relaxed = new RequestRepeatIndex(session.JournalPath, new(IgnoreBody: true, IgnoreQuery: true));
+            using var relaxed = new RequestRepeatIndex(session, 60, new(IgnoreBody: true, IgnoreQuery: true));
             await Drain(relaxed);
             if (relaxed.Read(16).PreviousId != 15 || relaxed.Read(17).State != RequestRepeatState.First ||
                 relaxed.Read(18).State != RequestRepeatState.First || relaxed.Read(19).PreviousId != 16)
                 throw new Exception("Ignoring body and query must retain the host and the exact encoded path.");
             Console.WriteLine("PASS repeat intervals: full URL and body, history, late rows, deletion, tie breaking, and reset.");
+
+            session.Clear();
+            session.Import([Entry(-3540), Entry(-3530), Entry(-3550), Entry(61)]);
+            _ = session.TakeViewChanges();
+            using var rolling = new RequestRepeatIndex(session, 60);
+            await Drain(rolling);
+            if (rolling.Read(20).State != RequestRepeatState.First || rolling.Read(21).PreviousId != 20 ||
+                rolling.Read(22).State != RequestRepeatState.Pending || rolling.Read(23).State != RequestRepeatState.Pending)
+                throw new Exception("Only requests in the inclusive analysis window should participate.");
+            now = now.AddSeconds(1);
+            rolling.Advance(now, default);
+            await Drain(rolling);
+            if (rolling.Read(20).State != RequestRepeatState.Pending || rolling.Read(21).State != RequestRepeatState.First ||
+                rolling.Read(23).PreviousId != 21)
+                throw new Exception("The analysis window must advance while the journal is idle.");
+            session.Import([Entry(-3540), Entry(0)]);
+            var delta = session.TakeViewChanges();
+            rolling.Observe(delta.Reset, delta.Added, delta.Removed);
+            await Drain(rolling);
+            if (rolling.Read(24).State != RequestRepeatState.Pending || rolling.Read(25).PreviousId != 21 ||
+                rolling.Read(23).PreviousId != 25)
+                throw new Exception("Late imports must respect the current analysis window.");
+            Console.WriteLine("PASS rolling repeat window: boundary, expiration, future and late imports.");
 
             async Task Apply()
             {
@@ -90,7 +114,7 @@ internal static class RequestRepeatChecks
 
             async Task CheckOptions(RequestRepeatOptions options, long previousForOne, long previousForTwo)
             {
-                using var custom = new RequestRepeatIndex(session.JournalPath, options);
+                using var custom = new RequestRepeatIndex(session, 60, options);
                 await Drain(custom);
                 if (custom.Read(1).PreviousId != previousForOne || custom.Read(2).PreviousId != previousForTwo ||
                     custom.Read(4).State != RequestRepeatState.First || custom.Read(9).State != RequestRepeatState.NotApplicable ||
@@ -104,7 +128,7 @@ internal static class RequestRepeatChecks
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 while (target.HasWork)
                 {
-                    target.Advance(deadline.Token);
+                    target.Advance(now, deadline.Token);
                     if (target.HasWork) await Task.Delay(10, deadline.Token);
                 }
             }

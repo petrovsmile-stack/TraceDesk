@@ -125,6 +125,7 @@ internal sealed partial class ScriptBuilderEditor
             }
             if (stage == response) menu.Items.Add(new Separator());
             Entry("Новый заголовок " + side, BuilderTarget.Header, BuilderOperation.Add);
+            Entry("Удалить заголовок " + side, BuilderTarget.Header, BuilderOperation.Remove);
             if (stage == request)
             {
                 Entry("Новый параметр URL", BuilderTarget.Query, BuilderOperation.Add);
@@ -161,11 +162,23 @@ internal sealed partial class ScriptBuilderEditor
         _ => Short(field.Value, 140)
     };
 
+    private static bool AutomaticHeader(BuilderField field) => field.Target == BuilderTarget.Header && AutomaticHeader(field.Name);
+
+    private static bool AutomaticHeader(string name) =>
+        name.ToLowerInvariant() is "content-length" or "content-encoding" or "transfer-encoding";
+
+    private Button? RemoveHeaderButton(BuilderField? field, bool compact)
+    {
+        if (field is not { Target: BuilderTarget.Header } || AutomaticHeader(field)) return null;
+        string label = $"Удалить заголовок {Property(field.Target, field.Name, field.Occurrence)}";
+        return SectionAction("Clear", label, label, () => Begin(field, operation: BuilderOperation.Remove),
+            compact ? null : "Удалить");
+    }
+
     private Control ValueButton(Cell cell, string? caption = null)
     {
         var field = cell.Field;
-        bool automatic = field.Target == BuilderTarget.Header &&
-            field.Name.ToLowerInvariant() is "content-length" or "content-encoding" or "transfer-encoding";
+        bool automatic = AutomaticHeader(field);
         var ids = current.Related.GetValueOrDefault(Address.Of(field));
         bool multiple = ids?.Count > 1;
         string name = FieldLabel(field);
@@ -363,7 +376,8 @@ internal sealed partial class ScriptBuilderEditor
                     if (f.Target is BuilderTarget.Host or BuilderTarget.Path) name = f.Name;
                     var button = ValueButton(cell, name);
                     button.MinHeight = 20;
-                    return button;
+                    return RemoveHeaderButton(cell.Final, compact: false) is { } remove
+                        ? Columns("*,Auto", button, remove) : button;
                 })
             };
             Button? create = add == null ? null : SectionAction("Add", add, "Добавить " + (target == BuilderTarget.Query

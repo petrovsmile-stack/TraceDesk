@@ -41,7 +41,8 @@ public sealed class JournalFormat : IValueConverter
         ("Tls", bool encrypted) => encrypted ? "TLS" : "—",
         ("Tools", string tools) => tools.Split(" · ", StringSplitOptions.RemoveEmptyEntries).Select(tool => tool switch
         {
-            "Подмена" => "Map", "Скрипт" => "Script", "Брейкпоинт" => "Pause", "Задержка" => "Clock", "Повтор" => "Restore", _ => "Tools"
+            "Подмена" => "Map", "Скрипт" => "Script", "Брейкпоинт" => "Pause", "Задержка" => "Clock",
+            "Без кэша" => "StorageOff", "Повтор" => "Restore", _ => "Tools"
         }).ToArray(),
         ("Alias", Exchange entry) => string.IsNullOrEmpty(entry.Alias) ? entry.Path : entry.Alias,
         ("Endpoint", Exchange entry) => entry.IsTlsFailure ? entry.JournalAddress : !string.IsNullOrEmpty(entry.Alias)

@@ -18,6 +18,7 @@ namespace TraceDesk.Avalonia;
 public sealed partial class MainWindow
 {
     private const int DefaultRepeatDepthMinutes = 60;
+    private const int DefaultRepeatWindowMinutes = 60;
     private sealed record JournalColumn(string Title, bool Visible, double Width);
     private sealed record JournalColumnDraft(DataGridColumn Column, CheckBox Visible, TextBox Width);
     private sealed record JournalConfiguration
@@ -36,6 +37,7 @@ public sealed partial class MainWindow
         public bool TimelineInspectorOnRight { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool ShowRepeatIntervals { get; init; }
+        public int RepeatWindowMinutes { get; init; } = DefaultRepeatWindowMinutes;
         public int RepeatDepthMinutes { get; init; } = DefaultRepeatDepthMinutes;
         public RequestRepeatOptions RepeatOptions { get; init; }
         public Dictionary<string, bool> RequestInspectorTabs { get; init; } = new(StringComparer.Ordinal);
@@ -83,6 +85,8 @@ public sealed partial class MainWindow
         });
         if (journalConfig.Toolbar is null)
             journalConfig = journalConfig with { Toolbar = new() };
+        if (journalConfig.RepeatWindowMinutes < 1)
+            journalConfig = journalConfig with { RepeatWindowMinutes = DefaultRepeatWindowMinutes };
         if (journalConfig.RepeatDepthMinutes < 1)
             journalConfig = journalConfig with { RepeatDepthMinutes = DefaultRepeatDepthMinutes };
         ComparisonOptions = ComparisonOptions with

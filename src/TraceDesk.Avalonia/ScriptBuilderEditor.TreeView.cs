@@ -71,6 +71,8 @@ internal sealed partial class ScriptBuilderEditor
             key.Margin = new Thickness(4, 0, 0, 0);
             var value = TreeValue(row, field, ids);
             line = Columns(item?.Changed == true ? "1*,1.65*" : "1.1*,*", key, value);
+            if (!row.Draft && !row.Naming && RemoveHeaderButton(item?.Final, compact: true) is { } remove)
+                line = Columns("*,Auto", line, remove);
             ToolTip.SetTip(line, $"{name} · {field.ValueType}\n{Short(field.Value, 500)}");
         }
         int depth = field.Target == BuilderTarget.Body ? 0 : Math.Min(field.Depth + 1, 5);
@@ -115,13 +117,12 @@ internal sealed partial class ScriptBuilderEditor
         string name = FieldLabel(field);
         var member = naming ? CaptionMember(field) : null;
         bool named = member != null && CaptionFields(member.Collection).Contains(member.Field);
-        bool automatic = field.Target == BuilderTarget.Header &&
-            field.Name.ToLowerInvariant() is "content-length" or "content-encoding" or "transfer-encoding";
+        bool automatic = AutomaticHeader(field);
         var links = ids?.Where(i => i < current.Steps.Count).ToList() ?? [];
         string label = member == null ? "Значение · " + name :
             (named ? "Убрать из названия записи · " : "Использовать в названии записи · ") + name;
         string tip = member != null ? label : automatic ? "Автоматический заголовок · нажмите для копирования" :
-            current.NewStep != null ? "Выбрать поле для условия" :
+            current.NewStep != null ? "Выбрать поле для подмены или условия" :
             links.Count > 0 ? "Открыть подмену" : "Изменить значение";
         Control content;
         if (member != null)

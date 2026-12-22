@@ -367,6 +367,8 @@ public sealed partial class MainWindow
             return new StackPanel { Spacing = 5, Children = { toggle, list } };
         }
         var lists = SettingsPair(HostList(includeEnabled, include), HostList(excludeEnabled, exclude));
+        var window = SettingsNumber("RepeatWindowMinutes");
+        window.Value = journalConfig.RepeatWindowMinutes;
         var depth = SettingsNumber("RepeatDepthMinutes");
         depth.Value = journalConfig.RepeatDepthMinutes;
         static CheckBox RepeatOption(string name, string label, bool enabled)
@@ -378,20 +380,24 @@ public sealed partial class MainWindow
         var ignoreBody = RepeatOption("RepeatIgnoreBody", "Не учитывать тело запроса", journalConfig.RepeatOptions.IgnoreBody);
         var ignoreQuery = RepeatOption("RepeatIgnoreQuery", "Не учитывать параметры URL", journalConfig.RepeatOptions.IgnoreQuery);
         RequestRepeatOptions ReadRepeatOptions() => new(ignoreBody.IsChecked == true, ignoreQuery.IsChecked == true);
-        const string depthTitle = "Глубина поиска повторов, мин";
+        const string windowTitle = "Период анализа, мин";
+        const string depthTitle = "Максимальный интервал, мин";
         var panel = new StackPanel { Spacing = 13, Children =
         {
             SettingsHeading("Хосты для записи"), lists,
             Note("По одному хосту на строку. Если первый список пуст или отключён, в журнал попадут запросы ко всем хостам, кроме исключённых. Исключения имеют приоритет."),
-            SettingsDivider(), Field(depthTitle, depth),
+            SettingsDivider(), SettingsHeading("Поиск повторов"),
+            SettingsPair(Field(windowTitle, window), Field(depthTitle, depth)),
             SettingsPair(ignoreBody, ignoreQuery),
-            Note("Чтобы включить поиск повторов, выберите «Вид → Показать интервалы повторов».\n" +
-                 "Период поиска отсчитывается назад от начала каждого запроса."),
+            Note("Период отсчитывается от текущего времени назад. Оба запроса должны попасть в этот период, " +
+                 "а разница между их стартами не должна превышать максимальный интервал.\n" +
+                 "Чтобы включить поиск, выберите «Вид → Показать интервалы повторов»."),
             SettingsDivider(), toolbar
         }};
         string? initialInclude = include.Text, initialExclude = exclude.Text;
         bool Dirty() => CurrentToolbarSettings != journalConfig.Toolbar ||
             ReadRepeatOptions() != journalConfig.RepeatOptions ||
+            SettingsNumberChanged(window, journalConfig.RepeatWindowMinutes) ||
             SettingsNumberChanged(depth, journalConfig.RepeatDepthMinutes) ||
             includeEnabled.IsChecked != journalConfig.IncludeHostsEnabled || excludeEnabled.IsChecked != journalConfig.ExcludeHostsEnabled ||
             include.Text != initialInclude || exclude.Text != initialExclude;
@@ -402,12 +408,14 @@ public sealed partial class MainWindow
             {
                 IncludeHosts = SettingsHosts(include), ExcludeHosts = SettingsHosts(exclude),
                 IncludeHostsEnabled = includeEnabled.IsChecked == true, ExcludeHostsEnabled = excludeEnabled.IsChecked == true,
+                RepeatWindowMinutes = (int)window.Value!.Value,
                 RepeatDepthMinutes = (int)depth.Value!.Value,
                 RepeatOptions = ReadRepeatOptions(),
                 Toolbar = CurrentToolbarSettings
             };
             bool depthChanged = next.RepeatDepthMinutes != journalConfig.RepeatDepthMinutes;
-            bool matchingChanged = next.RepeatOptions != journalConfig.RepeatOptions;
+            bool matchingChanged = next.RepeatOptions != journalConfig.RepeatOptions ||
+                next.RepeatWindowMinutes != journalConfig.RepeatWindowMinutes;
             WriteJournalConfiguration(next);
             journalConfig = next;
             initialInclude = include.Text;
@@ -416,6 +424,7 @@ public sealed partial class MainWindow
             if (matchingChanged) ApplyRepeatIntervalVisibility(rebuild: true);
             else if (depthChanged) DisplayRepeatCells();
         }
-        return new(panel, Dirty, () => ValidateSettingsNumber(depth, depthTitle), Save, includeEnabled);
+        return new(panel, Dirty, () => ValidateSettingsNumber(window, windowTitle) &&
+            ValidateSettingsNumber(depth, depthTitle), Save, includeEnabled);
     }
 }

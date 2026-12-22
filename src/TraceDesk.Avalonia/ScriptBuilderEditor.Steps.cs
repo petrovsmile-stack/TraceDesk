@@ -11,7 +11,7 @@ namespace TraceDesk.Avalonia;
 
 internal sealed partial class ScriptBuilderEditor
 {
-    internal const string FinishDraft = "Завершите подмену кнопкой «Добавить» или «Отмена».";
+    internal const string FinishDraft = "Добавьте подмену или отмените её создание.";
     private bool returnToEditor;
     // Keep the clicked cell while the draft is incomplete. Its wildcard target has
     // no preview result yet, and filtering the tree can clear its selection.
@@ -41,6 +41,8 @@ internal sealed partial class ScriptBuilderEditor
         editing = true;
         Rebuild();
         if (field != null) ShowPreviousValue(step, field, null, current.PreviewIndex);
+        if (field?.Target == BuilderTarget.Header && operation == BuilderOperation.Remove)
+            confirmStep?.Focus();
         formScroll.Offset = default;
     }
 
@@ -477,7 +479,10 @@ internal sealed partial class ScriptBuilderEditor
         if (checkDraft || report == null) return;
         string output = report.Status;
         if (report.Reason.Length > 0) output += " · " + report.Reason;
-        if (report.Status == "Выполнено")
+        if (report.Status == "Выполнено" && step is { Target: BuilderTarget.Header, Operation: BuilderOperation.Remove })
+            output += report.Positions.Count == 1 ? $" · Заголовок {step.Name} удалён" :
+                $" · Удалено заголовков {step.Name} — {report.Positions.Count}";
+        else if (report.Status == "Выполнено")
             output += report.MatchedCount > 1 ? $" · Изменено записей — {report.ChangedCount} из {report.MatchedCount}" :
                 (Member(step) is { Index: null } ? " · 1 запись" : "") + $" · {Short(report.Before)} → {Short(report.After)}";
         bool skipped = record is int selectedIndex && !report.Positions.Contains(selectedIndex) &&
